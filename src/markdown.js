@@ -1222,7 +1222,7 @@ function bbcodeNode(node) {
     case 'paragraph': return inline();
     case 'heading': return `[size=${7 - node.attrs.level}][b]${inline()}[/b][/size]`;
     case 'hardBreak': return '\n';
-    case 'horizontalRule': return '[hr]';
+    case 'horizontalRule': return '[line]';
     case 'htmlComment': return '';
     case 'htmlBlock': return node.attrs?.raw || '';
     case 'image': return `[img]${safeUrl(node.attrs.src)}[/img]`;

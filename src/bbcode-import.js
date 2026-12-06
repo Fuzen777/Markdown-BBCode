@@ -3,7 +3,7 @@ import { parseMarkdown, serializeMarkdown, normalizeColor } from './markdown.js'
 import { codeFenceFor } from './code-fence.js';
 
 const INLINE_BLOCK_CONTAINER_TAGS = new Set(['root', 'quote', 'center', 'spoiler', '*', 'li']);
-const BLOCK_ELEMENT_TAGS = new Set(['h1', 'h2', 'h3', 'list', 'olist', 'ul', 'ol', 'quote', 'table', 'hr']);
+const BLOCK_ELEMENT_TAGS = new Set(['h1', 'h2', 'h3', 'list', 'olist', 'ul', 'ol', 'quote', 'table', 'hr', 'line']);
 
 function escapeMarkdown(text) {
   return text.replace(/([\\`*_{}[\]<>#|!~])/g, '\\$1').replace(/^(\s*)([-+]|\d+\.) /gm, '$1\\$2 ');
@@ -29,7 +29,7 @@ function tokenizeBBCode(source, warnings) {
     const attributes = (match[3] || '').replace(/^(['"])(.*)\1$/, '$2');
     cursor = pattern.lastIndex;
     if (closing) {
-      if (tag === 'hr') continue;
+      if (tag === 'hr' || tag === 'line') continue;
       if (['list', 'ul', 'ol', 'olist'].includes(tag) && ['*', 'li'].includes(stack.at(-1).tag)) stack.pop();
       if (['tr', 'table'].includes(tag) && ['th', 'td'].includes(stack.at(-1).tag)) stack.pop();
       if (tag === 'table' && stack.at(-1).tag === 'tr') stack.pop();
@@ -54,7 +54,7 @@ function tokenizeBBCode(source, warnings) {
       if (end < 0) warnings.add(tag === 'code' ? 'An unclosed code block was closed during import.' : 'An unclosed noparse tag was closed during import.');
       cursor = end < 0 ? source.length : cursor + end + (tag === 'code' ? 7 : 10);
       pattern.lastIndex = cursor;
-    } else if (tag !== 'hr' && !(tag === 'img' && attributes)) stack.push(node);
+    } else if (tag !== 'hr' && tag !== 'line' && !(tag === 'img' && attributes)) stack.push(node);
   }
   if (cursor < source.length) stack.at(-1).children.push(source.slice(cursor));
   for (const node of stack.slice(1)) {
@@ -154,7 +154,7 @@ export function importBBCode(source) {
         const trailingSpace = typeof next === 'string' && /^[\p{L}\p{N}]/u.test(next) ? ' ' : '';
         return span + trailingSpace;
       }
-      case 'hr': return block('---');
+      case 'hr': case 'line': return block('---');
       case 'list': case 'ul': case 'ol': case 'olist': {
         const numbered = node.tag === 'ol' || node.tag === 'olist' || Boolean(node.attributes);
         if (node.attributes && node.attributes !== '1') warnings.add('A custom list style was converted to a numbered list.');

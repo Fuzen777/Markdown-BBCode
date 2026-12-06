@@ -95,6 +95,16 @@ test('import preserves literal Markdown, code, nested lists, and standalone imag
   assert.match(bbcode, /\[img\]https:\/\/example.com\/image.png\[\/img\]/);
   assert.match(bbcode, /Nested/);
 });
+test('import reads Nexus-normalized [line] rules and [/*] item closers', () => {
+  const imported = importBBCode('Intro\n[line]\n[list]\n[*]One[/*]\n[*]Two\n[list]\n[*]Nested[/*]\n[/list]\n[/*]\n[/list]\nAfter');
+  assert.deepEqual(imported.warnings, []);
+  assert.match(imported.markdown, /Intro\n\n---\n\n/);
+  assert.match(imported.markdown, /\nAfter$/);
+  const bbcode = markdownToBBCode(imported.markdown);
+  assert.match(bbcode, /Intro\n\[line\]\[list\]\[\*\]One/);
+  assert.match(bbcode, /Nested/);
+  assert.match(bbcode, /\nAfter$/);
+});
 test('import distributes colours over paragraphs without losing them', () => {
   const imported = importBBCode('[color=#abcdef]One\n\nTwo[/color]');
   assert.deepEqual(imported.warnings, []);
@@ -205,7 +215,7 @@ test('isHttpUrl validates safe external URLs and divider, image alt, code langua
   assert.match(roundTripped, /!\[Banner Alt\]\(https:\/\/example\.com\/banner\.png\)/);
 });
 
-test('Nexus BBCode glues list openings, keeps single newlines around [hr], and preserves extra blank lines', () => {
+test('Nexus BBCode glues list openings, keeps single newlines around [line], and preserves extra blank lines', () => {
   const standard = markdownToBBCodeWithWarnings('# Heading\n\nPara 1\n\nPara 2\n\n## Section\n\n- Item A\n- Item B\n\nAfter list\n\n1. First\n\n- [ ] Task\n\nClosing');
   assert.equal(
     standard.bbcode,
@@ -290,9 +300,9 @@ test('Nexus BBCode matches glued list findings including nested lists and import
   assert.match(imported.markdown, /- Manual : same as if the mod were off\./);
 });
 
-test('Nexus BBCode keeps single newlines around [hr] across top-level, lists, containers and extra blank lines', () => {
+test('Nexus BBCode keeps single newlines around [line] across top-level, lists, containers and extra blank lines', () => {
   const controlsSource = 'There is no on-screen prompt for any of this, so here is everything you can do.\n\n---\n\n## Controls';
-  const controlsExpected = 'There is no on-screen prompt for any of this, so here is everything you can do.\n[hr]\n[size=5][b]Controls[/b][/size]';
+  const controlsExpected = 'There is no on-screen prompt for any of this, so here is everything you can do.\n[line]\n[size=5][b]Controls[/b][/size]';
   const controlsResult = markdownToBBCodeWithWarnings(controlsSource);
   assert.equal(controlsResult.bbcode, controlsExpected);
   assert.deepEqual(controlsResult.blockOffsets, [
@@ -302,13 +312,13 @@ test('Nexus BBCode keeps single newlines around [hr] across top-level, lists, co
   ]);
   assert.equal(controlsResult.totalLines, 3);
 
-  assert.equal(markdownToBBCode('Para\n\n---\n\n- Item'), 'Para\n[hr][list][*]Item\n[/list]');
-  assert.equal(markdownToBBCode('- Item\n\n---\n\nPara'), '[list][*]Item\n[/list]\n[hr]\nPara');
-  assert.equal(markdownToBBCode('> Before\n>\n> ---\n>\n> After'), '[quote]Before\n[hr]\nAfter[/quote]');
-  assert.equal(markdownToBBCode('> [!note] Info\n> Before\n>\n> ---\n>\n> After'), '[quote][b]Info[/b]\n\nBefore\n[hr]\nAfter[/quote]');
+  assert.equal(markdownToBBCode('Para\n\n---\n\n- Item'), 'Para\n[line][list][*]Item\n[/list]');
+  assert.equal(markdownToBBCode('- Item\n\n---\n\nPara'), '[list][*]Item\n[/list]\n[line]\nPara');
+  assert.equal(markdownToBBCode('> Before\n>\n> ---\n>\n> After'), '[quote]Before\n[line]\nAfter[/quote]');
+  assert.equal(markdownToBBCode('> [!note] Info\n> Before\n>\n> ---\n>\n> After'), '[quote][b]Info[/b]\n\nBefore\n[line]\nAfter[/quote]');
 
   const spacedHr = markdownToBBCodeWithWarnings('Para\n\n\n---\n\n\n## Controls');
-  assert.equal(spacedHr.bbcode, 'Para\n\n[hr]\n\n[size=5][b]Controls[/b][/size]');
+  assert.equal(spacedHr.bbcode, 'Para\n\n[line]\n\n[size=5][b]Controls[/b][/size]');
   assert.deepEqual(spacedHr.blockOffsets, [
     { startLine: 0, endLine: 1 },
     { startLine: 2, endLine: 3 },
