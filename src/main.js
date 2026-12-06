@@ -1863,7 +1863,7 @@ function keyboardShortcut(event) {
     elements['find-bar'].contains(target)
     || (target.matches('input, select') && !target.matches('#visual-editor input[type="checkbox"], #hybrid-blocks input[type="checkbox"]'))
     || (target.matches('textarea') && target !== elements['markdown-source'])
-    || target.closest('.properties-panel, .properties-menu')
+    || target.closest('.properties-panel, .properties-menu, .html-block-editor')
   ));
   const inPreview = Boolean(target && elements['bbcode-preview-pane'].contains(target));
   if (isPlainPasteShortcut(event) && !inPlainInput && !inPreview && !editor.readonly) {
@@ -2243,7 +2243,7 @@ async function initialize() {
       elements['find-bar'].contains(target)
       || target.matches('input, select')
       || (target.matches('textarea') && target !== elements['markdown-source'])
-      || target.closest('.properties-panel, .properties-menu')
+      || target.closest('.properties-panel, .properties-menu, .html-block-editor')
     ));
     if (anyDialogOpen() || inPlainInput || (target && elements['bbcode-preview-pane'].contains(target)) || editor.readonly) return;
     event.preventDefault();

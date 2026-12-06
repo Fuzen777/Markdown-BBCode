@@ -42,8 +42,9 @@ test('the repository TODO.md now parses for Visual mode', () => {
 });
 
 test('parse failures carry a line and map to stable MBB codes', () => {
-  const html = (() => { try { parseMarkdown('# T\n\nText\n\n<script>x</script>\n'); } catch (error) { return error; } })();
-  assert.equal(html.line, 5);
+  // Block HTML now opens as an HTML block; the 002 code stays mapped for errors that name it.
+  assert.doesNotThrow(() => parseMarkdown('# T\n\nText\n\n<script>x</script>\n'));
+  const html = Object.assign(new Error('Unsupported or unfinished HTML.'), { line: 5 });
   const described = describeEditorFallback(html, 'visual', 3);
   assert.equal(described.code, 'MBB-VISUAL-002');
   assert.equal(described.line, 8);

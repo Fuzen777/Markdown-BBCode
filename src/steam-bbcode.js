@@ -23,6 +23,23 @@ export function withoutRawInlineHtml(node) {
   return isRawInlineHtml(node) ? { ...node, marks: node.marks.filter(mark => mark.type !== 'rawInlineHtml') } : node;
 }
 
+// An inline `<!-- comment -->` chip: left out of exports, with no warning.
+export function isInlineHtmlComment(node) {
+  return (node.marks || []).some(mark => mark.type === 'rawInlineHtml' && mark.attrs?.comment);
+}
+
+// HTML comments are not content: exports drop them. Top-level comments stay in the list (as empty
+// chunks the assembler skips) so block indexes keep matching the source; nested ones are removed.
+export function withoutNestedHtmlComments(node) {
+  if (!Array.isArray(node?.content)) return node;
+  return {
+    ...node,
+    content: node.content
+      .filter(child => child.type !== 'htmlComment' && !(child.type === 'text' && isInlineHtmlComment(child)))
+      .map(withoutNestedHtmlComments),
+  };
+}
+
 export function isWikiLink(node) {
   return (node.marks || []).some(mark => mark.type === 'wikiLink');
 }
@@ -328,6 +345,10 @@ function steamBlockNode(node, warnings, allowEmbed = true) {
       const text = (node.content || []).map(child => child.text || '').join('');
       return `[code]${escapeSteamBbcode(text)}[/code]`;
     }
+    case 'htmlComment': return '';
+    case 'htmlBlock':
+      warnings.add(RAW_HTML_WARNING);
+      return escapeSteamBbcode(node.attrs?.raw || '');
     case 'blockquote': return `[quote]${joinSteamBlocks(node.content, warnings, allowEmbed)}[/quote]`;
     case 'toggleBlock': {
       const children = node.content || [];
@@ -380,7 +401,7 @@ function steamBlockNode(node, warnings, allowEmbed = true) {
 export function steamDocumentToBBCodeParts(documentModel) {
   const warnings = new Set();
   const content = documentModel?.content || [];
-  const chunks = content.map(node => steamBlockNode(node, warnings, true));
+  const chunks = content.map(node => steamBlockNode(withoutNestedHtmlComments(node), warnings, true));
   return {
     chunks,
     warnings,

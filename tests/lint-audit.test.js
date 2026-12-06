@@ -28,7 +28,7 @@ test('BBCode lines account for frontmatter, legacy targets win and export errors
   const legacy = bbcodeProblems('---\nformat: mdbbcode\nversion: 1\ntarget: steam\n---\n#### Deep\n', 'a.mdbbcode', 'nexus');
   assert.equal(legacy.target, 'steam');
   assert.deepEqual(summary(legacy.problems), [[6, 'BB-STEAM-H4', 'warning']]);
-  const broken = bbcodeProblems('# T\n\n<script>x</script>\n', null, 'nexus').problems;
+  const broken = bbcodeProblems('# T\n\n3. Item\n', null, 'nexus').problems;
   assert.deepEqual(summary(broken), [[3, 'BB-NEXUS-ERROR', 'error']]);
   assert.equal(bbcodeWarningCode('steam', 'Something new'), 'BB-STEAM-NOTE');
 });

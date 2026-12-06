@@ -181,6 +181,7 @@ export const blockTemplates = {
   spoiler: '||\n\nHidden text\n\n||',
   center: '<div style="text-align: center">\n\nCentered text\n\n</div>',
   divider: '---',
+  comment: '<!-- Comment -->',
   table: '| Column 1 | Column 2 |\n| --- | --- |\n| Text | Text |',
 };
 
@@ -208,6 +209,7 @@ const hybridBlockItems = [
   { key: 'spoiler', label: 'Spoiler Block', aliases: ['hidden', 'spoilerblock'] },
   { key: 'center', label: 'Centered Block', aliases: ['align', 'centerblock'] },
   { key: 'divider', label: 'Divider', aliases: ['hr', 'div', 'line', 'separator'] },
+  { key: 'comment', label: 'Comment', aliases: ['html', 'note', 'remark', '<!--'] },
   { key: 'image', label: 'Image', aliases: ['img', 'picture', 'photo'] },
   { key: 'table', label: 'Table', aliases: ['grid'] },
   { key: 'properties', label: 'Properties', aliases: ['yaml', 'frontmatter', 'metadata', 'meta', 'tags'] },
@@ -837,7 +839,7 @@ export class HybridEditor {
       acceptNode(node) {
         const parent = node.parentElement;
         if (!parent || !node.nodeValue) return NodeFilter.FILTER_REJECT;
-        if (parent.closest('code, pre, a, .wiki-link, .hybrid-image-retry, script, style')) return NodeFilter.FILTER_REJECT;
+        if (parent.closest('code, pre, a, .wiki-link, .hybrid-image-retry, script, style, .raw-inline-html, .html-comment, .html-block')) return NodeFilter.FILTER_REJECT;
         return NodeFilter.FILTER_ACCEPT;
       },
     });

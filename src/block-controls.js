@@ -9,8 +9,11 @@ import { shortcutKey, isTurnIntoShortcut } from './shortcuts.js';
 import { firstLineCenter } from './first-line.js';
 import { calloutExpandPluginKey, STANDARD_CALLOUT_TYPES } from './callout.js';
 import { toggleExpandPluginKey } from './toggle-details.js';
+import { insertHtmlComment, isHtmlNodeType, openHtmlNodeEditor } from './html-block.js';
 
 export const preserveBlockSelectionMeta = 'preserveBlockSelection';
+// Blocks Turn Into leaves alone: a divider, and raw HTML or comments (edited as source instead).
+const isFixedBlock = node => node?.type.name === 'horizontalRule' || isHtmlNodeType(node?.type.name);
 const blockHistoryActionMeta = 'blockHistoryAction';
 
 const listTypes = new Set(['bulletList', 'orderedList', 'taskList']);
@@ -32,6 +35,7 @@ const blockTypes = [
   { key: 'spoilerBlock', label: 'Spoiler Block', aliases: ['spoiler', 'hidden'] },
   { key: 'centerBlock', label: 'Centered Block', aliases: ['center', 'align'] },
   { key: 'horizontalRule', label: 'Divider', aliases: ['hr', 'div', 'line', 'separator'], insertOnly: true },
+  { key: 'htmlComment', label: 'Comment', aliases: ['html', 'note', 'remark', '<!--'], insertOnly: true },
   { key: 'image', label: 'Image', aliases: ['img', 'picture', 'photo'], insertOnly: true },
   { key: 'table', label: 'Table', aliases: ['grid'], insertOnly: true },
   { key: 'properties', label: 'Properties', aliases: ['yaml', 'frontmatter', 'metadata', 'meta', 'tags'], insertOnly: true },
@@ -670,7 +674,7 @@ export class BlockControls {
   }
 
   isExternalInputTarget(target) {
-    return target instanceof Element && Boolean(target.closest('input, textarea, select, dialog, .properties-panel, #find-bar, #folder-sidebar, #outline-docked-pane, .drafts-panel, .popup-menu'));
+    return target instanceof Element && Boolean(target.closest('input, textarea, select, dialog, .properties-panel, #find-bar, #folder-sidebar, #outline-docked-pane, .drafts-panel, .popup-menu, .html-block-editor'));
   }
 
   isNavigableUnitIndex(index) {
@@ -718,6 +722,10 @@ export class BlockControls {
     if (!unit || this.editor.isDestroyed) return;
     this.clearMultiSelection();
     const doc = this.editor.state.doc;
+    if (isHtmlNodeType(unit.node.type.name)) {
+      openHtmlNodeEditor(this.editor, unit.position);
+      return;
+    }
     const selection = unit.node.type.name === 'horizontalRule'
       ? Selection.near(doc.resolve(unit.position), 1)
       : TextSelection.near(doc.resolve(Math.min(unit.position + 1, doc.content.size)), 1);
@@ -927,6 +935,8 @@ export class BlockControls {
   }
 
   editorMoveKeydown(event) {
+    // Keys typed in an HTML block's source editor (src/html-block-editor.js) belong to it.
+    if (this.isExternalInputTarget(event.target)) return;
     if (
       event.key === 'Escape'
       && !event.defaultPrevented
@@ -1072,8 +1082,8 @@ export class BlockControls {
     };
     const current = this.currentUnit();
     const allowConversion = selectedEntries.length
-      ? selectedEntries.some(entry => entry.unit && !hasTable(entry.unit.node) && entry.unit.node.type.name !== 'horizontalRule')
-      : Boolean(current && !hasTable(current.node) && current.node.type.name !== 'horizontalRule');
+      ? selectedEntries.some(entry => entry.unit && !hasTable(entry.unit.node) && !isFixedBlock(entry.unit.node))
+      : Boolean(current && !hasTable(current.node) && !isFixedBlock(current.node));
     const types = blockTypes.filter(type => {
       const schemaKey = type.key.replace(/heading\d/, 'heading').replace('toggle', 'toggleBlock');
       return type.key === 'properties' || Boolean(this.editor.schema.nodes[schemaKey]);
@@ -1496,6 +1506,13 @@ export class BlockControls {
       this.callbacks.onAddProperties?.();
       return;
     }
+    if (type === 'htmlComment') {
+      if (slash && this.slashRange) this.editor.chain().focus().deleteRange(this.slashRange).run();
+      const current = insert && !slash ? this.currentUnit() : null;
+      this.closeMenu();
+      insertHtmlComment(this.editor, { afterPosition: current ? current.position : null });
+      return;
+    }
     if (type === 'image') {
       if (slash && this.slashRange) {
         this.editor.chain().focus().deleteRange(this.slashRange).run();
@@ -1592,7 +1609,7 @@ export class BlockControls {
       node?.descendants(child => { if (child.type.name === 'table') found = true; });
       return found;
     };
-    const convertible = selectedEntries.filter(({ unit }) => unit && !hasTable(unit.node) && unit.node.type.name !== 'horizontalRule');
+    const convertible = selectedEntries.filter(({ unit }) => unit && !hasTable(unit.node) && !isFixedBlock(unit.node));
     if (!convertible.length) {
       this.closeMenu();
       return;

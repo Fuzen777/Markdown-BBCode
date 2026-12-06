@@ -1073,3 +1073,19 @@ button.toast-dismiss.icon-button:hover { background: var(--control); color: var(
 .toast-dismiss .material-icon { width: 18px; height: 18px; }
 
 @media (max-width: 840px) { #editor-panes { flex-direction: column; overflow-y: auto; } #folder-sidebar { flex: 0 0 auto; width: 100% !important; min-width: 0; max-width: none; max-height: 112px; overflow-y: auto; border-right: 0; border-bottom: 1px solid var(--border); } #folder-sidebar .folder-tree { flex: 0 0 auto; overflow: visible; } #folder-resizer { display: none; } #editor-primary { min-height: 82px; } #outline-docked-pane { flex: 0 0 auto; width: 100%; max-height: 76px; border-left: 0; border-top: 1px solid var(--border); } #preview-resizer { width: 100%; height: 6px; cursor: row-resize; } #preview-resizer::after { inset: 2px 0; } #bbcode-preview-pane { width: 100%; min-width: 0; min-height: 92px; height: 34%; max-height: 36%; } .diff-dialog-header, .diff-dialog-description, .diff-dialog-footer { padding-left: 12px; padding-right: 12px; } .diff-view-body { padding: 8px; } .diff-split-header, .diff-split-row, .diff-conflict-split { grid-template-columns: 1fr; } .diff-split-col-title + .diff-split-col-title, .diff-split-row .diff-split-cell + .diff-split-cell, .diff-conflict-split .diff-conflict-side + .diff-conflict-side { border-left: 0; border-top: 1px solid var(--border); } .settings-body { flex-direction: column; } .settings-nav { flex: 0 0 auto; flex-direction: row; border-right: 0; border-bottom: 1px solid var(--border); } .settings-page { padding: 12px; } .rule-description { display: none; } .rule-option { grid-template-columns: 1fr; } }
+
+/* ==> Raw HTML Blocks And Comments (src/html-block.js) <== */
+/* Rendered block HTML stays in normal flow; the dashed outline on hover says it is edited as source. */
+.tiptap .html-block, .tiptap .html-comment { position: relative; margin: 8px 0; border-radius: 6px; cursor: pointer; outline: 1px dashed transparent; outline-offset: 2px; }
+.tiptap .html-block:hover, .tiptap .html-comment:hover { outline-color: var(--border); }
+.tiptap .html-block.ProseMirror-selectednode, .tiptap .html-comment.ProseMirror-selectednode { outline: 2px solid var(--accent); }
+.tiptap .html-block.is-editing, .tiptap .html-comment.is-editing { outline: none; cursor: text; }
+.tiptap .html-block img { max-width: 100%; height: auto; }
+.tiptap .html-block .html-block-source, .tiptap .html-block.is-source pre { margin: 0; padding: 8px 12px; font: 13px/1.5 var(--font-mono); color: var(--text-secondary); white-space: pre-wrap; }
+.tiptap .html-comment { display: block; }
+.tiptap .html-comment-text { display: inline-block; max-width: 100%; padding: 1px 8px; border: 1px solid var(--border); border-radius: 4px; font: 12px/1.6 var(--font-mono); color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.raw-inline-html.is-comment { border-style: dashed; opacity: 0.8; }
+.html-block-editor { border: 1px solid var(--accent); border-radius: 6px; background: var(--control); }
+.html-block-editor .cm-editor { font: 13px/1.5 var(--font-mono); }
+.html-block-editor .cm-editor.cm-focused { outline: none; }
+.html-block-editor .cm-content { padding: 6px 8px; caret-color: var(--text); }

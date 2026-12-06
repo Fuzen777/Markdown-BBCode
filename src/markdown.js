@@ -13,12 +13,14 @@ import { Callout, calloutTitle } from './callout.js';
 import { ToggleSummary, ToggleBlock } from './toggle-details.js';
 import { SearchHighlight } from './find-replace.js';
 import { Ligatures } from './ligatures.js';
-import { steamDocumentToBBCodeParts, RAW_HTML_WARNING, WIKI_LINK_WARNING, isRawInlineHtml, withoutRawInlineHtml, isWikiLink, withoutWikiLink } from './steam-bbcode.js';
+import { steamDocumentToBBCodeParts, RAW_HTML_WARNING, WIKI_LINK_WARNING, isRawInlineHtml, withoutRawInlineHtml, isWikiLink, withoutWikiLink, isInlineHtmlComment, withoutNestedHtmlComments } from './steam-bbcode.js';
 import { codeFenceFor, matchOpeningFence, isClosingFence } from './code-fence.js';
 import { MarkdownManager } from '@tiptap/markdown';
 import { VisualListItems, indentAcrossListBoundary } from './visual-list-items.js';
 import { localLinkKind, wikiLinkKind } from './file-link-index.js';
 import { Marked } from 'marked';
+import { HtmlComment, HtmlBlock, isHtmlNodeType } from './html-block.js';
+import { isStandaloneHtmlComment } from './html-sanitize.js';
 
 function closingDelimiter(source, openingLength, closingPattern, openingPattern, lineOnly = false) {
   let depth = 1;
@@ -213,9 +215,17 @@ const RawInlineHtml = Mark.create({
   code: true,
   inclusive: false,
   priority: 50,
+  // An inline `<!-- comment -->` is shown muted and left out of BBCode exports.
+  addAttributes: () => ({
+    comment: {
+      default: false,
+      parseHTML: element => element.classList.contains('is-comment'),
+      renderHTML: attributes => (attributes.comment ? { class: 'is-comment' } : {}),
+    },
+  }),
   parseHTML: () => [{ tag: 'span.raw-inline-html' }],
-  renderHTML: () => ['span', { class: 'raw-inline-html' }, 0],
-  parseMarkdown: (token, helpers) => helpers.applyMark('rawInlineHtml', [{ type: 'text', text: token.raw }]),
+  renderHTML: ({ HTMLAttributes }) => ['span', mergeAttributes({ class: 'raw-inline-html' }, HTMLAttributes), 0],
+  parseMarkdown: (token, helpers) => helpers.applyMark('rawInlineHtml', [{ type: 'text', text: token.raw }], token.raw.startsWith('<!--') ? { comment: true } : undefined),
   renderMarkdown: (node, helpers) => helpers.renderChildren(node),
 });
 
@@ -456,11 +466,17 @@ function hasExplicitMarkdown(docJson, rawText) {
   return false;
 }
 
+function containsNodeType(node, type) {
+  return node?.type === type || (node?.content || []).some(child => containsNodeType(child, type));
+}
+
 export function parsePastedMarkdown(rawText, html = '') {
   const trimmed = String(rawText || '').trim();
   if (!trimmed || hasRichHtmlMarkup(html) || isHttpUrl(trimmed) || isWindowsPathText(trimmed)) return null;
   try {
     const parsed = parseMarkdown(rawText);
+    // Pasted HTML source stays literal text rather than becoming a rendered HTML block.
+    if (containsNodeType(parsed, 'htmlBlock')) return null;
     return hasExplicitMarkdown(parsed, rawText) ? parsed : null;
   } catch {
     return null;
@@ -648,7 +664,14 @@ function markTightHeadings(tokens) {
       ? trailingSeparatorNewlines(token) + leadingSeparatorNewlines(next)
       : 0;
     const isTightNext = Boolean(next && next.type !== 'space' && gapNewlines < 2);
-    if (token.type === 'heading') {
+    if (token.type === 'html' && token.block) {
+      const previous = tokens[index - 1];
+      const gapBefore = previous && previous.type !== 'space'
+        ? trailingSeparatorNewlines(previous) + leadingSeparatorNewlines(token)
+        : 2;
+      token.tightBefore = gapBefore < 2;
+      token.tightAfter = isTightNext;
+    } else if (token.type === 'heading') {
       token.tightAfter = Boolean(token.tightAfter || isTightNext);
     } else if (token.type === 'centerBlock' && isTightNext) {
       const innerHeading = trailingCenterHeadingToken(token);
@@ -999,17 +1022,37 @@ const UniversalBlockInputRules = Extension.create({
 
 export const editorExtensions = [
   EditorStarterKit.configure({ trailingNode: false, link: { openOnClick: false, autolink: false } }),
-  Image.configure({ inline: true, allowBase64: false, HTMLAttributes: { referrerpolicy: 'no-referrer' } }), RawInlineHtml, WikiLink, InlineSpoiler, SpoilerBlock, CenterBlock, TextColor, Callout, ToggleSummary, ToggleBlock,
+  Image.configure({ inline: true, allowBase64: false, HTMLAttributes: { referrerpolicy: 'no-referrer' } }), RawInlineHtml, HtmlComment, HtmlBlock, WikiLink, InlineSpoiler, SpoilerBlock, CenterBlock, TextColor, Callout, ToggleSummary, ToggleBlock,
   TaskList, TaskItem.configure({ nested: true }), Table, TableRow, TableCell, TableHeader, SearchHighlight, Ligatures, BlockHighlight, ActivePlaceholder, SmartUrlPaste, MarkdownPaste, ListIndentShortcuts, VisualListItems, UniversalBlockInputRules,
 ];
 // The upstream serializer does not know that literal pipes delimit our custom spoiler marks.
 // Inline HTML tags become RawInlineHtml text instead of going through Tiptap's HTML parsing,
 // which would drop or rewrite them.
+// Marked's block `html` tokens become htmlComment/htmlBlock tokens (src/html-block.js), keeping
+// their source without the line terminator and the spacing markTightHeadings recorded.
+function htmlBlockToken(token) {
+  if (token?.type !== 'html' || !token.block) return token;
+  const raw = token.raw.replace(/\n+$/, '');
+  return {
+    type: isStandaloneHtmlComment(raw) ? 'htmlComment' : 'htmlBlock',
+    raw,
+    tightBefore: Boolean(token.tightBefore),
+    tightAfter: Boolean(token.tightAfter),
+  };
+}
+
+// Two blocks written with a single newline between them instead of a blank line.
+function isTightBoundary(previous, next) {
+  return endsWithTightHeading(previous)
+    || (isHtmlNodeType(previous?.type) && Boolean(previous.attrs?.tightAfter))
+    || (isHtmlNodeType(next?.type) && Boolean(next.attrs?.tightBefore));
+}
+
 class EditorMarkdownManager extends MarkdownManager {
   escapeMarkdownSyntax(text) { return super.escapeMarkdownSyntax(text).replaceAll('|', '\\|'); }
   parseTokens(tokens, parseImplicitEmptyParagraphs = false) {
     markTightHeadings(tokens);
-    return super.parseTokens(tokens, parseImplicitEmptyParagraphs);
+    return super.parseTokens(tokens.map(htmlBlockToken), parseImplicitEmptyParagraphs);
   }
   parseInlineTokens(tokens) {
     return super.parseInlineTokens(tokens.map(token => (token.type === 'html' && !token.block ? { type: 'rawInlineHtml', raw: token.raw } : token)));
@@ -1018,11 +1061,11 @@ class EditorMarkdownManager extends MarkdownManager {
     if (
       Array.isArray(nodeOrNodes)
       && separator === '\n\n'
-      && nodeOrNodes.some(endsWithTightHeading)
+      && nodeOrNodes.some(node => endsWithTightHeading(node) || isHtmlNodeType(node?.type))
     ) {
       let result = '';
       for (let i = 0; i < nodeOrNodes.length; i++) {
-        const tight = i > 0 && endsWithTightHeading(nodeOrNodes[i - 1]);
+        const tight = i > 0 && isTightBoundary(nodeOrNodes[i - 1], nodeOrNodes[i]);
         if (i > 0) result += tight ? '\n' : separator;
         let rendered = this.renderNodeToMarkdown(nodeOrNodes[i], parentNode, i, level);
         if (tight && rendered.startsWith('\n')) rendered = rendered.replace(/^\n+/, '');
@@ -1038,7 +1081,6 @@ const documentSchema = getSchema(editorExtensions);
 
 function validateTokens(tokens) {
   for (const token of tokens) {
-    if (token.type === 'html' && token.block) throw new Error('Unsupported or unfinished HTML. Only the colour span and centred div wrappers are supported.');
     if (token.type === 'def') throw new Error('Reference definitions are preserved in Source or Hybrid mode.');
     if (token.header) token.header.forEach(cell => validateTokens(cell.tokens || []));
     if (token.rows) token.rows.forEach(row => row.forEach(cell => validateTokens(cell.tokens || [])));
@@ -1181,6 +1223,8 @@ function bbcodeNode(node) {
     case 'heading': return `[size=${7 - node.attrs.level}][b]${inline()}[/b][/size]`;
     case 'hardBreak': return '\n';
     case 'horizontalRule': return '[hr]';
+    case 'htmlComment': return '';
+    case 'htmlBlock': return node.attrs?.raw || '';
     case 'image': return `[img]${safeUrl(node.attrs.src)}[/img]`;
     case 'blockquote': return `[quote]${blocks()}[/quote]`;
     case 'toggleBlock': {
@@ -1296,7 +1340,7 @@ function extractTopLevelExtraBlanks(source, content, separatorNewlines) {
   const isEmptyParagraph = node => node.type === 'paragraph' && (!node.content || !node.content.length);
   const nonEmptyIndices = [];
   for (let index = 0; index < content.length; index++) {
-    if (!isEmptyParagraph(content[index])) nonEmptyIndices.push(index);
+    if (!isEmptyParagraph(content[index]) && !isExportedAsNothing(content[index])) nonEmptyIndices.push(index);
   }
   if (nonEmptyIndices.length < 2) return defaultExtras;
 
@@ -1305,11 +1349,20 @@ function extractTopLevelExtraBlanks(source, content, separatorNewlines) {
   let seenContent = false;
   let prevEndedWithNewline = true;
   let spaces = 0;
+  let spacesBeforeSkipped = 0;
   for (const segment of segments) {
     if (segment.type === 'space') {
       if (seenContent) spaces++;
       continue;
     }
+    // A comment is dropped from the export: the blank lines around it count once, not twice.
+    if (segment.type === 'html' && isStandaloneHtmlComment(segment.raw)) {
+      spacesBeforeSkipped = Math.max(spacesBeforeSkipped, spaces);
+      spaces = 0;
+      continue;
+    }
+    spaces = Math.max(spaces, spacesBeforeSkipped);
+    spacesBeforeSkipped = 0;
     if (seenContent) spaceCounts.push(prevEndedWithNewline ? spaces : Math.max(0, spaces - 1));
     seenContent = true;
     prevEndedWithNewline = /\n$/.test(segment.raw);
@@ -1325,10 +1378,20 @@ function extractTopLevelExtraBlanks(source, content, separatorNewlines) {
     const extraIntentional = Math.max(0, spaceCounts[index] - 1);
     const wantedTotal = baseBetweenNonEmpty + extraIntentional;
     let actualBaseSum = 0;
-    for (let gap = startIdx; gap < endIdx; gap++) actualBaseSum += separatorNewlines(gap, gap + 1);
+    let previousRendered = startIdx;
+    for (let next = startIdx + 1; next <= endIdx; next++) {
+      if (isExportedAsNothing(content[next])) continue;
+      actualBaseSum += separatorNewlines(previousRendered, next);
+      previousRendered = next;
+    }
     extras[startIdx] += Math.max(0, wantedTotal - actualBaseSum);
   }
   return extras;
+}
+
+// A top-level HTML comment: an empty chunk with no separators around it, so it adds no lines.
+function isExportedAsNothing(node) {
+  return node?.type === 'htmlComment';
 }
 
 function assembleBBCodeOutput(source, content, chunks, warnings, separatorNewlines) {
@@ -1336,16 +1399,25 @@ function assembleBBCodeOutput(source, content, chunks, warnings, separatorNewlin
   const blockOffsets = [];
   let currentLine = 0;
   let bbcode = '';
+  let previousRendered = -1;
+  let previousLineCount = 1;
   for (let index = 0; index < content.length; index++) {
+    if (isExportedAsNothing(content[index])) {
+      const anchorLine = blockOffsets.findLast(offset => offset.endLine > offset.startLine)?.endLine ?? 0;
+      blockOffsets.push({ startLine: anchorLine, endLine: anchorLine });
+      continue;
+    }
     const text = chunks[index];
     const lineCount = text ? text.split('\n').length : 1;
+    if (previousRendered >= 0) {
+      const sep = separatorNewlines(previousRendered, index) + extraBlanks[previousRendered];
+      bbcode += '\n'.repeat(sep);
+      currentLine += (previousLineCount - 1) + sep;
+    }
     blockOffsets.push({ startLine: currentLine, endLine: currentLine + lineCount });
     bbcode += text;
-    if (index < content.length - 1) {
-      const sep = separatorNewlines(index, index + 1) + extraBlanks[index];
-      bbcode += '\n'.repeat(sep);
-      currentLine += (lineCount - 1) + sep;
-    }
+    previousRendered = index;
+    previousLineCount = lineCount;
   }
   const totalLines = bbcode ? bbcode.split('\n').length : 1;
   return { bbcode, warnings: [...warnings], blockOffsets, totalLines };
@@ -1366,12 +1438,12 @@ export function markdownToBBCodeWithWarnings(source, target = 'nexus') {
     if (node.type === 'table') warnings.add('Tables are exported as text rows; column alignment is not retained.');
     if (node.type === 'taskList') warnings.add('Task checkboxes are exported as text, not interactive controls.');
     if (node.type === 'callout') warnings.add('Callouts are exported as titled quotes; collapsible callouts use spoilers.');
-    if (isRawInlineHtml(node)) warnings.add(RAW_HTML_WARNING);
+    if ((isRawInlineHtml(node) && !isInlineHtmlComment(node)) || node.type === 'htmlBlock') warnings.add(RAW_HTML_WARNING);
     if (isWikiLink(node)) warnings.add(WIKI_LINK_WARNING);
     node.content?.forEach(inspect);
   };
   inspect(documentModel);
-  const chunks = content.map(bbcodeNode);
+  const chunks = content.map(node => bbcodeNode(withoutNestedHtmlComments(node)));
   const separatorNewlines = (prevIdx, nextIdx) => nexusSeparatorNewlines(content[prevIdx], content[nextIdx]);
   return assembleBBCodeOutput(source, content, chunks, warnings, separatorNewlines);
 }

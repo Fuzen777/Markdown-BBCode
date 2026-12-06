@@ -273,7 +273,7 @@ export function findLigatureMatchesInMarkdown(text) {
 export const ligaturesPluginKey = new PluginKey('ligatures');
 
 function hasExcludedMark($pos, marks = []) {
-  const check = mark => mark?.type?.name === 'code' || mark?.type?.name === 'link';
+  const check = mark => ['code', 'link', 'rawInlineHtml'].includes(mark?.type?.name);
   return $pos.marks().some(check) || marks.some(check);
 }
 
@@ -351,7 +351,7 @@ export const Ligatures = Extension.create({
             state.doc.descendants((node, pos) => {
               if (node.type.spec.code) return false;
               if (!node.isText) return true;
-              if (node.marks?.some(mark => mark.type.name === 'code' || mark.type.name === 'link')) return false;
+              if (node.marks?.some(mark => ['code', 'link', 'rawInlineHtml'].includes(mark.type.name))) return false;
               const matches = findLigatureMatchesInPlainText(node.text, { excludeLineStartDivider: true });
               for (const match of matches) {
                 const absFrom = pos + match.from;

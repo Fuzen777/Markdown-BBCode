@@ -63,7 +63,7 @@ test('source-only fixes and identical documents produce no transaction; unparsea
   const whitespace = plan(spaced, applyEdit(spaced, fixFor(spaced, 'MD019'))).result;
   assert.deepEqual([whitespace.safe, whitespace.patch, whitespace.transaction], [true, null, null]);
   assert.equal(topLevelPatch(docOf('# Same\n'), docOf('# Same\n')), null);
-  const broken = plan('# T\n', '# T\n\n<script>x</script>\n').result;
+  const broken = plan('# T\n', '# T\n\nText [a][r]\n\n[r]: https://x.y\n').result;
   assert.equal(broken.safe, false);
   assert.match(broken.reason, /^parse:/);
 });

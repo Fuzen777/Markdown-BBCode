@@ -143,7 +143,8 @@ test('editing a heading marker preserves frontmatter and all untouched whitespac
 test('unsupported HTML is displayed safely and preserved when another block changes', async ({ page }) => {
   const raw = '<script>window.hybridUnexpectedExecution = true</script>\n\n';
   await openDocument(page, raw + '# Heading\n\nTail');
-  await expect(page.locator('.raw-block')).toHaveText(raw);
+  // Nothing in a script block is renderable, so its preview shows the source.
+  await expect(page.locator('#hybrid-blocks .html-block-source')).toHaveText(raw.trim());
   expect(await page.evaluate(() => window.hybridUnexpectedExecution)).toBeUndefined();
   await activateBlock(page, 2);
   await activeBlock(page).press('Control+Home');

@@ -29,10 +29,40 @@ for (const fixture of fixtures) {
 test('multi-paragraph spoilers keep paragraph boundaries', () => {
   assert.equal(markdownToBBCode(fixtures[2]), '[spoiler]First paragraph\n\nSecond paragraph[/spoiler]');
 });
-test('unrecognized HTML fails instead of silently dropping content', () => {
-  assert.throws(() => parseMarkdown('<script>alert(1)</script>'), /Unsupported/);
-  assert.throws(() => parseMarkdown('<div style="text-align: right">text</div>'), /Unsupported/);
+test('block HTML and comments open as raw nodes that keep their source and spacing', () => {
+  const script = parseMarkdown('<script>alert(1)</script>');
+  assert.deepEqual(script.content.map(node => [node.type, node.attrs.raw]), [['htmlBlock', '<script>alert(1)</script>']]);
+  assert.equal(parseMarkdown('<div style="text-align: right">text</div>').content[0].type, 'htmlBlock');
   assert.throws(() => markdownToBBCode('[bad](javascript:alert)'), /HTTP/);
+  const koma = 'Intro\n\n<!-- koma:start -->\n## Issue Tracking\n\n- Run it.\n- Log it.\n<!-- koma:end -->\n';
+  const documentModel = parseMarkdown(koma);
+  assert.deepEqual(documentModel.content.map(node => node.type), ['paragraph', 'htmlComment', 'heading', 'bulletList', 'htmlComment']);
+  assert.deepEqual({ ...documentModel.content[1].attrs }, { raw: '<!-- koma:start -->', tightBefore: false, tightAfter: true });
+  assert.deepEqual({ ...documentModel.content[4].attrs }, { raw: '<!-- koma:end -->', tightBefore: true, tightAfter: false });
+  for (const source of [koma, 'a\n<!-- c -->\nb\n', '<!--\nmulti\nline\n-->\n\n# H\n', '<div>\n**x**\n</div>\n\ntext\n', '> quote\n>\n> <!-- c -->\n', '<table>\n<tr><td>A</td></tr>\n</table>\n']) {
+    assert.equal(serializeMarkdown(parseMarkdown(source)), source.replace(/\n$/, ''));
+  }
+  // Two comments on one line, or a comment with text after it, are general HTML blocks.
+  assert.equal(parseMarkdown('<!-- a --> <!-- b -->').content[0].type, 'htmlBlock');
+  assert.equal(parseMarkdown('<!-- a --> tail').content[0].type, 'htmlBlock');
+});
+
+test('HTML comments are dropped from exports and HTML blocks export as text with a warning', () => {
+  const source = 'Intro\n\n<!-- koma:start -->\n## Issue\n\nText <!-- inline --> here\n\n> Quote\n>\n> <!-- nested -->\n<!-- koma:end -->\n\nOutro\n';
+  for (const target of ['nexus', 'steam']) {
+    const exported = markdownToBBCodeWithWarnings(source, target);
+    assert.doesNotMatch(exported.bbcode, /<!--|koma|inline|nested/);
+    assert.deepEqual([...exported.warnings], []);
+    assert.match(exported.bbcode, /^Intro\n\n/);
+    assert.match(exported.bbcode, /\nOutro$/);
+    assert.equal(exported.blockOffsets.length, parseMarkdown(source).content.length);
+    const html = markdownToBBCodeWithWarnings('<div>\nRaw\n</div>\n\nText', target);
+    assert.equal(html.bbcode, '<div>\nRaw\n</div>\n\nText');
+    assert.deepEqual([...html.warnings], ['Raw HTML is exported as plain text.']);
+  }
+  // Blank lines on both sides of a dropped comment count once.
+  assert.equal(markdownToBBCode('a\n\n<!-- c -->\n\nb'), 'a\n\nb');
+  assert.equal(markdownToBBCode('a\n\n\n<!-- c -->\n\nb'), markdownToBBCode('a\n\n\nb'));
 });
 test('inline HTML tags stay literal text and round-trip unchanged', () => {
   for (const source of ['A toast says "Started <name>"; done.', 'Press <kbd>Ctrl</kbd>+**<b>X**', 'Line<br>two <!-- note -->', '*a <x> b* and [go <y>](https://e.com)']) {
@@ -130,7 +160,10 @@ test('unsupported markup inside task items and table cells is never silently dro
   // Inline tags are kept as literal raw-HTML text, never dropped or executed.
   assert.equal(serializeMarkdown(parseMarkdown('- [ ] <script>Bad</script>')), '- [ ] <script>Bad</script>');
   assert.match(serializeMarkdown(parseMarkdown('| A |\n| --- |\n| <script>Bad</script> |')), /\| <script>Bad<\/script> \|/);
-  assert.throws(() => parseMarkdown('- [ ] Item\n\n  <script>Bad</script>'), /Unsupported/);
+  // Block HTML inside an item is kept as a raw block; like any non-paragraph child it is written on the next line.
+  const itemHtml = serializeMarkdown(parseMarkdown('- [ ] Item\n\n  <script>Bad</script>'));
+  assert.equal(itemHtml, '- [ ] Item\n  <script>Bad</script>');
+  assert.equal(serializeMarkdown(parseMarkdown(itemHtml)), itemHtml);
   assert.throws(() => parseMarkdown('[reference]: https://example.com'), /Reference/);
 });
 
@@ -683,7 +716,8 @@ test('toggleBlock (<details><summary>) round-trips nested toggles, fenced code a
     markdownToBBCode('<details>\n<summary></summary>\n\nOnly body\n\n</details>', 'steam'),
     '[spoiler]Only body[/spoiler]',
   );
-  assert.throws(() => parseMarkdown('<details>\n<summary>Unclosed</summary>\n\nText'), /Unsupported/);
+  // An unclosed toggle is not a toggle: its HTML stays raw and the text after it stays a paragraph.
+  assert.deepEqual(parseMarkdown('<details>\n<summary>Unclosed</summary>\n\nText').content.map(node => node.type), ['htmlBlock', 'paragraph']);
 });
 
 test('tight heading spacing preserves single newline in Markdown and Nexus BBCode', () => {

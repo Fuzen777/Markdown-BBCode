@@ -295,12 +295,12 @@ test('autosave writes only Markdown and leaves existing BBCode untouched', async
 });
 
 test('unsupported export content stays saved and raises an error only on export', async ({ page }) => {
-  await setSource(page, '<script>not allowed</script>');
+  await setSource(page, '3. Not allowed');
   await saveDraft(page);
   await expect(page.locator('#save-status')).toHaveText('Markdown Saved');
   await page.getByRole('button', { name: 'Copy BBCode', exact: true }).click();
-  await expect(page.locator('#notice')).toContainText('Unsupported');
-  expect(await page.evaluate(() => window.testDesktop.files['C:\\Page.md'].content)).toBe('<script>not allowed</script>');
+  await expect(page.locator('#notice')).toContainText('numbered lists starting at 1');
+  expect(await page.evaluate(() => window.testDesktop.files['C:\\Page.md'].content)).toBe('3. Not allowed');
   expect(await page.evaluate(() => window.testDesktop.files['C:\\Page.bbcode'])).toBeUndefined();
 });
 
@@ -657,8 +657,8 @@ test('live BBCode preview updates while editing, isolates errors and fits narrow
   await page.getByRole('button', { name: 'Bold', exact: true }).click();
   await expect(page.getByLabel('Generated BBCode', { exact: true })).toHaveValue('[b]Preview text[/b]');
 
-  await setSource(page, '<script>bad</script>');
-  await expect(page.locator('#bbcode-preview-notes')).toContainText('Unsupported');
+  await setSource(page, '3. Bad');
+  await expect(page.locator('#bbcode-preview-notes')).toContainText('numbered lists starting at 1');
   await expect(page.locator('#notice')).toBeHidden();
 
   await page.setViewportSize({ width: 720, height: 480 });
@@ -1503,18 +1503,60 @@ test('Visual opens bold, italic and linked inline code and switching modes keeps
 });
 
 test('a document Visual cannot open falls back to Source with a coded error notice and still saves', async ({ page }) => {
-  const source = '# Title\n\nIntro\n\n<script>alert(1)</script>\n';
+  const source = '# Title\n\nIntro [a][r]\n\n[r]: https://example.com\n';
   await setSource(page, source);
   await page.getByRole('button', { name: 'Visual', exact: true }).click();
   const notice = page.locator('#notice');
   await expect(notice).toBeVisible();
   await expect(notice).toHaveClass(/error/);
-  await expect(notice).toHaveAttribute('data-error-code', 'MBB-VISUAL-002');
-  await expect(page.locator('#notice-text')).toHaveText("Visual mode can't open this document (MBB-VISUAL-002: unsupported or unfinished HTML at line 5). Source view keeps it unchanged.");
+  await expect(notice).toHaveAttribute('data-error-code', 'MBB-VISUAL-003');
+  await expect(page.locator('#notice-text')).toHaveText("Visual mode can't open this document (MBB-VISUAL-003: reference link definitions at line 5). Source view keeps it unchanged.");
   await expect(page.getByRole('button', { name: 'Source', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue(source);
   await saveDraft(page);
   expect(await page.evaluate(() => window.testDesktop.files['C:\\Page.md'].content)).toBe(source);
+});
+
+test('block HTML renders sanitized and comments show as chips in Visual and Hybrid, saving unchanged', async ({ page }) => {
+  const source = '# Title\n\nIntro\n<!-- koma:start -->\n## Issue Tracking\n\n- Run it.\n<!-- koma:end -->\n\n<div align="center">\n<b>Bold</b> <img src="x" onerror="window.blockHtmlRan=1"> <a href="javascript:alert(1)">Link</a>\n<script>window.blockHtmlRan=2</script>\n</div>\n\nOutro\n';
+  await setSource(page, source);
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await expect(page.locator('#notice')).toBeHidden();
+  await expect(page.locator('.tiptap .html-comment-text')).toHaveText(['<!-- koma:start -->', '<!-- koma:end -->']);
+  const block = page.locator('.tiptap .html-block');
+  await expect(block.locator('b')).toHaveText('Bold');
+  await expect(block.locator('script, img')).toHaveCount(0);
+  await expect(block.locator('a')).not.toHaveAttribute('href', /javascript/);
+  await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  await expect(page.locator('#hybrid-blocks .html-comment-text').first()).toHaveText('<!-- koma:start -->');
+  await expect(page.locator('#hybrid-blocks .html-block b')).toHaveText('Bold');
+  expect(await page.evaluate(() => window.blockHtmlRan)).toBeUndefined();
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue(source);
+  await saveDraft(page);
+  expect(await page.evaluate(() => window.testDesktop.files['C:\\Page.md'].content)).toBe(source);
+});
+
+test('clicking an HTML comment in Visual edits its source in place and inserting a comment opens its editor', async ({ page }) => {
+  await setSource(page, 'Intro\n<!-- old note -->\nOutro\n');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await page.locator('.tiptap .html-comment').click();
+  const editor = page.getByRole('textbox', { name: 'HTML Source' });
+  await expect(editor).toBeFocused();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type('<!-- new note -->');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.tiptap .html-comment-text')).toHaveText('<!-- new note -->');
+  await page.locator('.tiptap p').last().click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('/comment');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('textbox', { name: 'HTML Source' })).toBeFocused();
+  await page.keyboard.type('Added');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue('Intro\n<!-- new note -->\nOutro\n\n<!-- Added -->\n');
 });
 
 test('inline HTML tags open in Visual as literal chips and survive Visual and Hybrid unchanged', async ({ page }) => {
