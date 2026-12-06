@@ -88,8 +88,24 @@ function joinConverted(parts) {
   return result;
 }
 
+// A Nexus quoted title, `[quote][size=N][b]Title[/b][/size][/quote]`, as written by the
+// `nexusQuoteHeadings` export: returns the heading level and the bold node, or null.
+function quotedHeading(node) {
+  const only = parent => {
+    const meaningful = parent.children.filter(child => typeof child !== 'string' || child.trim());
+    return meaningful.length === 1 && typeof meaningful[0] === 'object' ? meaningful[0] : null;
+  };
+  if (node.attributes) return null;
+  const size = only(node);
+  const level = 7 - Number(size?.attributes);
+  if (size?.tag !== 'size' || !/^[1-6]$/.test(size.attributes) || level < 1 || level > 6) return null;
+  const bold = only(size);
+  return bold?.tag === 'b' ? { level, bold } : null;
+}
+
 export function importBBCode(source) {
   const warnings = new Set();
+  const quotedLevels = new Set();
   const tree = tokenizeBBCode(source.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n'), warnings);
   function convert(node, siblings = [], index = 0, parentTag = 'root') {
     if (typeof node === 'string') return escapeMarkdown(node);
@@ -135,9 +151,16 @@ export function importBBCode(source) {
         if (!/^https?:\/\//i.test(url) || /[<>\r\n]/.test(url)) { warnings.add('An unsupported image address was kept as text.'); return escapeMarkdown(url); }
         return `![](<${url}>)`;
       }
-      case 'quote':
+      case 'quote': {
+        const heading = quotedHeading(node);
+        if (heading) {
+          quotedLevels.add(heading.level);
+          const title = joinConverted(heading.bold.children.map((child, childIndex) => convert(child, heading.bold.children, childIndex, 'b'))).trim();
+          if (title && !title.includes('\n')) return block(`${'#'.repeat(heading.level)} ${title}`);
+        }
         if (node.attributes) warnings.add('Quote attribution was converted to ordinary text.');
         return block((node.attributes ? `${escapeMarkdown(node.attributes)}\n\n` : '') + content().trim().split('\n').map(line => `> ${line}`).join('\n'));
+      }
       case 'code': {
         const rawCode = node.children.join('');
         const prev = index > 0 ? siblings[index - 1] : null;
@@ -206,6 +229,9 @@ export function importBBCode(source) {
     }
   }
   const converted = convert(tree).trim();
-  const markdown = serializeMarkdown(parseMarkdown(converted));
-  return { markdown, warnings: [...warnings] };
+  const body = serializeMarkdown(parseMarkdown(converted));
+  // Quoted titles become ordinary headings; front matter keeps them quoted on the next Nexus export.
+  const levels = [...quotedLevels].sort();
+  const frontMatter = !levels.length ? '' : `---\nnexusQuoteHeadings: ${levels.length === 6 ? 'all' : `[${levels.map(level => `h${level}`).join(', ')}]`}\n---\n`;
+  return { markdown: frontMatter + body, warnings: [...warnings] };
 }

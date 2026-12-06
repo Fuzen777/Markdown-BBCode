@@ -5,7 +5,7 @@
 // prefix to the editor; nothing in the Markdown body is touched.
 import { createIcon, setButtonIcon } from '../icons.js';
 import { shortcutKey } from '../shortcuts.js';
-import { FrontMatter, PROPERTY_TYPES, propertyType, canConvert, convertValue, BBCODE_FORMAT_KEY, LINT_DISABLE_KEY } from './properties-model.js';
+import { FrontMatter, PROPERTY_TYPES, propertyType, canConvert, convertValue, BBCODE_FORMAT_KEY, LINT_DISABLE_KEY, NEXUS_QUOTE_HEADINGS_KEY, HEADING_LEVELS } from './properties-model.js';
 
 let lintRuleCatalogPromise = null;
 async function loadLintRuleCatalog() {
@@ -65,6 +65,7 @@ export class PropertiesPanel {
     this.drag = null;
     this.bbcodeFormatSlot = null;
     this.lintDisableSlot = null;
+    this.quoteHeadingsSlot = null;
     this.build();
   }
 
@@ -80,13 +81,14 @@ export class PropertiesPanel {
     this.header = element('div', { className: 'properties-header' }, [this.toggle, this.copyButton]);
     this.bbcodeFormatSlot = element('div', { className: 'property-bbcode-slot', hidden: true });
     this.lintDisableSlot = element('div', { className: 'property-lint-disable-slot', hidden: true });
+    this.quoteHeadingsSlot = element('div', { className: 'property-bbcode-slot property-quote-headings-slot', hidden: true });
     this.rows = element('div', { className: 'properties-rows', role: 'list', 'aria-label': 'Properties' });
     this.addButton = this.addPropertyButton([]);
     this.status = element('span', { className: 'properties-status', role: 'status' });
     this.undoButton = element('button', { type: 'button', className: 'properties-undo', text: 'Undo', hidden: true });
     this.undoButton.onclick = () => this.undo();
     this.footer = element('div', { className: 'properties-footer' }, [this.addButton, this.status, this.undoButton]);
-    this.content = element('div', { className: 'properties-body' }, [this.bbcodeFormatSlot, this.lintDisableSlot, this.rows, this.footer]);
+    this.content = element('div', { className: 'properties-body' }, [this.bbcodeFormatSlot, this.quoteHeadingsSlot, this.lintDisableSlot, this.rows, this.footer]);
     this.element = element('section', { className: 'properties-panel', 'aria-label': 'Document Properties' }, [this.header, this.content]);
     this.element.addEventListener('keydown', event => this.keydown(event));
     this.boundOutside = event => { if (this.menu && !this.menu.contains(event.target)) this.closeMenu(); };
@@ -139,10 +141,56 @@ export class PropertiesPanel {
   isMdbbcodeDoc() { return Boolean(this.callbacks.isMdbbcode?.()); }
   isLintEnabled() { return Boolean(this.callbacks.isLintEnabled?.()); }
   showSpecialBBCodeFormat() { return Boolean(this.model && (this.isMdbbcodeDoc() || this.model.hasKey([BBCODE_FORMAT_KEY]))); }
+  // Shown beside a Nexus BBCode Format (set or inherited), or whenever the key is already present.
+  showSpecialQuoteHeadings() {
+    if (!this.model) return false;
+    if (this.model.hasKey([NEXUS_QUOTE_HEADINGS_KEY])) return true;
+    if (!this.showSpecialBBCodeFormat()) return false;
+    const state = this.model.bbcodeFormatState(this.isMdbbcodeDoc());
+    if (state.unsupported) return false;
+    return state.value ? state.value === 'nexus' : this.callbacks.getGlobalBBCodeTarget?.() !== 'steam';
+  }
   showSpecialLintDisable() { return Boolean(this.model && (this.isLintEnabled() || this.model.hasKey([LINT_DISABLE_KEY]))); }
 
   syncGlobalTarget() {
     if (!this.bbcodeFormatSlot.hidden) this.renderBBCodeFormatRow();
+    this.renderQuoteHeadingsRow();
+  }
+
+  renderQuoteHeadingsRow() {
+    if (!this.showSpecialQuoteHeadings()) {
+      this.quoteHeadingsSlot.hidden = true;
+      this.quoteHeadingsSlot.replaceChildren();
+      return;
+    }
+    this.quoteHeadingsSlot.hidden = false;
+    const active = new Set(this.model.quoteHeadingLevels());
+    const allOn = active.size === HEADING_LEVELS.length;
+    const iconWrap = element('span', { className: 'property-bbcode-icon', 'aria-hidden': 'true' }, [createIcon('format_quote')]);
+    const label = element('span', { className: 'property-key property-bbcode-label', text: 'Quoted Headings', title: `${NEXUS_QUOTE_HEADINGS_KEY} YAML property: wraps these heading levels in [quote] in Nexus BBCode` });
+    const group = element('div', { className: 'mode-switch bbcode-format-switch quote-headings-switch', role: 'group', 'aria-label': 'Quoted Headings' });
+    const allButton = element('button', { type: 'button', className: 'bbcode-format-option', text: 'All', title: allOn ? 'Stop Quoting Headings' : 'Quote Every Heading Level', 'aria-pressed': String(allOn) });
+    allButton.onclick = () => this.apply(model => model.setQuoteHeadingLevels(allOn ? [] : HEADING_LEVELS), { rebuild: true });
+    group.append(allButton);
+    for (const level of HEADING_LEVELS) {
+      const on = active.has(level);
+      const button = element('button', { type: 'button', className: 'bbcode-format-option', text: `H${level}`, title: `${on ? 'Stop Quoting' : 'Quote'} H${level} Headings in Nexus BBCode`, 'aria-pressed': String(on) });
+      button.onclick = () => this.apply(model => {
+        const next = new Set(model.quoteHeadingLevels());
+        if (next.has(level)) next.delete(level); else next.add(level);
+        model.setQuoteHeadingLevels([...next]);
+      }, { rebuild: true });
+      group.append(button);
+    }
+    const hint = element('span', { className: 'quote-headings-hint', text: active.size ? 'Nexus Export Only' : 'Off' });
+    const valueCell = element('div', { className: 'property-value property-bbcode-value' }, [group, hint]);
+    this.quoteHeadingsSlot.replaceChildren(element('div', { className: 'property-line property-bbcode-line' }, [
+      element('span', { className: 'property-bbcode-spacer', 'aria-hidden': 'true' }),
+      iconWrap,
+      label,
+      valueCell,
+      element('span', { className: 'property-bbcode-spacer', 'aria-hidden': 'true' }),
+    ]));
   }
 
   renderBBCodeFormatRow() {
@@ -335,6 +383,7 @@ export class PropertiesPanel {
   render(focus = null) {
     this.closeMenu();
     this.renderBBCodeFormatRow();
+    this.renderQuoteHeadingsRow();
     this.renderLintDisableRow();
     this.rows.replaceChildren();
     if (this.model) this.renderRows([], this.rows);
@@ -354,8 +403,9 @@ export class PropertiesPanel {
   entries(parentPath) {
     const hideSpecial = !parentPath.length && this.showSpecialBBCodeFormat();
     const hideLintDisable = !parentPath.length && this.showSpecialLintDisable();
+    const hideQuoteHeadings = !parentPath.length && this.showSpecialQuoteHeadings();
     return this.model.entries(parentPath)
-      .filter(entry => !(hideSpecial && entry.key === BBCODE_FORMAT_KEY) && !(hideLintDisable && entry.key === LINT_DISABLE_KEY))
+      .filter(entry => !(hideSpecial && entry.key === BBCODE_FORMAT_KEY) && !(hideLintDisable && entry.key === LINT_DISABLE_KEY) && !(hideQuoteHeadings && entry.key === NEXUS_QUOTE_HEADINGS_KEY))
       .map(entry => {
         const emptyType = entry.value === null && entry.keyEditable ? this.emptyTypes.get(pathId([...parentPath, entry.key])) : null;
         return emptyType ? { ...entry, type: emptyType } : entry;

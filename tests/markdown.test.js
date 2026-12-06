@@ -6,6 +6,7 @@ import { parseMarkdown, serializeMarkdown, parsePastedMarkdown, stripMarkdownFor
 import { bbcodeProblems } from '../src/lint/bbcode-lint.js';
 import { WIKI_LINK_WARNING } from '../src/steam-bbcode.js';
 import { importBBCode } from '../src/bbcode-import.js';
+import { documentToBBCode, normalizeQuoteHeadingLevels } from '../src/document-format.js';
 
 const fixtures = [
   '# Heading\n\n**Bold** and *italic* and ~~struck~~.',
@@ -104,6 +105,26 @@ test('import reads Nexus-normalized [line] rules and [/*] item closers', () => {
   assert.match(bbcode, /Intro\n\[line\]\[list\]\[\*\]One/);
   assert.match(bbcode, /Nested/);
   assert.match(bbcode, /\nAfter$/);
+});
+test('nexusQuoteHeadings wraps chosen heading levels in [quote] on Nexus only', () => {
+  const body = '<div style="text-align: center">\n\n# Title\n\n</div>\n\nIntro\n\n## Features\n### Sub\n\n- A\n\n## Spells\n\nEach spell.\n\n> ## Inside\n\n#### Four\n\nEnd';
+  assert.equal(documentToBBCode(`---\nnexusQuoteHeadings: [h2, h3]\n---\n${body}`, 'x.md'),
+    '[center][size=6][b]Title[/b][/size][/center]\n\nIntro\n[quote][size=5][b]Features[/b][/size][/quote]\n[quote][size=4][b]Sub[/b][/size][/quote]\n[list][*]A\n[/list]\n[quote][size=5][b]Spells[/b][/size][/quote]\nEach spell.\n[quote][size=5][b]Inside[/b][/size][/quote]\n[size=3][b]Four[/b][/size]\n\nEnd');
+  assert.match(documentToBBCode(`---\nnexusQuoteHeadings: all\n---\n${body}`, 'x.md'), /\[quote\]\[size=3\]\[b\]Four\[\/b\]\[\/size\]\[\/quote\]\nEnd$/);
+  assert.equal(documentToBBCode(body, 'x.md'), markdownToBBCode(body));
+  assert.doesNotMatch(documentToBBCode(`---\nbbcodeFormat: steam\nnexusQuoteHeadings: all\n---\n${body}`, 'x.md'), /\[quote\]\[size/);
+  assert.deepEqual(normalizeQuoteHeadingLevels(['H3', 1, 'x', 9]), [1, 3]);
+  assert.deepEqual(normalizeQuoteHeadingLevels('all'), [1, 2, 3, 4, 5, 6]);
+});
+test('import turns Nexus quoted titles back into headings and keeps them quoted', () => {
+  const source = 'Intro\n[quote][size=5][b]Features[/b][/size][/quote]\n[quote][size=4][b]Sub[/b][/size][/quote]\n[list]\n[*]A[/*]\n[/list]\n[quote]Just a quote[/quote]';
+  const imported = importBBCode(source);
+  assert.deepEqual(imported.warnings, []);
+  assert.match(imported.markdown, /^---\nnexusQuoteHeadings: \[h2, h3\]\n---\n/);
+  assert.match(imported.markdown, /\n## Features\n/);
+  assert.match(imported.markdown, /\n### Sub\n/);
+  assert.match(imported.markdown, /> Just a quote/);
+  assert.match(documentToBBCode(imported.markdown, 'x.md'), /\[quote\]\[size=5\]\[b\]Features\[\/b\]\[\/size\]\[\/quote\]\n\[quote\]\[size=4\]\[b\]Sub\[\/b\]\[\/size\]\[\/quote\]\n\[list\]\[\*\]A/);
 });
 test('import distributes colours over paragraphs without losing them', () => {
   const imported = importBBCode('[color=#abcdef]One\n\nTwo[/color]');

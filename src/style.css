@@ -983,7 +983,7 @@ button.find-regex-chip-group code { padding: 1px 4px; border-radius: 3px; }
 .property-bbcode-value { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 28px; }
 .bbcode-format-switch { padding: 2px; border-radius: 7px; }
 .bbcode-format-switch button { padding: 2px 10px; font-size: 12px; border-radius: 5px; }
-.bbcode-format-hint { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.bbcode-format-hint, .quote-headings-hint { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
 .bbcode-format-hint.warning { color: var(--warning-text); font-weight: 500; }
 .properties-rows { display: flex; flex-direction: column; gap: 1px; }
 .properties-rows[hidden] { display: none; }

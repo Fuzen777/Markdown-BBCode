@@ -1173,15 +1173,31 @@ function isListBlock(node) {
   return node?.type === 'bulletList' || node?.type === 'orderedList' || node?.type === 'taskList';
 }
 
+// Headings whose levels are listed in a document's `nexusQuoteHeadings` front matter are wrapped in
+// [quote] on Nexus, where a quoted title renders as a framed band. Set only while one export runs.
+let nexusQuotedHeadingLevels = new Set();
+let nexusQuoteSuppressed = 0;
+
+function isQuotedHeading(node) {
+  return node?.type === 'heading' && nexusQuoteSuppressed === 0 && nexusQuotedHeadingLevels.has(Number(node.attrs?.level));
+}
+
+// Centered titles and headings already inside a quote or callout stay plain.
+function withoutHeadingQuotes(render) {
+  nexusQuoteSuppressed++;
+  try { return render(); } finally { nexusQuoteSuppressed--; }
+}
+
 function isSingleNewlineBlock(node) {
-  return node?.type === 'horizontalRule'
+  return isQuotedHeading(node)
+    || node?.type === 'horizontalRule'
     || node?.type === 'blockquote'
     || node?.type === 'callout'
     || node?.type === 'codeBlock';
 }
 
 function nexusSeparatorNewlines(previousNode, nextNode) {
-  if (isListBlock(nextNode)) return 0;
+  if (isListBlock(nextNode)) return isQuotedHeading(previousNode) ? 1 : 0;
   if (isListBlock(previousNode) || isSingleNewlineBlock(previousNode) || isSingleNewlineBlock(nextNode)) return 1;
   if (endsWithTightHeading(previousNode) || (endsWithHeadingNode(previousNode) && endsWithHeadingNode(nextNode))) return 1;
   return 2;
@@ -1220,13 +1236,16 @@ function bbcodeNode(node) {
   switch (node.type) {
     case 'doc': return blocks();
     case 'paragraph': return inline();
-    case 'heading': return `[size=${7 - node.attrs.level}][b]${inline()}[/b][/size]`;
+    case 'heading': {
+      const title = `[size=${7 - node.attrs.level}][b]${inline()}[/b][/size]`;
+      return isQuotedHeading(node) ? `[quote]${title}[/quote]` : title;
+    }
     case 'hardBreak': return '\n';
     case 'horizontalRule': return '[line]';
     case 'htmlComment': return '';
     case 'htmlBlock': return node.attrs?.raw || '';
     case 'image': return `[img]${safeUrl(node.attrs.src)}[/img]`;
-    case 'blockquote': return `[quote]${blocks()}[/quote]`;
+    case 'blockquote': return `[quote]${withoutHeadingQuotes(blocks)}[/quote]`;
     case 'toggleBlock': {
       const children = node.content || [];
       const summaryNode = children[0]?.type === 'toggleSummary' ? children[0] : null;
@@ -1239,7 +1258,7 @@ function bbcodeNode(node) {
       const body = joinNexusBlocks(bodyNodes);
       return `[spoiler]${formattedSummary ? `${formattedSummary}${body ? '\n' : ''}` : ''}${body}[/spoiler]`;
     }
-    case 'centerBlock': return `[center]${blocks()}[/center]`;
+    case 'centerBlock': return `[center]${withoutHeadingQuotes(blocks)}[/center]`;
     case 'spoilerBlock': return `[spoiler]${blocks()}[/spoiler]`;
     case 'codeBlock': {
       const text = (node.content || []).map(child => child.text || '').join('');
@@ -1259,7 +1278,7 @@ function bbcodeNode(node) {
     case 'tableCell': return blocks();
     case 'callout': {
       const children = node.content || [];
-      const body = joinNexusBlocks(children);
+      const body = withoutHeadingQuotes(() => joinNexusBlocks(children));
       const titleGap = children.length ? '\n'.repeat(nexusSeparatorNewlines({ type: 'heading' }, children[0])) : '';
       const content = `[b]${calloutTitle(node.attrs)}[/b]${body ? titleGap + body : ''}`;
       return `[quote]${node.attrs.fold ? '[spoiler]' + content + '[/spoiler]' : content}[/quote]`;
@@ -1423,10 +1442,19 @@ function assembleBBCodeOutput(source, content, chunks, warnings, separatorNewlin
   return { bbcode, warnings: [...warnings], blockOffsets, totalLines };
 }
 
-export function markdownToBBCodeWithWarnings(source, target = 'nexus') {
+export function markdownToBBCodeWithWarnings(source, target = 'nexus', options = {}) {
   if (!['nexus', 'steam'].includes(target)) {
     throw new Error(`Unsupported Target: ${target}. Supported targets are nexus and steam.`);
   }
+  if (target === 'nexus' && options.quoteHeadingLevels?.length) {
+    const previous = nexusQuotedHeadingLevels;
+    nexusQuotedHeadingLevels = new Set(options.quoteHeadingLevels.map(Number));
+    try { return convertMarkdownToBBCode(source, target); } finally { nexusQuotedHeadingLevels = previous; }
+  }
+  return convertMarkdownToBBCode(source, target);
+}
+
+function convertMarkdownToBBCode(source, target) {
   const documentModel = parseMarkdown(source);
   const content = documentModel.content || [];
   if (target === 'steam') {

@@ -4,10 +4,10 @@
 // happens, then re-serializes through the YAML Document API so comments, key order, quoting and
 // untouched collection styles survive while edited values come out in one clean block style.
 import { parseDocument, isMap, isSeq, isScalar, isAlias } from 'yaml';
-import { LINT_DISABLE_KEY, normalizeLintDisableList } from '../document-format.js';
+import { LINT_DISABLE_KEY, NEXUS_QUOTE_HEADINGS_KEY, HEADING_LEVELS, normalizeLintDisableList, normalizeQuoteHeadingLevels } from '../document-format.js';
 
 export const BBCODE_FORMAT_KEY = 'bbcodeFormat';
-export { LINT_DISABLE_KEY };
+export { LINT_DISABLE_KEY, NEXUS_QUOTE_HEADINGS_KEY, HEADING_LEVELS };
 
 export const PROPERTY_TYPES = [
   { id: 'text', label: 'Text', icon: 'notes' },
@@ -243,6 +243,33 @@ export class FrontMatter {
       this.pair([LINT_DISABLE_KEY]).value = listNode;
     } else {
       this.map([]).items.push(this.doc.createPair(LINT_DISABLE_KEY, listNode));
+    }
+    this.touch();
+  }
+
+  quoteHeadingLevels() {
+    const pair = this.pair([NEXUS_QUOTE_HEADINGS_KEY]);
+    return pair ? normalizeQuoteHeadingLevels(pair.value?.toJSON?.()) : [];
+  }
+
+  // Writes `all`, a flow list such as `[h1, h2]`, or removes the key when no level is left.
+  setQuoteHeadingLevels(levels) {
+    const next = normalizeQuoteHeadingLevels(levels);
+    if (!next.length) {
+      this.remove([NEXUS_QUOTE_HEADINGS_KEY]);
+      return;
+    }
+    let valueNode;
+    if (next.length === HEADING_LEVELS.length) valueNode = this.doc.createNode('all');
+    else {
+      valueNode = this.doc.createNode(next.map(level => `h${level}`));
+      valueNode.flow = true;
+    }
+    if (this.hasKey([NEXUS_QUOTE_HEADINGS_KEY])) this.pair([NEXUS_QUOTE_HEADINGS_KEY]).value = valueNode;
+    else {
+      const items = this.map([]).items;
+      const formatIndex = items.findIndex(item => item.key?.value === BBCODE_FORMAT_KEY);
+      items.splice(formatIndex >= 0 ? formatIndex + 1 : items.length, 0, this.doc.createPair(NEXUS_QUOTE_HEADINGS_KEY, valueNode));
     }
     this.touch();
   }

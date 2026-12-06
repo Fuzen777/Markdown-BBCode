@@ -403,6 +403,25 @@ test('BBCode Format property toggles Nexus, Steam, and Off across files and auto
   expect(await chunkRequested()).toBe(true);
 });
 
+test('Quoted Headings toggles write nexusQuoteHeadings and quote those headings in Nexus BBCode', async ({ page }) => {
+  await setSource(page, '---\nbbcodeFormat: nexus\n---\n\n## Features\n\nText\n\n### Sub');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  const group = page.getByRole('group', { name: 'Quoted Headings', exact: true });
+  await expect(page.locator('.quote-headings-hint')).toHaveText('Off');
+  await group.getByRole('button', { name: 'H2', exact: true }).click();
+  await expect(group.getByRole('button', { name: 'H2', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Preview BBCode', exact: true }).click();
+  await expect(page.getByLabel('Generated BBCode', { exact: true })).toHaveValue('[quote][size=5][b]Features[/b][/size][/quote]\nText\n\n[size=4][b]Sub[/b][/size]');
+  await group.getByRole('button', { name: 'All', exact: true }).click();
+  await expect(page.getByLabel('Generated BBCode', { exact: true })).toHaveValue('[quote][size=5][b]Features[/b][/size][/quote]\nText\n[quote][size=4][b]Sub[/b][/size][/quote]');
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.locator('#markdown-source')).toHaveValue(/nexusQuoteHeadings: all\n---\n\n## Features/);
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await group.getByRole('button', { name: 'All', exact: true }).click();
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.locator('#markdown-source')).not.toHaveValue(/nexusQuoteHeadings/);
+});
+
 test('arbitrary regular Markdown frontmatter remains intact while editing', async ({ page }) => {
   const source = '---\nversion: 22\nformat: article\ntarget: readers\ntitle: Example\n---\n\nBody';
   await setSource(page, source);
