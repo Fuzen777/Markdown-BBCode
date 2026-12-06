@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "name": "Markdown BBCode",
+  "prefix": "MDBB",
+  "next_id": 34,
+  "default_template": null,
+  "types": [
+    {
+      "id": "bug",
+      "label": "Bug"
+    },
+    {
+      "id": "feature",
+      "label": "Feature"
+    },
+    {
+      "id": "improvement",
+      "label": "Improvement"
+    },
+    {
+      "id": "task",
+      "label": "Task"
+    }
+  ],
+  "statuses": [
+    {
+      "id": "triage",
+      "label": "Triage",
+      "group": "triage",
+      "visible_on_board": true,
+      "order": 0
+    },
+    {
+      "id": "pending",
+      "label": "Pending",
+      "group": "pending",
+      "visible_on_board": true,
+      "order": 1
+    },
+    {
+      "id": "current",
+      "label": "Current",
+      "group": "active",
+      "visible_on_board": true,
+      "order": 2
+    },
+    {
+      "id": "review",
+      "label": "Review",
+      "group": "review",
+      "visible_on_board": true,
+      "order": 3
+    },
+    {
+      "id": "done",
+      "label": "Done",
+      "group": "done",
+      "visible_on_board": true,
+      "order": 4
+    },
+    {
+      "id": "later",
+      "label": "Later",
+      "group": "parked",
+      "visible_on_board": false,
+      "order": 5
+    },
+    {
+      "id": "in-consideration",
+      "label": "In Consideration",
+      "group": "parked",
+      "visible_on_board": false,
+      "order": 6
+    }
+  ],
+  "labels": [
+    {
+      "id": "quick-win",
+      "label": "Quick Win"
+    },
+    {
+      "id": "only-if-proven-necessary",
+      "label": "Only If Proven Necessary"
+    }
+  ],
+  "templates": []
+}

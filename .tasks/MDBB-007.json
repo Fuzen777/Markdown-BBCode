@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-007",
+  "aliases": [],
+  "title": "Convert selected blocks into a single source-preserving code block",
+  "description": "FIX - Selecting several blocks and converting to Code block should convert to a single code block. If the blocks contained Markdown or HTML, the code blocks should end up with their source version.",
+  "type": "improvement",
+  "status": "pending",
+  "priority": 5,
+  "labels": [
+    "quick-win"
+  ],
+  "order": 5000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [],
+  "created_at": "2026-11-29T02:01:12Z",
+  "updated_at": "2026-11-29T02:01:12Z",
+  "closed_at": null
+}

@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-003",
+  "aliases": [],
+  "title": "Reorder pins",
+  "description": "",
+  "type": "bug",
+  "status": "pending",
+  "priority": 5,
+  "labels": [],
+  "order": 500.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [],
+  "created_at": "2026-11-29T01:59:55Z",
+  "updated_at": "2026-11-29T02:00:45Z",
+  "closed_at": null
+}

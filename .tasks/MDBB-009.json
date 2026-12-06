@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-009",
+  "aliases": [],
+  "title": "Allow portable overrides for read-only lint rule presets",
+  "description": "**<span style=\"color: #d9534f\">BUG</span>** - Rules preset isn’t editable, the dropdown is non-interactable ; it’s all read only. Points toward `C:\\Users\\Fuzen\\Coding.markdownlint.json (read-only)` ; might be a dev-only quirk, but it should still accept overrides that it saves in the portable app’s folder.",
+  "type": "bug",
+  "status": "pending",
+  "priority": 5,
+  "labels": [
+    "quick-win"
+  ],
+  "order": 7000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [],
+  "created_at": "2026-11-29T02:01:15Z",
+  "updated_at": "2026-11-29T02:01:15Z",
+  "closed_at": null
+}

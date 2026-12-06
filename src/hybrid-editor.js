@@ -1,22 +1,170 @@
 // ==> Section 1 - Hybrid Markdown Editing And Live Preview <==
 import { firstLineCenter } from './first-line.js';
-import { EditorState, Compartment } from '@codemirror/state';
-import { EditorView, keymap, drawSelection } from '@codemirror/view';
+import { EditorState, Compartment, StateEffect, StateField } from '@codemirror/state';
+import { EditorView, keymap, drawSelection, Decoration } from '@codemirror/view';
 import { defaultKeymap, selectAll, cursorLineDown, cursorLineUp } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
 import { generateHTML } from '@tiptap/core';
-import { editorExtensions, parseMarkdown, segmentMarkdown, isHttpUrl } from './markdown.js';
+import { editorExtensions, parseMarkdown, segmentMarkdown, isHttpUrl, isImageUrl } from './markdown.js';
+import { installBlockClipboard } from './block-clipboard.js';
+import { sourceToggleTarget } from './toggle-block.js';
 import { setButtonIcon, setMenuItemLabel, createIcon } from './icons.js';
-import { formatMarkdownSelection, inspectMarkdownFormatting, convertMarkdownBlock } from './source-formatting.js';
+import { isTurnIntoShortcut, shortcutKey } from './shortcuts.js';
+import { detectFileLinkTrigger } from './file-link-picker.js';
+import { linkTitleFromFile, relativeMarkdownHref, formatWikiTarget } from './file-link-index.js';
+import {
+  formatMarkdownSelection,
+  inspectMarkdownFormatting,
+  convertMarkdownBlock,
+  isRealContainerBlock,
+  insertBlockIntoContainer,
+  extractBlockFromContainer,
+} from './source-formatting.js';
+import { findDetailedMatches, splitMatchRanges, searchSliceClasses } from './find-replace.js';
+import { STANDARD_CALLOUT_TYPES } from './callout.js';
+import {
+  normalizeLigaturesMode,
+  findLigatureMatchesInPlainText,
+  matchLigatureAtEnd,
+  isMarkdownLigatureExcludedAt,
+} from './ligatures.js';
 import {
   createLivePreviewExtension,
+  refreshLivePreviewEffect,
   mapRenderedOffsetToRaw,
   toggleMarkdownTaskCheckbox,
   continueMarkdownListOrQuote,
   indentMarkdownListLines,
+  isListBlockMarkdown,
+  parseMarkdownListItems,
 } from './hybrid-live-preview.js';
 
-const hybridBaseKeymap = defaultKeymap.filter(binding => !/^(?:Shift-)?(?:Mod|Ctrl)-[a-z]$/i.test(binding.key || ''));
+const hybridBaseKeymap = defaultKeymap.filter(binding => !/^(?:Shift-)?(?:Mod|Ctrl)-(?:[a-z]|\/)$/i.test(binding.key || ''));
+
+const setHybridSearchEffect = StateEffect.define();
+
+const hybridSearchField = StateField.define({
+  create: () => Decoration.none,
+  update(decorations, transaction) {
+    for (const effect of transaction.effects) {
+      if (effect.is(setHybridSearchEffect)) return effect.value;
+    }
+    if (transaction.docChanged) return decorations.map(transaction.changes);
+    return decorations;
+  },
+  provide: field => EditorView.decorations.from(field),
+});
+
+function clearPreviewSearchMarks(preview) {
+  if (!preview) return;
+  const marks = [...preview.querySelectorAll('mark.search-match, span.search-group')];
+  if (!marks.length) return;
+  for (const mark of marks.reverse()) {
+    const parent = mark.parentNode;
+    if (!parent) continue;
+    while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
+    mark.remove();
+    parent.normalize();
+  }
+}
+
+function collectPreviewTextNodes(preview) {
+  const nodes = [];
+  let text = '';
+  const walker = document.createTreeWalker(preview, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      const parent = node.parentElement;
+      if (!parent || !node.nodeValue) return NodeFilter.FILTER_REJECT;
+      if (parent.closest('.hybrid-image-retry')) return NodeFilter.FILTER_REJECT;
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
+  let current;
+  while ((current = walker.nextNode())) {
+    const start = text.length;
+    text += current.nodeValue;
+    nodes.push({ node: current, start, end: text.length });
+  }
+  return { text, nodes };
+}
+
+function buildMatchSpanParts(match) {
+  const groups = (match.groupRanges || [])
+    .map(gr => ({ group: gr.group, from: Math.max(match.from, gr.from), to: Math.min(match.to, gr.to) }))
+    .filter(gr => gr.to > gr.from);
+  if (!groups.length) return [{ from: match.from, to: match.to, group: 0 }];
+  const cuts = new Set([match.from, match.to]);
+  for (const gr of groups) { cuts.add(gr.from); cuts.add(gr.to); }
+  const boundaries = [...cuts].sort((a, b) => a - b);
+  const parts = [];
+  for (let i = 0; i < boundaries.length - 1; i++) {
+    const from = boundaries[i];
+    const to = boundaries[i + 1];
+    if (to <= from) continue;
+    let best = null;
+    for (const gr of groups) {
+      if (gr.from <= from && gr.to >= to && (!best || (gr.to - gr.from) <= (best.to - best.from))) {
+        best = gr;
+      }
+    }
+    parts.push({ from, to, group: best ? ((best.group - 1) % 4) + 1 : 0 });
+  }
+  return parts;
+}
+
+function highlightPreviewMatches(preview, previewMatches) {
+  if (!preview || !previewMatches.length) return;
+  const { nodes } = collectPreviewTextNodes(preview);
+  const prepared = previewMatches.map(match => ({ ...match, parts: buildMatchSpanParts(match) }));
+  for (const entry of nodes) {
+    const intersecting = prepared.filter(match => match.to > entry.start && match.from < entry.end);
+    if (!intersecting.length) continue;
+    const value = entry.node.nodeValue;
+    const fragment = document.createDocumentFragment();
+    let cursor = entry.start;
+    for (const match of intersecting) {
+      const mFrom = Math.max(entry.start, match.from);
+      const mTo = Math.min(entry.end, match.to);
+      if (mFrom > cursor) fragment.append(document.createTextNode(value.slice(cursor - entry.start, mFrom - entry.start)));
+      if (mTo <= mFrom) continue;
+      const mark = document.createElement('mark');
+      mark.className = [
+        'search-match',
+        match.active ? 'search-match-active' : '',
+        match.groupRanges?.length ? 'search-match-has-groups' : '',
+      ].filter(Boolean).join(' ');
+      for (const part of match.parts) {
+        const pFrom = Math.max(mFrom, part.from);
+        const pTo = Math.min(mTo, part.to);
+        if (pTo <= pFrom) continue;
+        const slice = value.slice(pFrom - entry.start, pTo - entry.start);
+        if (part.group > 0) {
+          const span = document.createElement('span');
+          span.className = `search-group search-group-${part.group}${match.active ? ' search-group-active' : ''}`;
+          span.textContent = slice;
+          mark.append(span);
+        } else {
+          mark.append(document.createTextNode(slice));
+        }
+      }
+      fragment.append(mark);
+      cursor = mTo;
+    }
+    if (cursor < entry.end) fragment.append(document.createTextNode(value.slice(cursor - entry.start)));
+    entry.node.replaceWith(fragment);
+  }
+}
+
+function blockEndsWithHeading(block) {
+  if (block?.type === 'heading') return true;
+  if (block?.type !== 'centerBlock') return false;
+  const open = block.raw.match(/^<div\s+style=(['"])\s*text-align:\s*center\s*;?\s*\1\s*>/i);
+  const close = block.raw.match(/<\/div\s*>\s*$/i);
+  if (!open || !close) return false;
+  const inner = block.raw.slice(open[0].length, close.index).trimEnd();
+  const lastLine = inner.split(/\r?\n/).at(-1) || '';
+  return /^ {0,3}#{1,6}(?:[ \t]|$)/.test(lastLine);
+}
 
 export const blockTemplates = {
   paragraph: 'Text',
@@ -29,12 +177,21 @@ export const blockTemplates = {
   quote: '> Quote',
   code: '```\nCode\n```',
   callout: '> [!note] Note\n> Callout text',
-  toggle: '> [!note]- Toggle\n> Details',
+  toggle: '<details>\n<summary>Toggle</summary>\n\nDetails\n\n</details>',
   spoiler: '||\n\nHidden text\n\n||',
   center: '<div style="text-align: center">\n\nCentered text\n\n</div>',
   divider: '---',
   table: '| Column 1 | Column 2 |\n| --- | --- |\n| Text | Text |',
 };
+
+function blockTemplateForKey(key, newline) {
+  if (key.startsWith('callout:')) {
+    const type = key.slice('callout:'.length);
+    const meta = STANDARD_CALLOUT_TYPES.find(entry => entry.value === type);
+    return `> [!${type}] ${meta?.label || type}${newline}> Callout text`;
+  }
+  return blockTemplates[key].replaceAll('\n', newline);
+}
 
 const hybridBlockItems = [
   { key: 'paragraph', label: 'Paragraph', aliases: ['text', 'p'] },
@@ -46,7 +203,7 @@ const hybridBlockItems = [
   { key: 'task', label: 'Task List', aliases: ['todo', 'checkbox', 'check'] },
   { key: 'quote', label: 'Quote', aliases: ['blockquote'] },
   { key: 'code', label: 'Code', aliases: ['codeblock', 'fence'] },
-  { key: 'callout', label: 'Callout', aliases: ['note', 'info', 'warn', 'warning', 'tip', 'danger', 'caution'] },
+  { key: 'callout', label: 'Callout', aliases: [] },
   { key: 'toggle', label: 'Toggle', aliases: ['collapse', 'fold', 'details'] },
   { key: 'spoiler', label: 'Spoiler Block', aliases: ['hidden', 'spoilerblock'] },
   { key: 'center', label: 'Centered Block', aliases: ['align', 'centerblock'] },
@@ -67,11 +224,13 @@ const turnIntoChoices = [
   ['blockquote', 'Quote'],
   ['codeBlock', 'Code Block'],
   ['callout', 'Callout'],
+  ['toggle', 'Toggle'],
   ['spoilerBlock', 'Spoiler Block'],
   ['centerBlock', 'Centered Block'],
 ];
 
 const wrapOptions = [
+  { key: 'toggleBlock', label: 'Toggle' },
   { key: 'callout', label: 'Callout' },
   { key: 'spoilerBlock', label: 'Spoiler Block' },
   { key: 'blockquote', label: 'Quote' },
@@ -102,6 +261,7 @@ function clickedPlainOffset(root, clientX, clientY) {
 function wrapCombinedMarkdown(combined, targetType, newline) {
   const clean = combined.replace(/\r?\n$/, '');
   const lines = clean.split(/\r?\n/);
+  if (targetType === 'toggleBlock') return `<details>${newline}<summary>Toggle</summary>${newline.repeat(2)}${clean}${newline.repeat(2)}</details>`;
   if (targetType === 'callout') return ['> [!note]', ...lines.map(line => (line ? `> ${line}` : '>'))].join(newline);
   if (targetType === 'blockquote') return lines.map(line => (line ? `> ${line}` : '>')).join(newline);
   if (targetType === 'spoilerBlock') return `||${newline.repeat(2)}${clean}${newline.repeat(2)}||`;
@@ -128,8 +288,10 @@ export class HybridEditor {
     this.editable = new Compartment();
     this.activeMenuCleanup = null;
     this.dragState = null;
+    this.units = [];
     this.selectedIndices = new Set();
     this.selectionAnchor = null;
+    this.selectionCursor = null;
     this.marqueeState = null;
     this.suppressNextClick = false;
     this.bubbleListeners = new Set();
@@ -139,6 +301,11 @@ export class HybridEditor {
     this.slashContext = null;
     this.hoveredLink = null;
     this.linkHideTimer = null;
+    this.calloutSubmenu = null;
+    this.ligaturesMode = normalizeLigaturesMode(callbacks.getLigaturesMode?.());
+    this.codeLigatureUndo = null;
+    this.applyingCodeLigature = false;
+    this.searchState = { matches: [], activeIndex: -1, query: '', caseSensitive: false, regex: false };
 
     this.indicator = document.createElement('div');
     this.indicator.className = 'block-drop-indicator';
@@ -162,34 +329,95 @@ export class HybridEditor {
     document.body.append(this.indicator, this.ghost, this.marquee, this.multiBar, this.slashMenu, this.linkPopover);
 
     this.boundDragEscape = event => {
+      if (this.callbacks.linkPicker?.handleKeyDown(event)) return;
       if (this.dragState?.active && event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
         this.cancelDrag();
         return;
       }
+      if (this.handleCalloutSubmenuKey(event)) return;
       if (event.key === 'Escape' && !this.slashMenu.hidden) {
         event.preventDefault();
         event.stopPropagation();
         this.closeSlashMenu();
         return;
       }
-      if (event.key === 'Escape' && this.selectedIndices.size) {
+      if (
+        event.key === 'Escape'
+        && !this.dragState?.active
+        && !this.selectedIndices.size
+        && !document.querySelector('dialog[open]')
+        && !this.host.querySelector('.hybrid-action-menu, .hybrid-insert-menu, .hybrid-turn-menu')
+        && document.activeElement instanceof Element
+        && document.activeElement.closest('.hybrid-block-controls > button.block-handle')
+      ) {
+        const blockEl = document.activeElement.closest('.hybrid-block');
+        const liveIndex = Number(blockEl?.dataset.block);
+        if (Number.isInteger(liveIndex) && liveIndex >= 0 && liveIndex < this.blocks.length) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (this.activeIndex !== null && !this.restoreActiveToPreview()) this.render();
+          const range = this.blockUnitRange(liveIndex);
+          if (range) this.selectBlockUnitRange(range[0], range[1]);
+          return;
+        }
+      }
+      if (
+        isTurnIntoShortcut(event)
+        && !event.defaultPrevented
+        && !this.readonly
+        && !document.querySelector('dialog[open]')
+        && !this.isExternalInputTarget(event.target)
+        && (this.host.contains(event.target) || this.selectedIndices.size)
+      ) {
         event.preventDefault();
         event.stopPropagation();
-        this.clearMultiSelection();
+        this.openTurnIntoMenu();
         return;
       }
       if (
         this.selectedIndices.size
-        && !this.readonly
-        && (event.key === 'Delete' || event.key === 'Backspace')
         && !this.code?.hasFocus
-        && !event.target?.matches?.('input, textarea, select')
+        && !document.querySelector('dialog[open]')
+        && !this.isExternalInputTarget(event.target)
+        && !this.host.querySelector('.hybrid-action-menu, .hybrid-insert-menu, .hybrid-turn-menu')
       ) {
-        event.preventDefault();
-        event.stopPropagation();
-        this.deleteSelected();
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          this.clearMultiSelection();
+          return;
+        }
+        if (event.altKey && !event.ctrlKey && !event.metaKey && ['ArrowUp', 'ArrowDown'].includes(event.key) && !this.readonly) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          this.moveSelectedByStep(event.key === 'ArrowUp' ? -1 : 1, { skipContainers: event.shiftKey });
+          return;
+        }
+        if (!event.altKey && !event.ctrlKey && !event.metaKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
+          event.preventDefault();
+          event.stopPropagation();
+          this.stepBlockSelection(event.key === 'ArrowUp' ? -1 : 1, event.shiftKey);
+          return;
+        }
+        if (!event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.key === 'Enter' && !this.readonly && !event.target?.closest?.('.multi-block-bar button')) {
+          event.preventDefault();
+          event.stopPropagation();
+          this.enterSelectedBlock();
+          return;
+        }
+        if (!this.readonly && !event.ctrlKey && !event.metaKey && !event.altKey && (event.key === 'Delete' || event.key === 'Backspace')) {
+          event.preventDefault();
+          event.stopPropagation();
+          this.deleteSelected();
+          return;
+        }
+        if (!this.readonly && !event.defaultPrevented && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && shortcutKey(event) === 'd') {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          this.duplicateSelected();
+        }
       }
     };
     this.boundScroll = () => { this.positionMultiBar(); this.hideLinkPopover(); this.notifyBubble(); };
@@ -204,6 +432,31 @@ export class HybridEditor {
         this.closeSlashMenu();
       }
     };
+    this.boundMediaError = event => {
+      const img = event.target;
+      if (img?.tagName !== 'IMG' || !img.closest?.('.hybrid-preview')) return;
+      img.dataset.broken = 'true';
+      if (!img.parentElement?.classList.contains('hybrid-broken-wrap')) {
+        const wrap = document.createElement('span');
+        wrap.className = 'hybrid-broken-wrap';
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.className = 'hybrid-image-retry';
+        retry.setAttribute('aria-label', 'Retry Image');
+        retry.textContent = 'Retry';
+        img.replaceWith(wrap);
+        wrap.append(img, retry);
+      }
+    };
+    this.boundMediaLoad = event => {
+      const img = event.target;
+      if (img?.tagName !== 'IMG' || !img.closest?.('.hybrid-preview')) return;
+      delete img.dataset.broken;
+      const wrap = img.parentElement;
+      if (wrap?.classList.contains('hybrid-broken-wrap')) {
+        wrap.replaceWith(img);
+      }
+    };
 
     this.scroller.addEventListener('scroll', this.boundScroll);
     window.addEventListener('resize', this.boundScroll);
@@ -213,6 +466,15 @@ export class HybridEditor {
     document.addEventListener('pointerup', this.boundWindowPointerUp);
     document.addEventListener('pointercancel', this.boundWindowPointerUp);
     document.addEventListener('keydown', this.boundDragEscape, true);
+    this.host.addEventListener('error', this.boundMediaError, true);
+    this.host.addEventListener('load', this.boundMediaLoad, true);
+    this.removeClipboard = installBlockClipboard({
+      active: target => this.selectedIndices.size && !this.code?.hasFocus && !this.readonly &&
+        !document.querySelector('dialog[open]') && !this.isExternalInputTarget(target),
+      markdown: () => this.selectedClipboardText(),
+      cut: () => this.deleteSelected(),
+      paste: text => this.pasteOverSelection(text),
+    });
     this.render();
   }
 
@@ -235,12 +497,16 @@ export class HybridEditor {
     };
     this.linkOpenBtn = makeBtn('open_in_new', 'Open Link', () => {
       const href = this.hoveredLink;
-      if (href && (isHttpUrl(href) || /^mailto:/i.test(href))) this.callbacks.onOpenUrl?.(href);
+      if (href) this.callbacks.onOpenUrl?.(href);
+    });
+    this.linkRevealBtn = makeBtn('folder_open', 'Reveal In Explorer', () => {
+      const href = this.hoveredLink;
+      if (href) this.callbacks.onRevealLocalLink?.(href);
     });
     this.linkCopyBtn = makeBtn('content_copy', 'Copy Link URL', () => {
       if (this.hoveredLink) navigator.clipboard?.writeText(this.hoveredLink).catch(() => {});
     });
-    popover.append(this.linkUrlLabel, this.linkOpenBtn, this.linkCopyBtn);
+    popover.append(this.linkUrlLabel, this.linkOpenBtn, this.linkRevealBtn, this.linkCopyBtn);
     popover.addEventListener('pointerenter', () => clearTimeout(this.linkHideTimer));
     popover.addEventListener('pointerleave', () => this.scheduleHideLink());
     return popover;
@@ -255,6 +521,10 @@ export class HybridEditor {
     if (link && href) {
       clearTimeout(this.linkHideTimer);
       this.hoveredLink = href;
+      const localTarget = !/^(?:https?:\/\/|mailto:|#)/i.test(href);
+      const folderTarget = localTarget && href.split(/[?#]/)[0].endsWith('/');
+      setButtonIcon(this.linkOpenBtn, folderTarget ? 'folder' : 'open_in_new', folderTarget ? 'Open Folder' : 'Open Link');
+      this.linkRevealBtn.hidden = !localTarget;
       this.linkUrlLabel.textContent = href.length > 36 ? href.slice(0, 33) + '…' : href;
       this.linkUrlLabel.title = href;
       const rect = link.getBoundingClientRect();
@@ -337,15 +607,138 @@ export class HybridEditor {
     return bar;
   }
 
+  openCalloutSubmenu(triggerButton, onSelectType) {
+    this.closeCalloutSubmenu();
+    const submenu = document.createElement('div');
+    submenu.className = 'block-dropdown-menu callout-submenu';
+    submenu.setAttribute('role', 'menu');
+    submenu.setAttribute('aria-label', 'Callout Types');
+    submenu.style.position = 'fixed';
+    submenu.style.visibility = 'hidden';
+    submenu.onmousedown = event => event.preventDefault();
+    const buttons = [];
+    for (const ct of STANDARD_CALLOUT_TYPES) {
+      const option = document.createElement('button');
+      option.type = 'button';
+      option.className = 'block-menu-item block-type-item';
+      option.setAttribute('role', 'menuitem');
+      option.dataset.calloutType = ct.value;
+      const dot = document.createElement('span');
+      dot.className = 'callout-type-dot';
+      dot.dataset.calloutTone = ct.tone;
+      option.append(dot, document.createTextNode(ct.label));
+      option.onpointerenter = () => buttons.forEach(btn => btn.classList.toggle('selected', btn === option));
+      option.onclick = () => onSelectType(ct.value);
+      submenu.append(option);
+      buttons.push(option);
+    }
+    if (buttons[0]) buttons[0].classList.add('selected');
+    document.body.append(submenu);
+    const rect = triggerButton.getBoundingClientRect();
+    const width = submenu.offsetWidth || 190;
+    const height = submenu.offsetHeight || 280;
+    const left = rect.right + 4 + width <= window.innerWidth - 8
+      ? rect.right + 4
+      : Math.max(8, rect.left - width - 4);
+    const top = Math.max(8, Math.min(rect.top - 4, window.innerHeight - height - 8));
+    submenu.style.left = `${Math.round(left)}px`;
+    submenu.style.top = `${Math.round(top)}px`;
+    submenu.style.visibility = '';
+    this.calloutSubmenu = submenu;
+  }
+
+  closeCalloutSubmenu() {
+    this.calloutSubmenu?.remove();
+    this.calloutSubmenu = null;
+  }
+
+  attachCalloutMenuSupport(container, triggerButton, { getQuery, onSelectType }) {
+    triggerButton.classList.add('has-submenu');
+    const caret = document.createElement('span');
+    caret.className = 'block-menu-submenu-caret';
+    caret.setAttribute('aria-hidden', 'true');
+    caret.textContent = '▸';
+    triggerButton.append(caret);
+    const openSubmenu = () => {
+      if (!getQuery().trim()) this.openCalloutSubmenu(triggerButton, onSelectType);
+    };
+    triggerButton._openCalloutSubmenu = openSubmenu;
+    triggerButton.addEventListener('pointerenter', openSubmenu);
+    const promos = [];
+    for (const ct of STANDARD_CALLOUT_TYPES) {
+      const promo = document.createElement('button');
+      promo.type = 'button';
+      promo.className = 'block-menu-item block-type-item callout-promo-item';
+      promo.setAttribute('role', 'menuitem');
+      promo.hidden = true;
+      promo.dataset.calloutPromo = 'true';
+      promo.dataset.calloutType = ct.value;
+      promo.dataset.filterText = `callout ${ct.label} ${ct.value} ${(ct.aliases || []).join(' ')}`.toLowerCase();
+      const dot = document.createElement('span');
+      dot.className = 'callout-type-dot';
+      dot.dataset.calloutTone = ct.tone;
+      promo.append(dot, document.createTextNode(`Callout: ${ct.label}`));
+      promo.onclick = () => onSelectType(ct.value);
+      container.append(promo);
+      promos.push(promo);
+    }
+    return promos;
+  }
+
+  handleCalloutSubmenuKey(event) {
+    if (this.calloutSubmenu) {
+      const buttons = [...this.calloutSubmenu.querySelectorAll('button:not(:disabled)')];
+      if (event.key === 'Escape' || event.key === 'ArrowLeft') {
+        event.preventDefault();
+        event.stopPropagation();
+        this.closeCalloutSubmenu();
+        return true;
+      }
+      if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && buttons.length) {
+        event.preventDefault();
+        event.stopPropagation();
+        const cur = buttons.findIndex(btn => btn.classList.contains('selected'));
+        const next = ((cur >= 0 ? cur : 0) + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
+        buttons.forEach((btn, i) => btn.classList.toggle('selected', i === next));
+        buttons[next].scrollIntoView({ block: 'nearest' });
+        return true;
+      }
+      if (event.key === 'Enter' && buttons.length) {
+        event.preventDefault();
+        event.stopPropagation();
+        (buttons.find(btn => btn.classList.contains('selected')) || buttons[0]).click();
+        return true;
+      }
+    }
+    if (event.key === 'ArrowRight') {
+      const activeMenu = !this.slashMenu.hidden
+        ? this.slashMenu
+        : this.host.querySelector('.hybrid-turn-menu, .hybrid-insert-menu');
+      const selected = activeMenu?.querySelector('button.selected:not(:disabled)');
+      if (selected && !selected.hidden && selected._openCalloutSubmenu && !selected.querySelector('.block-menu-submenu-caret')?.hidden) {
+        event.preventDefault();
+        event.stopPropagation();
+        selected._openCalloutSubmenu();
+        return true;
+      }
+    }
+    return false;
+  }
+
   closeMenus() {
     this.activeMenuCleanup?.();
     this.activeMenuCleanup = null;
+    this.closeCalloutSubmenu();
     this.closeSlashMenu();
     if (this.wrapMenu) this.wrapMenu.hidden = true;
     for (const menu of this.host.querySelectorAll('.hybrid-insert-menu, .hybrid-action-menu, .hybrid-turn-menu')) menu.remove();
   }
 
   closeSlashMenu() {
+    this.closeCalloutSubmenu();
+    if (document.activeElement instanceof HTMLElement && this.slashMenu.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
     this.slashMenu.hidden = true;
     this.slashMatches = [];
     this.slashHighlight = 0;
@@ -375,8 +768,26 @@ export class HybridEditor {
 
   val() { return this.body; }
 
-  remember(force = false) {
-    if (force || Date.now() - this.lastEditTime > 500) this.undoStack.push(this.body);
+  captureHistorySnapshot(meta = {}) {
+    const selected = this.selectedTopUnits().filter(({ unit }) => unit.type !== 'space');
+    const selectedRange = selected.length
+      ? { start: selected[0].unit.start, end: selected.at(-1).unit.end }
+      : null;
+    const activeBlock = this.activeIndex !== null ? this.blocks[this.activeIndex] : null;
+    const cursorOffset = this.code ? this.code.state.selection.main.head : null;
+    return {
+      body: this.body,
+      activeOffset: activeBlock ? activeBlock.start : null,
+      cursorOffset,
+      selectedRange,
+      blockAction: Boolean(meta.blockAction || selected.length > 0),
+    };
+  }
+
+  remember(force = false, meta = {}) {
+    if (force || Date.now() - this.lastEditTime > 500 || (meta.blockAction && !this.undoStack.at(-1)?.blockAction)) {
+      this.undoStack.push(this.captureHistorySnapshot(meta));
+    }
     this.lastEditTime = Date.now();
     this.redoStack = [];
   }
@@ -384,10 +795,32 @@ export class HybridEditor {
   undo(redo = false) {
     const from = redo ? this.redoStack : this.undoStack;
     if (!from.length || this.readonly) return false;
-    (redo ? this.undoStack : this.redoStack).push(this.body);
-    this.body = from.pop();
-    const offset = this.blocks[this.activeIndex]?.start || 0;
-    this.render(offset);
+    const target = from.pop();
+    const reverse = this.captureHistorySnapshot({ blockAction: Boolean(target.blockAction || this.selectedIndices.size > 0) });
+    (redo ? this.undoStack : this.redoStack).push(reverse);
+    const prevBody = this.body;
+    this.body = target.body;
+    const isBlockUndo = Boolean(target.blockAction || (target.selectedRange && target.activeOffset === null));
+    this.clearMultiSelection(false);
+    if (isBlockUndo) {
+      this.render(null, false, null, { preserveScroll: true });
+      if (target.selectedRange) {
+        this.selectNonSpaceInRange(target.selectedRange.start, target.selectedRange.end);
+      } else {
+        let diffAt = 0;
+        while (diffAt < prevBody.length && diffAt < this.body.length && prevBody[diffAt] === this.body[diffAt]) diffAt++;
+        this.selectNavigableNear(diffAt);
+      }
+      this.onChange();
+      return true;
+    }
+    if (target.activeOffset !== null) {
+      this.render(target.activeOffset, true, target.cursorOffset);
+    } else {
+      let diffAt = 0;
+      while (diffAt < prevBody.length && diffAt < this.body.length && prevBody[diffAt] === this.body[diffAt]) diffAt++;
+      this.render(Math.min(diffAt, Math.max(0, this.body.length - 1)), true);
+    }
     this.onChange();
     return true;
   }
@@ -395,6 +828,42 @@ export class HybridEditor {
   selectAll() {
     if (!this.code) return false;
     return selectAll(this.code);
+  }
+
+  applyPreviewLigatures(preview) {
+    if (!preview || this.ligaturesMode !== 'aesthetic') return;
+    const textNodes = [];
+    const walker = document.createTreeWalker(preview, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        const parent = node.parentElement;
+        if (!parent || !node.nodeValue) return NodeFilter.FILTER_REJECT;
+        if (parent.closest('code, pre, a, .wiki-link, .hybrid-image-retry, script, style')) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    let current;
+    while ((current = walker.nextNode())) textNodes.push(current);
+    for (const node of textNodes) {
+      const value = node.nodeValue;
+      const hits = findLigatureMatchesInPlainText(value, { excludeLineStartDivider: true });
+      if (!hits.length) continue;
+      const fragment = document.createDocumentFragment();
+      let cursor = 0;
+      for (const hit of hits) {
+        if (hit.from > cursor) fragment.append(document.createTextNode(value.slice(cursor, hit.from)));
+        const outer = document.createElement('span');
+        outer.className = 'ligature-aesthetic';
+        outer.dataset.ligature = hit.out;
+        const inner = document.createElement('span');
+        inner.className = 'ligature-hidden';
+        inner.textContent = hit.match;
+        outer.append(inner);
+        fragment.append(outer);
+        cursor = hit.to;
+      }
+      if (cursor < value.length) fragment.append(document.createTextNode(value.slice(cursor)));
+      node.replaceWith(fragment);
+    }
   }
 
   renderPreviewContent(preview, block, index) {
@@ -408,6 +877,7 @@ export class HybridEditor {
       for (const checkbox of preview.querySelectorAll('input[type="checkbox"]')) {
         checkbox.disabled = this.readonly;
       }
+      if (this.ligaturesMode === 'aesthetic') this.applyPreviewLigatures(preview);
     } catch {
       const raw = document.createElement('pre');
       raw.className = 'raw-block';
@@ -445,17 +915,49 @@ export class HybridEditor {
             this.blocks[next].end += delta;
           }
           this.renderPreviewContent(preview, targetBlock, liveIndex);
+          this.buildUnits();
           this.onChange();
         }
         return;
       }
+      if (event.target.closest('.hybrid-image-retry')) {
+        event.preventDefault();
+        event.stopPropagation();
+        const wrap = event.target.closest('.hybrid-broken-wrap');
+        const img = wrap?.querySelector('img');
+        if (img) {
+          const rawSrc = img.dataset.originalSrc || img.getAttribute('src') || '';
+          if (!img.dataset.originalSrc && rawSrc) img.dataset.originalSrc = rawSrc;
+          delete img.dataset.broken;
+          wrap.replaceWith(img);
+          try {
+            const parsed = new URL(rawSrc, window.location.href);
+            parsed.searchParams.set('_mbb_retry', String(Date.now()));
+            img.src = parsed.toString();
+          } catch {
+            img.src = '';
+            requestAnimationFrame(() => { if (img.isConnected) img.src = rawSrc; });
+          }
+        }
+        return;
+      }
       const link = event.target.closest('a');
-      if (link && (event.ctrlKey || event.metaKey)) {
+      const wiki = event.target.closest('span.wiki-link[data-wiki-target]');
+      if ((event.ctrlKey || event.metaKey) && link) {
         const href = link.getAttribute('href');
-        if (href && (isHttpUrl(href) || /^mailto:/i.test(href))) {
+        if (href) {
           event.preventDefault();
           event.stopPropagation();
           this.callbacks.onOpenUrl?.(href);
+          return;
+        }
+      }
+      if ((event.ctrlKey || event.metaKey) && wiki) {
+        const target = wiki.getAttribute('data-wiki-target');
+        if (target) {
+          event.preventDefault();
+          event.stopPropagation();
+          this.callbacks.onOpenLocalLink?.(target, { isWiki: true });
           return;
         }
       }
@@ -480,7 +982,8 @@ export class HybridEditor {
     return preview;
   }
 
-  render(activeOffset = null, focus = true, cursorOffset = null) {
+  render(activeOffset = null, focus = true, cursorOffset = null, { preserveScroll = false } = {}) {
+    const savedScrollTop = this.scroller.scrollTop;
     this.closeMenus();
     this.hideLinkPopover();
     this.code?.destroy();
@@ -497,20 +1000,28 @@ export class HybridEditor {
       const shell = document.createElement('section');
       shell.className = 'hybrid-block';
       shell.classList.toggle('blank-block', block.type === 'space');
+      shell.classList.toggle('list-block', (block.type === 'list' || block.type === 'taskList') && isListBlockMarkdown(block.raw));
       const separatorGap = block.type === 'space' && index > 0 && this.blocks[index - 1].type !== 'space' && index < lastContentIndex;
       shell.classList.toggle('collapsed-blank', block.type === 'space' && !separatorGap);
-      shell.classList.toggle('multi-selected', this.selectedIndices.has(index));
+      if (blockEndsWithHeading(block) && index + 1 < this.blocks.length && this.blocks[index + 1].type !== 'space') {
+        shell.dataset.tightAfter = 'true';
+      }
       shell.dataset.block = index;
       shell.append(this.controls(index), this.buildPreviewElement(block, index));
       shell.addEventListener('pointermove', () => this.scheduleAlignControls(shell));
       shell.addEventListener('focusin', () => this.scheduleAlignControls(shell));
       this.host.append(shell);
     });
+    this.buildUnits();
     if (activeOffset !== null) {
       const index = this.blocks.findIndex(block => activeOffset >= block.start && activeOffset < block.end);
       this.mount(index >= 0 ? index : this.blocks.length - 1, focus, cursorOffset);
     }
+    if (activeOffset === null || preserveScroll) {
+      this.scroller.scrollTop = savedScrollTop;
+    }
     this.syncSelectionUI();
+    if (this.searchState.matches.length) this.applyPreviewSearchHighlights();
     this.notifyBubble();
     this.onSelection();
     this.callbacks.onRendered?.();
@@ -540,7 +1051,9 @@ export class HybridEditor {
       shell.classList.remove('active');
       shell.querySelector('.hybrid-source')?.remove();
       shell.append(this.buildPreviewElement(this.blocks[oldIndex], oldIndex));
+      if (this.searchState.matches.length) this.applyPreviewSearchHighlightsForBlock(oldIndex);
     }
+    this.buildUnits();
     this.notifyBubble();
     this.onSelection();
     this.callbacks.onRendered?.();
@@ -575,6 +1088,22 @@ export class HybridEditor {
     this.onSelection();
   }
 
+  shiftEnter(view) {
+    if (this.readonly) return false;
+    const block = this.blocks[this.activeIndex];
+    if (!block || block.type === 'code') return false;
+    const { from, to, head } = view.state.selection.main;
+    const line = view.state.doc.lineAt(head);
+    const isHeadingLine = /^ {0,3}#{1,6}(?:[ \t]|$)/.test(line.text);
+    const insert = isHeadingLine ? this.newline : `\\${this.newline}`;
+    view.dispatch({
+      changes: { from, to, insert },
+      selection: { anchor: from + insert.length, head: from + insert.length },
+      scrollIntoView: true,
+    });
+    return true;
+  }
+
   mount(index, focus = true, cursorOffset = null) {
     this.activeIndex = index;
     this.activeDirty = false;
@@ -596,7 +1125,18 @@ export class HybridEditor {
         extensions: [
           EditorState.lineSeparator.of(this.newline),
           markdown(),
-          createLivePreviewExtension({ onOpenUrl: this.callbacks.onOpenUrl, isReadOnly: () => this.readonly }),
+          createLivePreviewExtension({
+            onOpenUrl: this.callbacks.onOpenUrl,
+            isReadOnly: () => this.readonly,
+            getLigaturesMode: () => this.ligaturesMode,
+            getSearchMatches: () => {
+              const block = this.blocks[this.activeIndex];
+              if (!block || !this.searchState.matches.length) return [];
+              return this.searchState.matches.map(m => ({ from: m.from - block.start, to: m.to - block.start }));
+            },
+          }),
+          hybridSearchField,
+          EditorView.inputHandler.of((view, from, to, text) => this.handleCodeInputLigature(view, from, to, text)),
           drawSelection(),
           EditorView.lineWrapping,
           this.editable.of(EditorView.editable.of(!this.readonly)),
@@ -604,18 +1144,28 @@ export class HybridEditor {
           keymap.of([
             { key: 'ArrowDown', run: view => this.slashMenuKey(1) || this.navigate(view, 1) },
             { key: 'ArrowUp', run: view => this.slashMenuKey(-1) || this.navigate(view, -1) },
+            { key: 'Shift-Enter', run: view => this.shiftEnter(view) },
             { key: 'Enter', run: view => this.confirmSlashMenu() || this.continueOnEnter(view) },
             { key: 'Tab', run: view => this.indentLines(view, false) },
             { key: 'Shift-Tab', run: view => this.indentLines(view, true) },
-            { key: 'Backspace', run: view => this.backspaceAtEdge(view) },
+            { key: 'Backspace', run: view => this.revertCodeLigature(view) || this.backspaceAtEdge(view) },
             { key: 'Delete', run: view => this.deleteAtEdge(view) },
+            { key: 'Shift-Delete', run: () => this.deleteActiveBlock() },
             { key: 'Alt-ArrowUp', run: () => this.moveActiveBlock(-1) },
             { key: 'Alt-ArrowDown', run: () => this.moveActiveBlock(1) },
+            { key: 'Shift-Alt-ArrowUp', run: () => this.moveActiveBlock(-1, { skipContainers: true }) },
+            { key: 'Shift-Alt-ArrowDown', run: () => this.moveActiveBlock(1, { skipContainers: true }) },
             {
               key: 'Escape',
               run: () => {
                 if (!this.slashMenu.hidden) { this.closeSlashMenu(); return true; }
-                if (!this.restoreActiveToPreview()) this.render();
+                const oldIndex = this.activeIndex;
+                const blockStart = this.blocks[oldIndex]?.start ?? 0;
+                const headOffset = blockStart + (this.code?.state.selection.main.head || 0);
+                const restored = this.restoreActiveToPreview();
+                if (!restored) this.render();
+                const unitIndex = this.unitIndexForOffset(headOffset);
+                if (unitIndex >= 0) this.selectBlock(unitIndex);
                 return true;
               },
             },
@@ -624,13 +1174,28 @@ export class HybridEditor {
           EditorView.domEventHandlers({
             paste: (event, view) => {
               if (this.readonly) return false;
-              const range = view.state.selection.main;
-              if (range.empty) return false;
               const pasted = event.clipboardData?.getData('text/plain')?.trim();
+              const range = view.state.selection.main;
+              if (range.empty) {
+                if (this.blocks[this.activeIndex]?.type === 'code' || !isImageUrl(pasted)) return false;
+                event.preventDefault();
+                const markdownImg = `![](${pasted})`;
+                view.dispatch({
+                  changes: { from: range.from, to: range.to, insert: markdownImg },
+                  selection: { anchor: range.from + markdownImg.length, head: range.from + markdownImg.length },
+                  scrollIntoView: true,
+                });
+                return true;
+              }
               if (!isHttpUrl(pasted)) return false;
               event.preventDefault();
               this.format('link', pasted);
               return true;
+            },
+            blur: () => {
+              const codeView = this.code;
+              setTimeout(() => { if (this.code === codeView && codeView && !codeView.hasFocus) this.callbacks.linkPicker?.close(); }, 120);
+              return false;
             },
           }),
           EditorView.updateListener.of(update => {
@@ -647,10 +1212,36 @@ export class HybridEditor {
                 this.blocks[next].start += delta;
                 this.blocks[next].end += delta;
               }
+              shell.classList.toggle('list-block', (block.type === 'list' || block.type === 'taskList' || isListBlockMarkdown(raw)));
+              this.buildUnits();
               this.onChange();
             }
             if (update.docChanged || update.selectionSet) {
+              if (!this.applyingCodeLigature) this.codeLigatureUndo = null;
+              if (update.selectionSet && update.view.hasFocus) {
+                const main = update.state.selection.main;
+                const domSel = update.view.root.getSelection?.() || document.getSelection();
+                if (domSel?.focusNode && update.view.contentDOM.contains(domSel.focusNode)) {
+                  try {
+                    const domHead = update.view.posAtDOM(domSel.focusNode, domSel.focusOffset);
+                    const domAnchor = domSel.anchorNode && update.view.contentDOM.contains(domSel.anchorNode)
+                      ? update.view.posAtDOM(domSel.anchorNode, domSel.anchorOffset)
+                      : domHead;
+                    if (domHead !== main.head || domAnchor !== main.anchor) {
+                      const targetHead = update.view.domAtPos(main.head, main.empty ? (main.assoc || 1) : (main.head === main.from ? 1 : -1));
+                      if (main.empty) {
+                        domSel.collapse(targetHead.node, targetHead.offset);
+                      } else {
+                        const targetAnchor = update.view.domAtPos(main.anchor, main.anchor === main.from ? 1 : -1);
+                        domSel.setBaseAndExtent(targetAnchor.node, targetAnchor.offset, targetHead.node, targetHead.offset);
+                      }
+                    }
+                  } catch { /* Ignore transient DOM nodes during block teardown. */ }
+                }
+              }
               this.syncSlashMenu(update.view);
+              this.syncLinkPicker(update.view);
+              if (shell.classList.contains('list-block')) this.scheduleAlignControls(shell);
               this.notifyBubble();
               this.onSelection();
             }
@@ -658,8 +1249,49 @@ export class HybridEditor {
         ],
       }),
     });
+    if (shell.classList.contains('list-block')) this.scheduleAlignControls(shell);
+    if (this.searchState.matches.length) this.applyCodeSearchDecorations();
     this.callbacks.onRendered?.();
     if (focus) this.code.focus();
+  }
+
+  syncLinkPicker(view) {
+    const picker = this.callbacks.linkPicker;
+    const block = this.blocks[this.activeIndex];
+    if (this.readonly || !picker || typeof this.callbacks.searchLinkFiles !== 'function' || block?.type === 'code' || !view.hasFocus) {
+      picker?.close();
+      return;
+    }
+    const cursor = view.state.selection.main;
+    if (!cursor.empty) { picker.close(); return; }
+    const line = view.state.doc.lineAt(cursor.head);
+    const cleanText = line.text.endsWith('\r') ? line.text.slice(0, -1) : line.text;
+    const col = Math.min(cursor.head - line.from, cleanText.length);
+    const trigger = detectFileLinkTrigger(cleanText.slice(0, col), cleanText.slice(col));
+    if (!trigger) { picker.close(); return; }
+    this.closeSlashMenu();
+    const coords = view.coordsAtPos(cursor.head);
+    void picker.openOrUpdate({
+      trigger,
+      anchorRect: coords ? { left: coords.left, top: coords.top, bottom: coords.bottom } : { left: 100, top: 100, bottom: 120 },
+      searchFiles: this.callbacks.searchLinkFiles,
+      onChoose: (entry, activeTrigger, snapshot) => {
+        if (!this.code) return;
+        const head = this.code.state.selection.main.head;
+        const replaceFrom = Math.max(0, head - activeTrigger.triggerLength);
+        const replaceTo = Math.min(this.code.state.doc.length, head + activeTrigger.consumeAfter);
+        const docPath = this.callbacks.path || null;
+        const inserted = activeTrigger.kind === 'wiki'
+          ? `[[${formatWikiTarget(entry, snapshot, docPath, this.callbacks.getFolderRoot?.())}]]`
+          : `[${linkTitleFromFile(entry)}](${relativeMarkdownHref(docPath, entry.path, { isDir: Boolean(entry.isDir) })})`;
+        this.code.dispatch({
+          changes: { from: replaceFrom, to: replaceTo, insert: inserted },
+          selection: { anchor: replaceFrom + inserted.length, head: replaceFrom + inserted.length },
+          scrollIntoView: true,
+        });
+        this.code.focus();
+      },
+    });
   }
 
   syncSlashMenu(view) {
@@ -671,40 +1303,107 @@ export class HybridEditor {
     if (cursor.head !== line.from + cleanText.length) { this.closeSlashMenu(); return; }
     const match = cleanText.match(/^([ \t]*)\/([a-z0-9-]*)$/i);
     if (!match) { this.closeSlashMenu(); return; }
-    const query = match[2].toLowerCase();
-    const matches = hybridBlockItems.filter(item =>
-      !query || item.label.toLowerCase().includes(query) || item.key.toLowerCase().includes(query) || item.aliases.some(alias => alias.includes(query))
-    );
+    const query = match[2];
     this.slashContext = { from: line.from + match[1].length, to: line.from + cleanText.length, isWholeSingleLine: line.number === 1 && view.state.doc.lines === 1 };
-    this.slashMatches = matches;
     this.slashHighlight = 0;
-    this.renderSlashMenu(view.coordsAtPos(cursor.head));
+    this.renderSlashMenu(view.coordsAtPos(cursor.head), query);
   }
 
-  renderSlashMenu(coords) {
+  renderSlashMenu(coords, query = '') {
     this.slashMenu.replaceChildren();
-    if (!this.slashMatches.length) {
-      const empty = document.createElement('div');
-      empty.className = 'block-menu-title';
-      empty.textContent = 'No Matching Blocks';
-      this.slashMenu.append(empty);
-    } else {
-      this.slashMatches.forEach((item, index) => {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'block-menu-item';
-        button.classList.toggle('selected', index === this.slashHighlight);
-        button.setAttribute('role', 'menuitem');
-        setMenuItemLabel(button, item.key, item.label);
-        button.onpointerenter = () => {
-          this.slashHighlight = index;
-          for (const child of this.slashMenu.querySelectorAll('button')) child.classList.remove('selected');
-          button.classList.add('selected');
-        };
-        button.onclick = () => this.applySlashChoice(item);
-        this.slashMenu.append(button);
-      });
+    const title = document.createElement('div');
+    title.className = 'block-menu-title';
+    title.textContent = 'Insert Block';
+    this.slashMenu.append(title);
+
+    const filterInput = document.createElement('input');
+    filterInput.type = 'search';
+    filterInput.className = 'block-menu-filter';
+    filterInput.placeholder = 'Filter…';
+    filterInput.setAttribute('aria-label', 'Filter Insert Blocks');
+    filterInput.spellcheck = false;
+    filterInput.value = query;
+    this.slashMenu.append(filterInput);
+
+    const empty = document.createElement('div');
+    empty.className = 'block-menu-empty';
+    empty.textContent = 'No Matching Blocks';
+
+    const items = [];
+    for (const item of hybridBlockItems) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'block-menu-item';
+      button.setAttribute('role', 'menuitem');
+      setMenuItemLabel(button, item.key, item.label);
+      button.dataset.filterText = `${item.label} ${item.key} ${item.aliases.join(' ')}`.toLowerCase();
+      button.onclick = () => this.applySlashChoice(item);
+      this.slashMenu.append(button);
+      items.push({ item, button });
+      if (item.key === 'callout') {
+        const promos = this.attachCalloutMenuSupport(this.slashMenu, button, {
+          getQuery: () => filterInput.value,
+          onSelectType: ct => this.applySlashChoice({ key: `callout:${ct}`, label: `Callout: ${ct}` }),
+        });
+        for (const promo of promos) {
+          const ct = STANDARD_CALLOUT_TYPES.find(entry => entry.value === promo.dataset.calloutType);
+          items.push({ item: { key: `callout:${ct.value}`, label: `Callout: ${ct.label}`, aliases: ct.aliases || [], isPromo: true }, button: promo });
+        }
+      } else {
+        button.addEventListener('pointerenter', () => this.closeCalloutSubmenu());
+      }
     }
+    this.slashMenu.append(empty);
+
+    const applyFilter = rawNeedle => {
+      const needle = rawNeedle.trim().toLowerCase();
+      this.slashMatches = [];
+      if (needle) this.closeCalloutSubmenu();
+      for (const caret of this.slashMenu.querySelectorAll('.block-menu-submenu-caret')) caret.hidden = Boolean(needle);
+      for (const entry of items) {
+        const matched = entry.item.isPromo
+          ? Boolean(needle) && entry.button.dataset.filterText.includes(needle)
+          : (!needle || entry.button.dataset.filterText.includes(needle));
+        entry.button.hidden = !matched;
+        if (matched) this.slashMatches.push(entry.item);
+      }
+      items.forEach(({ button }) => {
+        button.onpointerenter = () => {
+          if (!button._openCalloutSubmenu) this.closeCalloutSubmenu();
+          const visible = [...this.slashMenu.querySelectorAll('button')].filter(child => !child.hidden);
+          const visIndex = visible.indexOf(button);
+          if (visIndex >= 0) {
+            this.slashHighlight = visIndex;
+            visible.forEach((child, i) => child.classList.toggle('selected', i === visIndex));
+          }
+        };
+      });
+      this.slashHighlight = 0;
+      const visibleButtons = items.filter(entry => !entry.button.hidden).map(entry => entry.button);
+      for (const { button } of items) button.classList.remove('selected');
+      if (visibleButtons[0]) visibleButtons[0].classList.add('selected');
+      empty.hidden = visibleButtons.length > 0;
+    };
+
+    filterInput.oninput = () => applyFilter(filterInput.value);
+    this.slashMenu.onkeydown = event => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        this.closeSlashMenu();
+        this.code?.focus();
+      } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        event.stopPropagation();
+        this.slashMenuKey(event.key === 'ArrowDown' ? 1 : -1);
+      } else if (event.key === 'Enter' && !event.isComposing) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.confirmSlashMenu();
+      }
+    };
+
+    applyFilter(query);
     this.slashMenu.hidden = false;
     const rect = coords || this.host.children[this.activeIndex]?.getBoundingClientRect() || { left: 100, top: 100, bottom: 120 };
     const menuHeight = this.slashMenu.offsetHeight || 220;
@@ -717,7 +1416,8 @@ export class HybridEditor {
   slashMenuKey(delta) {
     if (this.slashMenu.hidden || !this.slashMatches.length) return false;
     this.slashHighlight = (this.slashHighlight + delta + this.slashMatches.length) % this.slashMatches.length;
-    const buttons = [...this.slashMenu.querySelectorAll('button')];
+    const buttons = [...this.slashMenu.querySelectorAll('button')].filter(btn => !btn.hidden);
+    for (const btn of this.slashMenu.querySelectorAll('button')) btn.classList.remove('selected');
     buttons.forEach((btn, i) => btn.classList.toggle('selected', i === this.slashHighlight));
     buttons[this.slashHighlight]?.scrollIntoView({ block: 'nearest' });
     return true;
@@ -745,7 +1445,7 @@ export class HybridEditor {
       this.callbacks.onInsertImage?.();
       return;
     }
-    const rawTemplate = blockTemplates[item.key].replaceAll('\n', this.newline);
+    const rawTemplate = blockTemplateForKey(item.key, this.newline);
     if (context.isWholeSingleLine && this.activeIndex !== null) {
       const block = this.blocks[this.activeIndex];
       const before = this.body.slice(0, block.start);
@@ -789,6 +1489,68 @@ export class HybridEditor {
       selection: { anchor: edit.selectionStart, head: edit.selectionEnd },
     });
     return true;
+  }
+
+  handleCodeInputLigature(view, from, to, text) {
+    if (this.readonly || this.ligaturesMode !== 'replace' || text.length !== 1 || from !== to) return false;
+    if (this.blocks[this.activeIndex]?.type === 'code') return false;
+    const docText = view.state.doc.toString();
+    if (isMarkdownLigatureExcludedAt(docText, from - 1)) return false;
+    const line = view.state.doc.lineAt(from);
+    const textBefore = view.state.doc.sliceString(line.from, from);
+    if (/(?:https?:\/\/|mailto:)[^\s]*$/i.test(textBefore)) return false;
+    const rule = matchLigatureAtEnd(textBefore + text);
+    if (!rule) return false;
+    const replaceFrom = from - (rule.match.length - text.length);
+    if (replaceFrom < line.from) return false;
+    this.remember();
+    this.applyingCodeLigature = true;
+    try {
+      view.dispatch({
+        changes: { from: replaceFrom, to, insert: rule.out },
+        selection: { anchor: replaceFrom + rule.out.length },
+        scrollIntoView: true,
+      });
+    } finally {
+      this.applyingCodeLigature = false;
+    }
+    this.codeLigatureUndo = { from: replaceFrom, out: rule.out, orig: rule.orig };
+    return true;
+  }
+
+  revertCodeLigature(view) {
+    const undo = this.codeLigatureUndo;
+    if (!undo || this.readonly || this.ligaturesMode !== 'replace') return false;
+    const sel = view.state.selection.main;
+    if (!sel.empty || sel.head !== undo.from + undo.out.length) return false;
+    if (view.state.doc.sliceString(undo.from, sel.head) !== undo.out) return false;
+    this.codeLigatureUndo = null;
+    this.applyingCodeLigature = true;
+    try {
+      view.dispatch({
+        changes: { from: undo.from, to: sel.head, insert: undo.orig },
+        selection: { anchor: undo.from + undo.orig.length },
+        scrollIntoView: true,
+      });
+    } finally {
+      this.applyingCodeLigature = false;
+    }
+    return true;
+  }
+
+  setLigaturesMode(mode) {
+    const next = normalizeLigaturesMode(mode);
+    this.codeLigatureUndo = null;
+    if (next === this.ligaturesMode) return;
+    this.ligaturesMode = next;
+    this.code?.dispatch({ effects: refreshLivePreviewEffect.of(null) });
+    for (let i = 0; i < this.blocks.length; i++) {
+      if (i === this.activeIndex) continue;
+      const preview = this.host.children[i]?.querySelector('.hybrid-preview');
+      if (!preview) continue;
+      this.renderPreviewContent(preview, this.blocks[i], i);
+      if (this.searchState.matches.length) this.applyPreviewSearchHighlightsForBlock(i);
+    }
   }
 
   backspaceAtEdge(view) {
@@ -854,7 +1616,17 @@ export class HybridEditor {
       view.dispatch({ selection: { anchor: targetPos, head: targetPos }, scrollIntoView: true });
       return true;
     }
-    const next = this.activeIndex + direction;
+    let next = this.activeIndex + direction;
+    if (
+      next > 0
+      && next < this.blocks.length
+      && this.blocks[next].type === 'space'
+      && this.blocks[next - 1].type !== 'space'
+      && next + direction >= 0
+      && next + direction < this.blocks.length
+    ) {
+      next += direction;
+    }
     if (next < 0 || next >= this.blocks.length) return false;
 
     const targetRaw = this.blocks[next].raw;
@@ -886,7 +1658,10 @@ export class HybridEditor {
 
   alignControls(shell) {
     const controls = shell.querySelector(':scope > .hybrid-block-controls');
-    const content = [...shell.children].find(child => child !== controls);
+    const activeItemLine = shell.classList.contains('active') && shell.classList.contains('list-block')
+      ? shell.querySelector('.cm-line.hybrid-active-item')
+      : null;
+    const content = activeItemLine || [...shell.children].find(child => child !== controls);
     const lineCenter = firstLineCenter(content);
     const container = controls?.offsetParent;
     if (!controls || lineCenter === null || !container) return;
@@ -903,15 +1678,20 @@ export class HybridEditor {
     drag.onclick = event => {
       const liveIndex = Number(controls.parentElement?.dataset.block ?? index);
       if (this.suppressNextClick) { this.suppressNextClick = false; return; }
+      const range = this.blockUnitRange(liveIndex);
+      if (!range) return;
       if (event.shiftKey) {
         event.preventDefault();
-        this.extendSelection(liveIndex);
+        this.extendSelection(range[1], range[0]);
         return;
       }
       if (event.ctrlKey || event.metaKey) {
         event.preventDefault();
-        this.toggleSelection(liveIndex);
+        this.toggleBlockUnits(range[0], range[1]);
+        return;
       }
+      event.preventDefault();
+      drag.focus({ preventScroll: true });
     };
     drag.addEventListener('pointerdown', event => this.dragStart(event, Number(controls.parentElement?.dataset.block ?? index), drag));
     drag.addEventListener('pointermove', event => this.dragMove(event));
@@ -958,34 +1738,59 @@ export class HybridEditor {
         const sub = document.createElement('div');
         sub.className = 'block-dropdown-menu hybrid-turn-menu';
         sub.setAttribute('role', 'menu');
+        const filterInput = this.attachMenuFilter(sub, 'Filter Turn Into Blocks', subMenuItems => {
+          sub.dataset.hasMatches = String(subMenuItems.some(btn => !btn.hidden));
+        });
         for (const [key, label] of turnIntoChoices) {
           const opt = document.createElement('button');
           opt.type = 'button';
           opt.className = 'block-menu-item';
           opt.setAttribute('role', 'menuitem');
           setMenuItemLabel(opt, key, label);
+          const meta = hybridBlockItems.find(item => item.key === key || item.label === label);
+          opt.dataset.filterText = `${label} ${(meta?.aliases || []).join(' ')}`.toLowerCase();
           opt.onclick = () => {
             this.closeMenus();
             this.turnIntoBlock(liveIndex, key);
           };
           sub.append(opt);
+          if (key === 'callout') {
+            this.attachCalloutMenuSupport(sub, opt, {
+              getQuery: () => filterInput.value,
+              onSelectType: ct => { this.closeMenus(); this.turnIntoBlock(liveIndex, `callout:${ct}`); },
+            });
+          } else {
+            opt.addEventListener('pointerenter', () => this.closeCalloutSubmenu());
+          }
         }
         menu.append(sub);
+        filterInput.focus({ preventScroll: true });
       };
 
       appendAction('duplicate', 'Duplicate', false, () => { this.closeMenus(); this.blockAction(liveIndex, 'duplicate'); });
       appendAction('delete', 'Delete', false, () => { this.closeMenus(); this.blockAction(liveIndex, 'delete'); });
 
       menu.onkeydown = event => {
-        if (event.key === 'Escape') { event.stopPropagation(); this.closeMenus(); actions.focus(); }
-        if (['ArrowDown', 'ArrowUp'].includes(event.key)) {
+        const sub = menu.querySelector('.hybrid-turn-menu');
+        if (event.key === 'Escape') { event.stopPropagation(); this.closeMenus(); actions.focus(); return; }
+        const scope = sub && sub.contains(event.target) ? sub : menu;
+        const buttons = [...scope.querySelectorAll('button:not(:disabled)')].filter(btn => !btn.hidden);
+        if (['ArrowDown', 'ArrowUp'].includes(event.key) && buttons.length) {
           event.preventDefault();
-          const buttons = [...menu.querySelectorAll('button:not(:disabled)')];
-          if (!buttons.length) return;
-          buttons[(buttons.indexOf(document.activeElement) + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length].focus();
+          event.stopPropagation();
+          if (sub && scope === sub) {
+            const nextIdx = (this.highlightedMenuIndex(sub) + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
+            this.setMenuHighlight(sub, nextIdx);
+          } else {
+            buttons[(buttons.indexOf(document.activeElement) + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length].focus();
+          }
+        } else if (event.key === 'Enter' && sub && scope === sub && event.target.matches('.block-menu-filter') && buttons.length) {
+          event.preventDefault();
+          event.stopPropagation();
+          (sub.querySelector('button.selected:not(:disabled)') || buttons[0]).click();
         }
       };
-      menu.onfocusout = event => { if (event.relatedTarget && !menu.contains(event.relatedTarget)) this.closeMenus(); };
+      menu.onfocusout = event => { if (event.relatedTarget && !menu.contains(event.relatedTarget) && !this.calloutSubmenu?.contains(event.relatedTarget)) this.closeMenus(); };
       controls.append(menu);
       menu.querySelector('button:not(:disabled)')?.focus();
     };
@@ -993,47 +1798,372 @@ export class HybridEditor {
     return controls;
   }
 
-  turnIntoBlock(index, targetType) {
+  attachMenuFilter(menu, ariaLabel, onUpdate) {
+    const input = document.createElement('input');
+    input.type = 'search';
+    input.className = 'block-menu-filter';
+    input.placeholder = 'Filter…';
+    input.setAttribute('aria-label', ariaLabel);
+    input.spellcheck = false;
+    input.onkeydown = event => {
+      if (event.key === 'Enter' && !event.isComposing) {
+        const active = menu.querySelector('button.selected:not(:disabled)') || [...menu.querySelectorAll('button:not(:disabled)')].find(b => !b.hidden);
+        if (active) {
+          event.preventDefault();
+          event.stopPropagation();
+          active.click();
+        }
+      }
+    };
+    const empty = document.createElement('div');
+    empty.className = 'block-menu-empty';
+    empty.textContent = 'No Matching Blocks';
+    empty.hidden = true;
+    input.oninput = () => {
+      const needle = input.value.trim().toLowerCase();
+      const buttons = [...menu.querySelectorAll('button.block-menu-item, button[role="menuitem"]')];
+      let anyVisible = false;
+      if (needle) this.closeCalloutSubmenu();
+      for (const caret of menu.querySelectorAll('.block-menu-submenu-caret')) caret.hidden = Boolean(needle);
+      for (const btn of buttons) {
+        const hay = btn.dataset.filterText || btn.textContent.toLowerCase();
+        const show = btn.dataset.calloutPromo === 'true'
+          ? Boolean(needle) && hay.includes(needle)
+          : (!needle || hay.includes(needle));
+        btn.hidden = !show;
+        if (show) anyVisible = true;
+      }
+      empty.hidden = anyVisible;
+      menu.append(empty);
+      this.setMenuHighlight(menu, 0);
+      onUpdate?.(buttons);
+    };
+    menu.append(input);
+    return input;
+  }
+
+  highlightedMenuIndex(menu) {
+    const visible = [...menu.querySelectorAll('button:not(:disabled)')].filter(btn => !btn.hidden);
+    const idx = visible.findIndex(btn => btn.classList.contains('selected'));
+    return idx >= 0 ? idx : 0;
+  }
+
+  setMenuHighlight(menu, index) {
+    const visible = [...menu.querySelectorAll('button:not(:disabled)')].filter(btn => !btn.hidden);
+    for (const btn of menu.querySelectorAll('button')) btn.classList.remove('selected');
+    if (!visible.length) return;
+    const clamped = ((index % visible.length) + visible.length) % visible.length;
+    visible[clamped].classList.add('selected');
+    visible[clamped].scrollIntoView({ block: 'nearest' });
+  }
+
+  turnIntoBlock(index, targetType, forceFocus = false) {
     if (this.readonly || index < 0 || index >= this.blocks.length) return false;
     const block = this.blocks[index];
     const nextRaw = convertMarkdownBlock(block.raw, targetType);
     if (nextRaw === block.raw) return false;
     this.remember(true);
+    const shouldFocus = forceFocus || this.activeIndex === index;
     this.body = this.body.slice(0, block.start) + nextRaw + this.body.slice(block.end);
-    this.render(this.activeIndex === index ? block.start : null, this.activeIndex === index);
+    this.render(shouldFocus ? block.start : null, shouldFocus);
+    this.onChange();
+    return true;
+  }
+
+  turnIntoItemOrBlock(unit, targetType, focusResult = true) {
+    if (this.readonly || !unit || unit.type === 'space') return false;
+    const block = this.blocks[unit.blockIndex];
+    if (!block) return false;
+    const savedScrollTop = this.scroller.scrollTop;
+    if (unit.kind !== 'listItem' || this.groupCoversWholeBlock(unit.blockIndex, [unit])) {
+      const convertedRaw = convertMarkdownBlock(block.raw, targetType);
+      this.remember(true, { blockAction: !focusResult });
+      this.clearMultiSelection(false);
+      if (convertedRaw === block.raw) {
+        if (!focusResult) {
+          const idx = this.units.findIndex(entry => entry.type !== 'space' && entry.start >= block.start && entry.start < block.end);
+          if (idx >= 0) this.selectBlock(idx, { scroll: false });
+        }
+        return false;
+      }
+      const shouldFocus = focusResult || this.activeIndex === unit.blockIndex;
+      this.body = this.body.slice(0, block.start) + convertedRaw + this.body.slice(block.end);
+      this.render(shouldFocus ? block.start : null, shouldFocus, null, { preserveScroll: !focusResult });
+      if (!focusResult) {
+        this.selectNonSpaceInRange(block.start, block.start + convertedRaw.length, { scroll: false });
+        this.scroller.scrollTop = savedScrollTop;
+      }
+      this.onChange();
+      return true;
+    }
+    const dedent = unit.indent > 0
+      ? unit.raw.split(/\r?\n/).map(line => line.replace(new RegExp(`^[ \\t]{1,${unit.indent}}`), '')).join(this.newline)
+      : unit.raw;
+    const converted = convertMarkdownBlock(dedent, targetType).replace(/\r?\n$/, '');
+    if (!converted || converted === dedent.replace(/\r?\n$/, '')) return false;
+    this.remember(true, { blockAction: !focusResult });
+    const hadTrailingEol = /\r?\n$/.test(this.body);
+    const beforeInBlock = this.body.slice(block.start, unit.start).replace(/\r?\n$/, '');
+    const afterInBlock = this.body.slice(unit.end, block.end).replace(/^\r?\n/, '').replace(/\r?\n$/, '');
+    const middlePieces = [beforeInBlock, converted, afterInBlock].filter(Boolean);
+    const blockEol = block.raw.match(/\r?\n$/)?.[0] || '';
+    const replacement = middlePieces.join(this.newline.repeat(2)) + blockEol;
+    const prefixInBlock = beforeInBlock ? beforeInBlock + this.newline.repeat(2) : '';
+    const targetOffset = block.start + prefixInBlock.length;
+    let nextBody = this.body.slice(0, block.start) + replacement + this.body.slice(block.end);
+    if (!hadTrailingEol && block.end === this.body.length) nextBody = nextBody.replace(/\r?\n$/, '');
+    else if (hadTrailingEol && nextBody && !/\r?\n$/.test(nextBody)) nextBody += this.newline;
+    this.clearMultiSelection(false);
+    this.body = nextBody;
+    this.render(focusResult ? targetOffset : null, focusResult, null, { preserveScroll: !focusResult });
+    if (!focusResult) {
+      this.selectNonSpaceInRange(targetOffset, targetOffset + converted.length, { scroll: false });
+      this.scroller.scrollTop = savedScrollTop;
+    }
+    this.onChange();
+    return true;
+  }
+
+  turnIntoSelected(selectedEntries, targetType) {
+    if (this.readonly || !selectedEntries?.length) return false;
+    const savedScrollTop = this.scroller.scrollTop;
+    this.remember(true, { blockAction: true });
+    const hadTrailingEol = /\r?\n$/.test(this.body);
+    const listTarget = targetType === 'bulletList' || targetType === 'orderedList' || targetType === 'taskList';
+    const byBlock = new Map();
+    for (const { unit } of selectedEntries) {
+      if (unit.type === 'space') continue;
+      if (!byBlock.has(unit.blockIndex)) byBlock.set(unit.blockIndex, []);
+      byBlock.get(unit.blockIndex).push(unit);
+    }
+
+    const pieces = [];
+    for (let i = 0; i < this.blocks.length; i++) {
+      const block = this.blocks[i];
+      if (!byBlock.has(i)) {
+        if (block.type !== 'space') pieces.push({ raw: block.raw.replace(/(?:\r?\n)+$/, ''), converted: false, isList: false });
+        continue;
+      }
+      const group = byBlock.get(i).sort((a, b) => a.start - b.start);
+      const isWholeBlock = group[0].kind !== 'listItem' || this.groupCoversWholeBlock(i, group);
+      if (isWholeBlock) {
+        const converted = convertMarkdownBlock(block.raw, targetType).replace(/(?:\r?\n)+$/, '');
+        pieces.push({ raw: converted, converted: true, isList: listTarget });
+        continue;
+      }
+      let cursor = block.start;
+      for (const unit of group) {
+        const beforeSlice = this.body.slice(cursor, unit.start).replace(/^\r?\n+/, '').replace(/(?:\r?\n)+$/, '');
+        if (beforeSlice) pieces.push({ raw: beforeSlice, converted: false, isList: false });
+        const dedent = unit.indent > 0
+          ? unit.raw.split(/\r?\n/).map(line => line.replace(new RegExp(`^[ \\t]{1,${unit.indent}}`), '')).join(this.newline)
+          : unit.raw;
+        const converted = convertMarkdownBlock(dedent, targetType).replace(/(?:\r?\n)+$/, '');
+        pieces.push({ raw: converted, converted: true, isList: listTarget });
+        cursor = unit.end;
+      }
+      const tailSlice = this.body.slice(cursor, block.end).replace(/^\r?\n+/, '').replace(/(?:\r?\n)+$/, '');
+      if (tailSlice) pieces.push({ raw: tailSlice, converted: false, isList: false });
+    }
+
+    let nextBody = '';
+    let rangeStart = null;
+    let rangeEnd = 0;
+    for (let i = 0; i < pieces.length; i++) {
+      const piece = pieces[i];
+      if (!piece.raw) continue;
+      if (nextBody) {
+        const prev = pieces[i - 1];
+        const singleJoin = prev?.converted && piece.converted && piece.isList;
+        nextBody += singleJoin ? this.newline : this.newline.repeat(2);
+      }
+      const start = nextBody.length;
+      nextBody += piece.raw;
+      if (piece.converted) {
+        if (rangeStart === null) rangeStart = start;
+        rangeEnd = nextBody.length;
+      }
+    }
+    if (hadTrailingEol && nextBody && !/\r?\n$/.test(nextBody)) nextBody += this.newline;
+
+    this.clearMultiSelection(false);
+    this.body = nextBody;
+    this.render(null, false, null, { preserveScroll: true });
+    if (rangeStart !== null) this.selectNonSpaceInRange(rangeStart, rangeEnd, { scroll: false });
+    this.scroller.scrollTop = savedScrollTop;
     this.onChange();
     return true;
   }
 
   turnIntoActive(targetType) {
     if (this.activeIndex === null) return false;
-    return this.turnIntoBlock(this.activeIndex, targetType);
+    const block = this.blocks[this.activeIndex];
+    const headOffset = (block?.start ?? 0) + (this.code ? this.code.state.selection.main.head : 0);
+    const unit = this.units[this.unitIndexForOffset(headOffset)];
+    return this.turnIntoItemOrBlock(unit || { kind: 'block', blockIndex: this.activeIndex, type: block?.type }, targetType, true);
+  }
+
+  openTurnIntoMenu() {
+    if (this.readonly) return false;
+    if (this.host.querySelector('.hybrid-turn-standalone')) {
+      this.closeMenus();
+      this.code?.focus();
+      return true;
+    }
+    const wasEditing = this.activeIndex !== null && Boolean(this.code);
+    let unit = null;
+    if (wasEditing) {
+      const block = this.blocks[this.activeIndex];
+      if (!block || block.type === 'space') return false;
+      const headOffset = block.start + this.code.state.selection.main.head;
+      unit = this.units[this.unitIndexForOffset(headOffset)] || { kind: 'block', blockIndex: this.activeIndex, start: block.start, end: block.end, raw: block.raw, indent: 0, type: block.type };
+    } else if (this.selectedIndices.size) {
+      const candidate = this.units[this.selectionCursor];
+      unit = candidate && candidate.type !== 'space' ? candidate : this.selectedTopUnits().find(({ unit: entry }) => entry.type !== 'space')?.unit || null;
+    }
+    if (!unit || unit.type === 'space') return false;
+
+    const caretCoords = wasEditing ? this.code?.coordsAtPos(this.code.state.selection.main.head) : null;
+    const unitRect = this.unitOwnRect(unit) || this.unitElement(unit)?.getBoundingClientRect() || { left: 100, top: 100, bottom: 120 };
+    const anchor = caretCoords ? { left: unitRect.left, top: caretCoords.top, bottom: caretCoords.bottom } : unitRect;
+
+    this.closeMenus();
+    const menu = document.createElement('div');
+    menu.className = 'block-dropdown-menu hybrid-turn-menu hybrid-turn-standalone';
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', 'Turn Into');
+    menu.style.visibility = 'hidden';
+
+    const title = document.createElement('div');
+    title.className = 'block-menu-title';
+    title.textContent = 'Turn Into';
+    menu.append(title);
+    const filterInput = this.attachMenuFilter(menu, 'Filter Turn Into Blocks');
+
+    const convertByKey = targetKey => {
+      this.closeMenus();
+      const selectedEntries = !wasEditing ? this.selectedTopUnits().filter(({ unit: entry }) => entry.type !== 'space') : [];
+      if (selectedEntries.length > 1) {
+        this.turnIntoSelected(selectedEntries, targetKey);
+      } else {
+        this.turnIntoItemOrBlock(unit, targetKey, wasEditing);
+      }
+    };
+
+    for (const [key, label] of turnIntoChoices) {
+      const option = document.createElement('button');
+      option.type = 'button';
+      option.className = 'block-menu-item';
+      option.setAttribute('role', 'menuitem');
+      setMenuItemLabel(option, key, label);
+      const meta = hybridBlockItems.find(item => item.key === key || item.label === label);
+      option.dataset.filterText = `${label} ${(meta?.aliases || []).join(' ')}`.toLowerCase();
+      option.onclick = () => convertByKey(key);
+      menu.append(option);
+      if (key === 'callout') {
+        this.attachCalloutMenuSupport(menu, option, {
+          getQuery: () => filterInput.value,
+          onSelectType: ct => convertByKey(`callout:${ct}`),
+        });
+      } else {
+        option.addEventListener('pointerenter', () => this.closeCalloutSubmenu());
+      }
+    }
+
+    menu.onkeydown = event => {
+      const buttons = [...menu.querySelectorAll('button:not(:disabled)')].filter(btn => !btn.hidden);
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        this.closeMenus();
+        if (wasEditing) this.code?.focus();
+      } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && buttons.length) {
+        event.preventDefault();
+        event.stopPropagation();
+        const nextIdx = this.highlightedMenuIndex(menu) + (event.key === 'ArrowDown' ? 1 : -1);
+        this.setMenuHighlight(menu, nextIdx);
+      }
+    };
+    menu.onfocusout = event => {
+      if (event.relatedTarget && !menu.contains(event.relatedTarget) && !this.calloutSubmenu?.contains(event.relatedTarget)) this.closeMenus();
+    };
+    const onOutside = event => {
+      if (!menu.contains(event.target) && !this.calloutSubmenu?.contains(event.target)) this.closeMenus();
+    };
+    const timer = setTimeout(() => {
+      if (menu.isConnected) document.addEventListener('pointerdown', onOutside);
+    }, 0);
+    this.activeMenuCleanup = () => {
+      clearTimeout(timer);
+      document.removeEventListener('pointerdown', onOutside);
+    };
+
+    this.host.append(menu);
+    const menuWidth = menu.offsetWidth || 210;
+    const menuHeight = menu.offsetHeight || 280;
+    const fitsBelow = anchor.bottom + 4 + menuHeight <= window.innerHeight - 8;
+    const top = fitsBelow ? anchor.bottom + 4 : Math.max(8, anchor.top - menuHeight - 4);
+    const left = Math.max(8, Math.min(anchor.left, window.innerWidth - menuWidth - 8));
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(top)}px`;
+    menu.style.visibility = '';
+    this.setMenuHighlight(menu, 0);
+    filterInput.focus({ preventScroll: true });
+    return true;
   }
 
   wrapSelected(targetType) {
-    const indices = this.selectedBlockIndicesSorted().filter(i => this.blocks[i]?.type !== 'space');
-    if (!indices.length || this.readonly) return false;
+    const topUnits = this.selectedTopUnits().filter(({ unit }) => unit.type !== 'space');
+    if (!topUnits.length || this.readonly) return false;
     this.remember(true);
-    const { movedRaws, removeSet } = this.extractWithSingleSeparators(indices);
-    const insertPos = this.blocks[indices[0]].start;
-    let remainingBefore = '';
-    let remainingAfter = '';
+    const hadTrailingEol = /\r?\n$/.test(this.body);
+    const { movedRaws, removeSet, partialMap } = this.extractUnitSelections(topUnits);
+    const insertPos = topUnits[0].unit.start;
+    const beforePieces = [];
+    const afterPieces = [];
     for (let i = 0; i < this.blocks.length; i++) {
       if (removeSet.has(i)) continue;
-      if (this.blocks[i].start < insertPos) remainingBefore += this.blocks[i].raw;
-      else remainingAfter += this.blocks[i].raw;
+      const text = partialMap.has(i) ? partialMap.get(i) : this.blocks[i].raw;
+      if (partialMap.has(i) && !text.trim()) continue;
+      if (this.blocks[i].start < insertPos) beforePieces.push(text);
+      else afterPieces.push(text);
     }
+    const remainingBefore = beforePieces.join('');
+    const remainingAfter = afterPieces.join('');
     // Centering wraps each block on its own, so every block keeps its own alignment.
     const wrapped = targetType === 'centerBlock'
       ? this.joinBlocks(movedRaws.filter(raw => raw.trim()).map(raw => wrapCombinedMarkdown(raw, targetType, this.newline)))
       : wrapCombinedMarkdown(this.joinBlocks(movedRaws), targetType, this.newline);
+    const prefixAndWrapped = this.joinBlocks([remainingBefore, wrapped].filter(Boolean));
+    const wrapStart = remainingBefore ? prefixAndWrapped.length - wrapped.length : 0;
+    const wrapEnd = prefixAndWrapped.length;
     let nextBody = this.joinBlocks([remainingBefore, wrapped, remainingAfter].filter(Boolean));
-    if (/\r?\n$/.test(this.body) && !/\r?\n$/.test(nextBody)) nextBody += this.newline;
-    this.clearMultiSelection(false);
+    if (hadTrailingEol && nextBody && !/\r?\n$/.test(nextBody)) nextBody += this.newline;
+    this.selectedIndices.clear();
     this.body = nextBody;
     this.render();
+    this.selectNonSpaceInRange(wrapStart, wrapEnd);
     this.onChange();
     return true;
+  }
+
+  selectNonSpaceInRange(rangeStart, rangeEnd, { scroll = true } = {}) {
+    this.selectedIndices.clear();
+    for (let i = 0; i < this.units.length; i++) {
+      const unit = this.units[i];
+      if (unit.type === 'space' || unit.start < rangeStart || unit.start >= rangeEnd) continue;
+      const hasAncestor = [...this.selectedIndices].some(idx => {
+        const other = this.units[idx];
+        return other && unit.start >= other.start && unit.start < other.end;
+      });
+      if (!hasAncestor) this.selectedIndices.add(i);
+    }
+    const sorted = this.selectedUnitIndicesSorted();
+    this.selectionAnchor = sorted[0] ?? null;
+    this.selectionCursor = sorted.at(-1) ?? null;
+    if (this.code?.hasFocus) this.code.contentDOM.blur();
+    this.syncSelectionUI();
+    if (scroll && this.selectionCursor !== null) this.unitElement(this.units[this.selectionCursor])?.scrollIntoView?.({ block: 'nearest' });
   }
 
   blockAction(index, action) {
@@ -1053,48 +2183,63 @@ export class HybridEditor {
     const menu = document.createElement('div');
     menu.className = 'hybrid-insert-menu';
     menu.setAttribute('role', 'menu');
+    const filterInput = this.attachMenuFilter(menu, 'Filter Insert Blocks');
+    const insertKey = chosenKey => {
+      this.closeMenus();
+      if (chosenKey === 'properties') { this.callbacks.onAddProperties?.(); return; }
+      const block = this.blocks[index];
+      if (chosenKey === 'image') {
+        this.remember(true);
+        const before = this.body.slice(0, block.end);
+        const separator = before && !/\r?\n[ \t]*\r?\n$/.test(before) ? (before.endsWith('\n') ? this.newline : this.newline.repeat(2)) : '';
+        const offset = before.length + separator.length;
+        this.body = before + separator + this.newline.repeat(2) + this.body.slice(block.end);
+        this.render(offset, true);
+        this.onChange();
+        this.callbacks.onInsertImage?.();
+        return;
+      }
+      this.remember(true);
+      const before = this.body.slice(0, block.end);
+      const separator = before && !/\r?\n[ \t]*\r?\n$/.test(before) ? (before.endsWith('\n') ? this.newline : this.newline.repeat(2)) : '';
+      const raw = blockTemplateForKey(chosenKey, this.newline);
+      const offset = before.length + separator.length;
+      this.body = before + separator + raw + this.newline.repeat(2) + this.body.slice(block.end);
+      this.render(offset);
+      this.onChange();
+    };
+
     for (const item of hybridBlockItems) {
       const button = document.createElement('button');
       setMenuItemLabel(button, item.key, item.label);
       button.setAttribute('role', 'menuitem');
-      button.onclick = () => {
-        this.closeMenus();
-        if (item.key === 'properties') { this.callbacks.onAddProperties?.(); return; }
-        const block = this.blocks[index];
-        if (item.key === 'image') {
-          this.remember(true);
-          const before = this.body.slice(0, block.end);
-          const separator = before && !/\r?\n[ \t]*\r?\n$/.test(before) ? (before.endsWith('\n') ? this.newline : this.newline.repeat(2)) : '';
-          const offset = before.length + separator.length;
-          this.body = before + separator + this.newline.repeat(2) + this.body.slice(block.end);
-          this.render(offset, true);
-          this.onChange();
-          this.callbacks.onInsertImage?.();
-          return;
-        }
-        this.remember(true);
-        const before = this.body.slice(0, block.end);
-        const separator = before && !/\r?\n[ \t]*\r?\n$/.test(before) ? (before.endsWith('\n') ? this.newline : this.newline.repeat(2)) : '';
-        const raw = blockTemplates[item.key].replaceAll('\n', this.newline);
-        const offset = before.length + separator.length;
-        this.body = before + separator + raw + this.newline.repeat(2) + this.body.slice(block.end);
-        this.render(offset);
-        this.onChange();
-      };
+      button.dataset.filterText = `${item.label} ${item.aliases.join(' ')}`.toLowerCase();
+      button.onclick = () => insertKey(item.key);
       menu.append(button);
+      if (item.key === 'callout') {
+        this.attachCalloutMenuSupport(menu, button, {
+          getQuery: () => filterInput.value,
+          onSelectType: ct => insertKey(`callout:${ct}`),
+        });
+      } else {
+        button.addEventListener('pointerenter', () => this.closeCalloutSubmenu());
+      }
     }
     menu.onkeydown = event => {
-      const buttons = [...menu.querySelectorAll('button')];
-      const current = buttons.indexOf(document.activeElement);
+      const buttons = [...menu.querySelectorAll('button')].filter(btn => !btn.hidden);
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); this.closeMenus(); this.code?.focus(); }
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); buttons[(current + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length].focus(); }
+      if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && buttons.length) {
+        event.preventDefault();
+        this.setMenuHighlight(menu, this.highlightedMenuIndex(menu) + (event.key === 'ArrowDown' ? 1 : -1));
+      }
     };
-    menu.onfocusout = event => { if (event.relatedTarget && !menu.contains(event.relatedTarget)) this.closeMenus(); };
-    const onOutside = event => { if (!menu.contains(event.target)) this.closeMenus(); };
+    menu.onfocusout = event => { if (event.relatedTarget && !menu.contains(event.relatedTarget) && !this.calloutSubmenu?.contains(event.relatedTarget)) this.closeMenus(); };
+    const onOutside = event => { if (!menu.contains(event.target) && !this.calloutSubmenu?.contains(event.target)) this.closeMenus(); };
     const timer = setTimeout(() => { if (menu.isConnected) document.addEventListener('pointerdown', onOutside); }, 0);
     this.activeMenuCleanup = () => { clearTimeout(timer); document.removeEventListener('pointerdown', onOutside); };
     shell.append(menu);
-    setTimeout(() => { if (menu.isConnected) menu.querySelector('button')?.focus(); }, 0);
+    this.setMenuHighlight(menu, 0);
+    setTimeout(() => { if (menu.isConnected) filterInput.focus({ preventScroll: true }); }, 0);
   }
 
   joinBlocks(blocks) {
@@ -1113,26 +2258,218 @@ export class HybridEditor {
     this.onChange();
   }
 
-  extendSelection(targetIndex) {
-    if (targetIndex < 0 || targetIndex >= this.blocks.length) return;
-    const anchor = this.selectionAnchor ?? targetIndex;
+  isExternalInputTarget(target) {
+    return target instanceof Element && Boolean(target.closest('input, textarea, select, dialog, .properties-panel, #find-bar, #folder-sidebar, #outline-docked-pane, .drafts-panel, .popup-menu'));
+  }
+
+  buildUnits() {
+    const units = [];
+    this.blocks.forEach((block, blockIndex) => {
+      const shell = this.host.children[blockIndex];
+      const isList = (block.type === 'list' || block.type === 'taskList') && isListBlockMarkdown(block.raw);
+      if (isList && shell) {
+        const items = parseMarkdownListItems(block.raw);
+        const preview = shell.querySelector('.hybrid-preview');
+        const lisCount = preview ? preview.querySelectorAll('li').length : items.length;
+        if (items.length && items.length === lisCount) {
+          for (const item of items) {
+            units.push({
+              kind: 'listItem',
+              blockIndex,
+              itemIndex: item.index,
+              start: block.start + item.startOffset,
+              end: block.start + item.endOffset,
+              ownEnd: block.start + item.ownEndOffset,
+              offsetInBlock: item.startOffset,
+              indent: item.indent,
+              startLine: item.startLine,
+              ownEndLine: item.ownEndLine,
+              raw: this.body.slice(block.start + item.startOffset, block.start + item.endOffset),
+              type: 'listItem',
+            });
+          }
+          return;
+        }
+      }
+      units.push({
+        kind: 'block',
+        blockIndex,
+        itemIndex: null,
+        start: block.start,
+        end: block.end,
+        ownEnd: block.end,
+        offsetInBlock: 0,
+        indent: 0,
+        startLine: 0,
+        ownEndLine: 0,
+        raw: block.raw,
+        type: block.type,
+      });
+    });
+    this.units = units;
+  }
+
+  unitIndexForOffset(offset) {
+    let best = -1;
+    for (let index = 0; index < this.units.length; index++) {
+      const unit = this.units[index];
+      if (offset >= unit.start && (offset < unit.end || (offset === unit.end && index === this.units.length - 1))) {
+        best = index;
+      }
+    }
+    if (best >= 0) return best;
+    return this.units.length ? Math.max(0, this.units.length - 1) : -1;
+  }
+
+  blockUnitRange(blockIndex) {
+    const indices = [];
+    for (let index = 0; index < this.units.length; index++) {
+      if (this.units[index].blockIndex === blockIndex) indices.push(index);
+    }
+    return indices.length ? [indices[0], indices.at(-1)] : null;
+  }
+
+  unitElement(unit) {
+    if (!unit) return null;
+    const shell = this.host.children[unit.blockIndex];
+    if (!shell) return null;
+    if (unit.kind !== 'listItem') return shell;
+    return shell.querySelectorAll('.hybrid-preview li')[unit.itemIndex] || shell;
+  }
+
+  unitOwnRect(unit) {
+    const element = this.unitElement(unit);
+    if (!element) return null;
+    const outer = element.getBoundingClientRect();
+    if (unit.kind !== 'listItem') return outer;
+    let top = Infinity;
+    let bottom = -Infinity;
+    const visit = container => {
+      for (const child of container.children) {
+        if (child.matches('ul, ol')) continue;
+        if (child.tagName === 'DIV' && child.querySelector(':scope > ul, :scope > ol')) {
+          visit(child);
+          continue;
+        }
+        const rect = child.getBoundingClientRect();
+        if (rect.height > 0) {
+          top = Math.min(top, rect.top);
+          bottom = Math.max(bottom, rect.bottom);
+        }
+      }
+    };
+    visit(element);
+    if (!Number.isFinite(top)) return outer;
+    return { left: outer.left, right: outer.right, top, bottom, width: outer.width, height: bottom - top };
+  }
+
+  selectedTopUnits() {
+    const raw = [...this.selectedIndices]
+      .filter(index => index >= 0 && index < this.units.length)
+      .sort((a, b) => a - b)
+      .map(index => ({ index, unit: this.units[index] }));
+    return raw.filter(entry => !raw.some(other =>
+      other !== entry
+      && entry.unit.start >= other.unit.start
+      && entry.unit.start < other.unit.end,
+    ));
+  }
+
+  toggleBlockUnits(firstIndex, lastIndex) {
+    this.selectionAnchor = firstIndex;
+    this.selectionCursor = lastIndex;
+    let anySelected = false;
+    for (let index = firstIndex; index <= lastIndex; index++) {
+      if (this.selectedIndices.has(index)) { anySelected = true; break; }
+    }
+    for (let index = firstIndex; index <= lastIndex; index++) {
+      if (anySelected) this.selectedIndices.delete(index);
+      else this.selectedIndices.add(index);
+    }
+    if (this.code?.hasFocus) this.code.contentDOM.blur();
+    this.syncSelectionUI();
+  }
+
+  selectBlock(index, { scroll = true } = {}) {
+    if (!this.units.length) return;
+    const clamped = Math.max(0, Math.min(index, this.units.length - 1));
+    this.selectedIndices = new Set([clamped]);
+    this.selectionAnchor = clamped;
+    this.selectionCursor = clamped;
+    if (this.code?.hasFocus) this.code.contentDOM.blur();
+    this.syncSelectionUI();
+    if (scroll) this.unitElement(this.units[clamped])?.scrollIntoView?.({ block: 'nearest' });
+  }
+
+  selectBlockUnitRange(firstIndex, lastIndex = firstIndex, { scroll = true } = {}) {
+    if (!this.units.length) return;
+    const start = Math.max(0, Math.min(firstIndex, this.units.length - 1));
+    const end = Math.max(start, Math.min(lastIndex, this.units.length - 1));
+    if (start === end) { this.selectBlock(start, { scroll }); return; }
+    this.selectedIndices = new Set();
+    for (let index = start; index <= end; index++) this.selectedIndices.add(index);
+    this.selectionAnchor = start;
+    this.selectionCursor = start;
+    if (this.code?.hasFocus) this.code.contentDOM.blur();
+    this.syncSelectionUI();
+    if (scroll) this.unitElement(this.units[start])?.scrollIntoView?.({ block: 'nearest' });
+  }
+
+  stepBlockSelection(direction, extend = false) {
+    if (!this.units.length) return;
+    const sorted = this.selectedUnitIndicesSorted();
+    const cursor = this.selectionCursor ?? (direction < 0 ? sorted[0] : sorted.at(-1)) ?? 0;
+    const hasContent = this.units.some(unit => unit.type !== 'space');
+    let next = cursor + direction;
+    while (next >= 0 && next < this.units.length && hasContent && this.units[next].type === 'space') {
+      next += direction;
+    }
+    if (next < 0 || next >= this.units.length) return;
+    if (extend) {
+      this.selectionCursor = next;
+      this.extendSelection(next);
+      this.unitElement(this.units[next])?.scrollIntoView?.({ block: 'nearest' });
+    } else {
+      this.selectBlock(next);
+    }
+  }
+
+  enterSelectedBlock() {
+    if (this.readonly) return;
+    const target = this.selectionCursor ?? this.selectedUnitIndicesSorted()[0] ?? 0;
+    const unit = this.units[target];
+    this.clearMultiSelection();
+    if (!unit) return;
+    this.activate(unit.blockIndex, true, unit.offsetInBlock || 0);
+  }
+
+  extendSelection(targetIndex, fallbackAnchor = null) {
+    if (targetIndex < 0 || targetIndex >= this.units.length) return;
+    const anchor = this.selectionAnchor ?? fallbackAnchor ?? targetIndex;
     this.selectionAnchor = anchor;
+    this.selectionCursor = targetIndex;
     const [from, to] = [Math.min(anchor, targetIndex), Math.max(anchor, targetIndex)];
     this.selectedIndices.clear();
     let hasContent = false;
     for (let i = from; i <= to; i++) {
-      if (this.blocks[i]?.type !== 'space') hasContent = true;
+      if (this.units[i]?.type !== 'space') hasContent = true;
     }
     for (let i = from; i <= to; i++) {
-      if (!hasContent || this.blocks[i]?.type !== 'space') this.selectedIndices.add(i);
+      const candidate = this.units[i];
+      if (!candidate || (hasContent && candidate.type === 'space')) continue;
+      const hasAncestor = this.units.slice(from, i).some(earlier =>
+        candidate.start >= earlier.start && candidate.start < earlier.end,
+      );
+      if (!hasAncestor) this.selectedIndices.add(i);
     }
     if (this.code?.hasFocus) this.code.contentDOM.blur();
     this.syncSelectionUI();
   }
 
   toggleSelection(targetIndex) {
-    if (targetIndex < 0 || targetIndex >= this.blocks.length) return;
+    if (targetIndex < 0 || targetIndex >= this.units.length) return;
     this.selectionAnchor = targetIndex;
+    this.selectionCursor = targetIndex;
     if (this.selectedIndices.has(targetIndex)) this.selectedIndices.delete(targetIndex);
     else this.selectedIndices.add(targetIndex);
     if (this.code?.hasFocus) this.code.contentDOM.blur();
@@ -1140,18 +2477,29 @@ export class HybridEditor {
   }
 
   clearMultiSelection(sync = true) {
-    if (!this.selectedIndices.size && this.selectionAnchor === null) return;
+    if (!this.selectedIndices.size && this.selectionAnchor === null && this.selectionCursor === null) return;
     this.selectedIndices.clear();
     this.selectionAnchor = null;
+    this.selectionCursor = null;
     if (this.wrapMenu) this.wrapMenu.hidden = true;
     if (sync) this.syncSelectionUI();
   }
 
   syncSelectionUI() {
-    [...this.host.children].forEach((shell, index) => {
-      shell.classList.toggle('multi-selected', this.selectedIndices.has(index));
-    });
-    const count = this.selectedIndices.size;
+    for (const shell of this.host.children) {
+      shell.classList.remove('multi-selected');
+      for (const li of shell.querySelectorAll('.hybrid-preview li.block-multi-selected')) {
+        li.classList.remove('block-multi-selected');
+      }
+    }
+    const topUnits = this.selectedTopUnits();
+    for (const { unit } of topUnits) {
+      const element = this.unitElement(unit);
+      if (!element) continue;
+      if (unit.kind === 'listItem') element.classList.add('block-multi-selected');
+      else element.classList.add('multi-selected');
+    }
+    const count = topUnits.length;
     this.multiBar.hidden = count === 0 || this.readonly;
     if (!this.multiBar.hidden) {
       this.multiCount.textContent = `${count} ${count === 1 ? 'Block' : 'Blocks'}`;
@@ -1175,8 +2523,9 @@ export class HybridEditor {
     if (this.readonly || event.button !== 0) return;
     if (event.target.closest?.('.hybrid-block-controls, .hybrid-insert-menu, .hybrid-action-menu, .hybrid-turn-menu, .hybrid-slash-menu, .multi-block-bar, .properties-panel, .cm-editor, summary, button, input, select, a')) return;
     const hostRect = this.scroller.getBoundingClientRect();
-    const firstNonBlank = this.host.querySelector('.hybrid-block:not(.blank-block) .hybrid-preview');
-    const previewLeft = firstNonBlank ? firstNonBlank.getBoundingClientRect().left : hostRect.left + 108;
+    const previews = [...this.host.querySelectorAll('.hybrid-block:not(.blank-block) > :is(.hybrid-preview, .hybrid-source)')];
+    const lefts = previews.map(element => element.getBoundingClientRect().left).filter(Number.isFinite);
+    const previewLeft = lefts.length ? Math.min(...lefts) : hostRect.left + 108;
     const shells = [...this.host.children];
     const lastShell = shells.at(-1);
     const lastBottom = lastShell ? lastShell.getBoundingClientRect().bottom : hostRect.top;
@@ -1214,16 +2563,21 @@ export class HybridEditor {
     });
     this.marquee.hidden = false;
 
-    const shells = [...this.host.children];
     const rawHits = [];
-    shells.forEach((shell, index) => {
-      const rect = shell.getBoundingClientRect();
-      if (rect.bottom >= top && rect.top <= bottom) rawHits.push(index);
+    this.units.forEach((unit, index) => {
+      const rect = this.unitOwnRect(unit);
+      if (rect && rect.height && rect.bottom >= top && rect.top <= bottom) rawHits.push(index);
     });
-    const hasContent = rawHits.some(index => this.blocks[index]?.type !== 'space');
+    const hasContent = rawHits.some(index => this.units[index]?.type !== 'space');
     const next = new Set(this.marqueeState.baseSelected);
     for (const index of rawHits) {
-      if (!hasContent || this.blocks[index]?.type !== 'space') next.add(index);
+      const unit = this.units[index];
+      if (hasContent && unit?.type === 'space') continue;
+      const coveredByAncestor = [...next].some(otherIdx => {
+        const other = this.units[otherIdx];
+        return other && unit.start >= other.start && unit.start < other.end;
+      });
+      if (!coveredByAncestor) next.add(index);
     }
     this.selectedIndices = next;
     if (this.code?.hasFocus) this.code.contentDOM.blur();
@@ -1237,6 +2591,9 @@ export class HybridEditor {
     this.marquee.hidden = true;
     if (active) {
       this.suppressNextClick = true;
+      const sorted = this.selectedUnitIndicesSorted();
+      this.selectionAnchor = sorted[0] ?? null;
+      this.selectionCursor = sorted.at(-1) ?? null;
       return;
     }
     if (belowLastBlock) {
@@ -1256,8 +2613,63 @@ export class HybridEditor {
     }
   }
 
+  selectedUnitIndicesSorted() {
+    return [...this.selectedIndices].filter(i => i >= 0 && i < this.units.length).sort((a, b) => a - b);
+  }
+
   selectedBlockIndicesSorted() {
-    return [...this.selectedIndices].filter(i => i >= 0 && i < this.blocks.length).sort((a, b) => a - b);
+    return [...new Set(this.selectedTopUnits().map(({ unit }) => unit.blockIndex))].sort((a, b) => a - b);
+  }
+
+  groupCoversWholeBlock(blockIndex, topUnitsInBlock) {
+    const blockUnits = this.units.filter(u => u.blockIndex === blockIndex);
+    if (!blockUnits.length) return false;
+    if (topUnitsInBlock.some(unit => unit.kind === 'block')) return true;
+    const minIndent = Math.min(...blockUnits.map(unit => unit.indent));
+    const rootUnits = blockUnits.filter(unit => unit.indent === minIndent);
+    const covered = new Set(topUnitsInBlock.map(unit => unit.itemIndex));
+    return rootUnits.every(unit => covered.has(unit.itemIndex));
+  }
+
+  findSiblingListPartner(unitIndex, direction, excludedEndOffset = null) {
+    const unit = this.units[unitIndex];
+    if (!unit || unit.kind !== 'listItem') return -1;
+    const enclosing = [...this.units].reverse().find(other =>
+      other.blockIndex === unit.blockIndex
+      && other !== unit
+      && other.start <= unit.start
+      && other.end >= unit.end,
+    );
+    let candidate = unitIndex + direction;
+    while (candidate >= 0 && candidate < this.units.length) {
+      const other = this.units[candidate];
+      if (other.blockIndex !== unit.blockIndex) break;
+      if (enclosing && (other.start < enclosing.start || other.end > enclosing.end)) break;
+      if (other.indent < unit.indent) break;
+      if (other.indent === unit.indent) {
+        if (excludedEndOffset === null || other.start >= excludedEndOffset || other.end <= unit.start) return candidate;
+      }
+      candidate += direction;
+    }
+    return -1;
+  }
+
+  swapByteSpans(firstStart, firstEnd, secondStart, secondEnd) {
+    const rawFirst = this.body.slice(firstStart, firstEnd);
+    const rawSecond = this.body.slice(secondStart, secondEnd);
+    const gap = this.body.slice(firstEnd, secondStart);
+    const secondEol = rawSecond.match(/\r?\n$/)?.[0] || '';
+    const firstEol = rawFirst.match(/\r?\n$/)?.[0] || '';
+    const bodyFirst = firstEol ? rawFirst.slice(0, -firstEol.length) : rawFirst;
+    const bodySecond = secondEol ? rawSecond.slice(0, -secondEol.length) : rawSecond;
+    const sep = firstEol || secondEol || this.newline;
+    const replacement = bodySecond + sep + gap + bodyFirst + secondEol;
+    return {
+      nextBody: this.body.slice(0, firstStart) + replacement + this.body.slice(secondEnd),
+      newFirstStart: firstStart,
+      newSecondStart: firstStart + bodySecond.length + sep.length + gap.length,
+      replacementLength: replacement.length,
+    };
   }
 
   extractWithSingleSeparators(indices) {
@@ -1271,22 +2683,67 @@ export class HybridEditor {
     return { movedRaws, removeSet };
   }
 
-  moveSelectedToSlot(dropSlot) {
-    const indices = this.selectedBlockIndicesSorted();
-    if (!indices.length || this.readonly) return false;
+  removeRangesFromText(rawText, relRanges) {
+    const sorted = [...relRanges].sort((a, b) => b[0] - a[0]);
+    let next = rawText;
+    for (const [start, end] of sorted) {
+      next = next.slice(0, start) + next.slice(end);
+    }
+    return next.replace(/(?:\r?\n){3,}$/, this.newline);
+  }
+
+  extractUnitSelections(topUnits) {
+    const byBlock = new Map();
+    for (const { unit } of topUnits) {
+      if (!byBlock.has(unit.blockIndex)) byBlock.set(unit.blockIndex, []);
+      byBlock.get(unit.blockIndex).push(unit);
+    }
+    const removeSet = new Set();
+    const partialMap = new Map();
+    const movedRaws = [];
+    for (let blockIndex = 0; blockIndex < this.blocks.length; blockIndex++) {
+      const group = byBlock.get(blockIndex);
+      if (!group) continue;
+      if (this.groupCoversWholeBlock(blockIndex, group)) {
+        removeSet.add(blockIndex);
+        movedRaws.push(this.blocks[blockIndex].raw);
+        if (this.blocks[blockIndex].type !== 'space' && blockIndex + 1 < this.blocks.length && !byBlock.has(blockIndex + 1) && this.blocks[blockIndex + 1].type === 'space') {
+          removeSet.add(blockIndex + 1);
+        }
+      } else {
+        const block = this.blocks[blockIndex];
+        const blockUnits = [...group].sort((a, b) => a.start - b.start);
+        movedRaws.push(blockUnits.map(u => u.raw).join(''));
+        partialMap.set(blockIndex, this.removeRangesFromText(block.raw, blockUnits.map(u => [u.start - block.start, u.end - block.start])));
+      }
+    }
+    return { movedRaws, removeSet, partialMap };
+  }
+
+  moveSelectedToSlot(dropSlot, direction = 1) {
+    const topUnits = this.selectedTopUnits();
+    if (!topUnits.length || this.readonly) return false;
     this.remember(true);
     const hadTrailingEol = /\r?\n$/.test(this.body);
-    const { movedRaws, removeSet } = this.extractWithSingleSeparators(indices);
+    const { movedRaws, removeSet, partialMap } = this.extractUnitSelections(topUnits);
     const remaining = [];
     let mappedInsertIndex = 0;
     for (let i = 0; i < this.blocks.length; i++) {
       if (i < dropSlot && !removeSet.has(i)) mappedInsertIndex++;
-      if (!removeSet.has(i)) remaining.push(this.blocks[i].raw);
+      if (!removeSet.has(i)) {
+        const text = partialMap.has(i) ? partialMap.get(i) : this.blocks[i].raw;
+        if (partialMap.has(i) && !text.trim()) {
+          if (i < dropSlot) mappedInsertIndex = Math.max(0, mappedInsertIndex - 1);
+        } else {
+          remaining.push(text);
+        }
+      }
     }
     while (remaining.length && !remaining[0].trim()) {
       remaining.shift();
       if (mappedInsertIndex > 0) mappedInsertIndex--;
     }
+    while (remaining.length && !remaining.at(-1).trim()) remaining.pop();
     const movedCombined = this.joinBlocks(movedRaws);
     const before = remaining.slice(0, mappedInsertIndex);
     const after = remaining.slice(mappedInsertIndex);
@@ -1297,66 +2754,376 @@ export class HybridEditor {
     this.selectedIndices.clear();
     this.body = nextBody;
     this.render();
-    const nextBlocks = this.blocks;
-    for (let i = 0; i < nextBlocks.length; i++) {
-      if (nextBlocks[i].type !== 'space' && nextBlocks[i].start >= movedStartOffset && nextBlocks[i].start < movedStartOffset + movedCombined.length) {
-        this.selectedIndices.add(i);
+    for (let i = 0; i < this.units.length; i++) {
+      const unit = this.units[i];
+      if (unit.type !== 'space' && unit.start >= movedStartOffset && unit.end <= movedStartOffset + movedCombined.length) {
+        const hasAncestor = [...this.selectedIndices].some(idx => {
+          const other = this.units[idx];
+          return other && unit.start >= other.start && unit.start < other.end;
+        });
+        if (!hasAncestor) this.selectedIndices.add(i);
       }
     }
+    const sorted = this.selectedUnitIndicesSorted();
+    this.selectionAnchor = sorted[0] ?? null;
+    this.selectionCursor = direction < 0 ? (sorted[0] ?? null) : (sorted.at(-1) ?? null);
     this.syncSelectionUI();
+    if (this.selectionCursor !== null) {
+      this.unitElement(this.units[this.selectionCursor])?.scrollIntoView?.({ block: 'nearest' });
+    }
     this.onChange();
     return true;
   }
 
-  moveSelectedByStep(direction) {
-    const indices = this.selectedBlockIndicesSorted();
-    if (!indices.length || this.readonly) return false;
-    const edge = direction < 0 ? indices[0] : indices.at(-1);
-    let partner = edge + direction;
-    while (partner >= 0 && partner < this.blocks.length && (this.selectedIndices.has(partner) || this.blocks[partner].type === 'space')) {
+  moveSelectedByStep(direction, { skipContainers = false } = {}) {
+    const topUnits = this.selectedTopUnits();
+    if (!topUnits.length || this.readonly) return false;
+    const first = topUnits[0];
+    const last = topUnits.at(-1);
+    const singleBlockList = first.unit.kind === 'listItem'
+      && topUnits.every(({ unit }) => unit.kind === 'listItem' && unit.blockIndex === first.unit.blockIndex && unit.indent === first.unit.indent)
+      && !this.groupCoversWholeBlock(first.unit.blockIndex, topUnits.map(entry => entry.unit));
+
+    if (singleBlockList) {
+      const edgeEntry = direction < 0 ? first : last;
+      const partnerIdx = this.findSiblingListPartner(edgeEntry.index, direction, direction < 0 ? null : last.unit.end);
+      if (partnerIdx >= 0) {
+        this.remember(true);
+        const partner = this.units[partnerIdx];
+        const selStart = first.unit.start;
+        const selEnd = last.unit.end;
+        const selLen = selEnd - selStart;
+        const swap = direction < 0
+          ? this.swapByteSpans(partner.start, partner.end, selStart, selEnd)
+          : this.swapByteSpans(selStart, selEnd, partner.start, partner.end);
+        const movedStart = direction < 0 ? swap.newFirstStart : swap.newSecondStart;
+        const movedEnd = movedStart + selLen;
+        this.selectedIndices.clear();
+        this.body = swap.nextBody;
+        this.render();
+        for (let i = 0; i < this.units.length; i++) {
+          const unit = this.units[i];
+          if (unit.kind === 'listItem' && unit.indent === first.unit.indent && unit.start >= movedStart && unit.start < movedEnd) {
+            this.selectedIndices.add(i);
+          }
+        }
+        const sorted = this.selectedUnitIndicesSorted();
+        this.selectionAnchor = sorted[0] ?? null;
+        this.selectionCursor = direction < 0 ? (sorted[0] ?? null) : (sorted.at(-1) ?? null);
+        this.syncSelectionUI();
+        if (this.selectionCursor !== null) {
+          this.unitElement(this.units[this.selectionCursor])?.scrollIntoView?.({ block: 'nearest' });
+        }
+        this.onChange();
+        return true;
+      }
+    }
+
+    const edgeBlock = direction < 0 ? first.unit.blockIndex : last.unit.blockIndex;
+    const coveredBlocks = new Set(
+      topUnits
+        .map(entry => entry.unit.blockIndex)
+        .filter(blockIdx => this.groupCoversWholeBlock(blockIdx, topUnits.filter(e => e.unit.blockIndex === blockIdx).map(e => e.unit))),
+    );
+    let partner = edgeBlock + direction;
+    while (partner >= 0 && partner < this.blocks.length && (coveredBlocks.has(partner) || this.blocks[partner].type === 'space')) {
       partner += direction;
     }
     if (partner < 0 || partner >= this.blocks.length) return false;
-    return this.moveSelectedToSlot(direction < 0 ? partner : partner + 1);
+
+    if (!skipContainers && isRealContainerBlock(this.blocks[partner].raw)) {
+      const { movedRaws, removeSet, partialMap } = this.extractUnitSelections(topUnits);
+      const movedCombined = this.joinBlocks(movedRaws);
+      const inserted = insertBlockIntoContainer(this.blocks[partner].raw, movedCombined, direction > 0, this.newline);
+      if (inserted) {
+        this.remember(true);
+        const hadTrailingEol = /\r?\n$/.test(this.body);
+        removeSet.delete(partner);
+        const remaining = [];
+        let containerPos = -1;
+        for (let i = 0; i < this.blocks.length; i++) {
+          if (removeSet.has(i)) continue;
+          let text = partialMap.has(i) ? partialMap.get(i) : this.blocks[i].raw;
+          if (i === partner) {
+            containerPos = remaining.length;
+            text = inserted.containerRaw;
+          }
+          if (partialMap.has(i) && !text.trim()) continue;
+          if (text.trim() || (remaining.length && remaining.at(-1).trim())) {
+            remaining.push(text);
+          }
+        }
+        while (remaining.length && !remaining[0].trim()) { remaining.shift(); if (containerPos > 0) containerPos--; }
+        while (remaining.length && !remaining.at(-1).trim()) remaining.pop();
+        const rawList = remaining.map((raw, idx) => idx < remaining.length - 1 && !raw.endsWith('\n') ? raw + this.newline : raw);
+        let nextBody = rawList.join('');
+        if (!hadTrailingEol) nextBody = nextBody.replace(/\r?\n$/, '');
+        else if (nextBody && !/\r?\n$/.test(nextBody)) nextBody += this.newline;
+        let containerStart = 0;
+        for (let idx = 0; idx < containerPos; idx++) containerStart += rawList[idx].length;
+        this.selectedIndices.clear();
+        this.body = nextBody;
+        this.render();
+        this.selectNonSpaceInRange(containerStart, containerStart + inserted.containerRaw.length);
+        this.onChange();
+        return true;
+      }
+    }
+
+    return this.moveSelectedToSlot(direction < 0 ? partner : partner + 1, direction);
+  }
+
+  selectNavigableNear(offset) {
+    let target = this.units.findIndex(unit => unit.type !== 'space' && unit.end > offset);
+    if (target < 0) {
+      for (let i = this.units.length - 1; i >= 0; i--) {
+        if (this.units[i].type !== 'space') { target = i; break; }
+      }
+    }
+    if (target >= 0) this.selectBlock(target);
   }
 
   duplicateSelected() {
-    const indices = this.selectedBlockIndicesSorted();
-    if (!indices.length || this.readonly) return false;
+    const topUnits = this.selectedTopUnits();
+    if (!topUnits.length || this.readonly) return false;
     this.remember(true);
+    const first = topUnits[0].unit;
+    const samePartialList = first.kind === 'listItem'
+      && topUnits.every(({ unit }) => unit.kind === 'listItem' && unit.blockIndex === first.blockIndex)
+      && !this.groupCoversWholeBlock(first.blockIndex, topUnits.map(entry => entry.unit));
+    if (samePartialList) {
+      const last = topUnits.at(-1).unit;
+      const slice = topUnits.map(({ unit }) => unit.raw).join('');
+      const needsNl = !this.body.slice(0, last.end).endsWith('\n');
+      const hadTrailingEol = /\r?\n$/.test(this.body);
+      const dupStart = last.end + (needsNl ? this.newline.length : 0);
+      const dupEnd = dupStart + slice.length;
+      let nextBody = this.body.slice(0, last.end) + (needsNl ? this.newline : '') + slice + this.body.slice(last.end);
+      if (!hadTrailingEol && last.end === this.body.length) nextBody = nextBody.replace(/\r?\n$/, '');
+      this.clearMultiSelection(false);
+      this.body = nextBody;
+      this.render();
+      this.selectNonSpaceInRange(dupStart, dupEnd);
+      this.onChange();
+      return true;
+    }
+    const indices = this.selectedBlockIndicesSorted();
     const lastBlock = this.blocks[indices.at(-1)];
-    const movedCombined = this.joinBlocks(indices.map(i => this.blocks[i].raw));
+    const movedCombined = this.joinBlocks(topUnits.map(entry => entry.unit.raw));
     const before = this.body.slice(0, lastBlock.end);
     const after = this.body.slice(lastBlock.end);
-    const nextBody = this.joinBlocks([before, movedCombined, ...(after ? [after] : [])]);
+    const prefixAndDup = this.joinBlocks([before, movedCombined]);
+    const dupStart = prefixAndDup.length - movedCombined.length;
+    const dupEnd = prefixAndDup.length;
+    const nextBody = after ? this.joinBlocks([prefixAndDup, after]) : prefixAndDup;
     this.clearMultiSelection(false);
     this.body = nextBody;
     this.render();
+    this.selectNonSpaceInRange(dupStart, dupEnd);
     this.onChange();
     return true;
+  }
+
+  toggleCurrentBlock(target) {
+    if (this.readonly) return false;
+    const details = target.closest('details[data-callout-fold], details[data-toggle-block]');
+    if (details) { details.open = !details.open; return true; }
+    const selected = this.selectedTopUnits();
+    if (selected.length > 1) return false;
+    const unit = selected[0]?.unit;
+    const index = unit?.blockIndex ?? this.activeIndex ?? Number(target.closest('.hybrid-block')?.dataset.block);
+    const block = this.blocks[index];
+    if (!block) return false;
+    const code = index === this.activeIndex ? this.code : null;
+    const line = code?.state.doc.lineAt(code.state.selection.main.head);
+    const offset = unit ? unit.start - block.start : line ? block.raw.split('\n', line.number - 1).reduce((sum, text) => sum + text.length + 1, 0) : 0;
+    const edit = sourceToggleTarget(block.raw, offset);
+    if (!edit) return false;
+    if (edit.kind === 'task') {
+      const from = edit.from - (block.raw.slice(0, edit.from).match(/\r\n/g)?.length || 0);
+      if (code) code.dispatch({ changes: { from, to: from + 1, insert: edit.insert } });
+      else this.replaceBodyRange(block.start + edit.from, block.start + edit.from + 1, edit.insert);
+      return true;
+    }
+    if (code && !this.restoreActiveToPreview()) this.render();
+    const disclosure = this.host.children[index]?.querySelectorAll('details[data-callout-fold], details[data-toggle-block]')[edit.foldIndex];
+    if (!disclosure) return false;
+    disclosure.open = !disclosure.open;
+    if (!selected.length) disclosure.querySelector('summary')?.focus();
+    return true;
+  }
+
+  selectedClipboardText() {
+    const units = this.selectedTopUnits().map(entry => entry.unit);
+    let markdown = '';
+    for (const [index, unit] of units.entries()) {
+      const indent = unit.kind === 'listItem' ? unit.raw.match(/^[ \t]*/)[0] : '';
+      const raw = indent ? unit.raw.split('\n').map(line => line.startsWith(indent) ? line.slice(indent.length) : line).join('\n') : unit.raw;
+      if (index && !(units[index - 1].kind === 'listItem' && units[index - 1].blockIndex === unit.blockIndex)) markdown += this.newline;
+      if (index && !markdown.endsWith('\n')) markdown += this.newline;
+      markdown += raw;
+    }
+    return markdown;
+  }
+
+  pasteOverSelection(text) {
+    const entries = this.selectedTopUnits();
+    if (!entries.length || this.readonly) return;
+    const first = entries[0].unit;
+    const indent = first.kind === 'listItem' ? first.raw.match(/^[ \t]*/)[0] : '';
+    const ending = first.raw.match(/\r?\n$/)?.[0] || '';
+    let replacement = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n')
+      .map(line => line ? indent + line : '').join(this.newline) + ending;
+    if (first.kind === 'listItem' && !isListBlockMarkdown(text)) {
+      const block = this.blocks[first.blockIndex];
+      if (first.start > block.start) replacement = this.newline + replacement;
+      if (first.end < block.end) replacement += this.newline;
+    }
+    this.remember(true);
+    for (const { unit } of entries.reverse()) {
+      this.body = this.body.slice(0, unit.start) + (unit === first ? replacement : '') + this.body.slice(unit.end);
+    }
+    this.clearMultiSelection(false);
+    this.render(first.start, true);
+    this.onChange();
   }
 
   deleteSelected() {
-    const indices = this.selectedBlockIndicesSorted();
-    if (!indices.length || this.readonly) return false;
+    const topUnits = this.selectedTopUnits();
+    if (!topUnits.length || this.readonly) return false;
     this.remember(true);
-    const { removeSet } = this.extractWithSingleSeparators(indices);
-    const remaining = this.blocks.filter((_, i) => !removeSet.has(i)).map(b => b.raw);
+    const firstStart = topUnits[0].unit.start;
+    const hadTrailingEol = /\r?\n$/.test(this.body);
+    const { removeSet, partialMap } = this.extractUnitSelections(topUnits);
+    const remaining = [];
+    for (let i = 0; i < this.blocks.length; i++) {
+      if (removeSet.has(i)) continue;
+      const text = partialMap.has(i) ? partialMap.get(i) : this.blocks[i].raw;
+      if (partialMap.has(i) && !text.trim()) continue;
+      remaining.push(text);
+    }
     while (remaining.length && !remaining[0].trim()) remaining.shift();
     while (remaining.length && !remaining.at(-1).trim()) remaining.pop();
+    let nextBody = remaining.join('');
+    if (!hadTrailingEol) nextBody = nextBody.replace(/\r?\n$/, '');
+    else if (nextBody && !/\r?\n$/.test(nextBody)) nextBody += this.newline;
     this.clearMultiSelection(false);
-    this.body = remaining.join('');
+    this.body = nextBody;
     this.render();
+    this.selectNavigableNear(firstStart);
     this.onChange();
     return true;
   }
 
-  moveActiveBlock(direction) {
-    if (this.selectedIndices.size) return this.moveSelectedByStep(direction);
+  deleteActiveBlock() {
+    if (this.readonly) return false;
+    if (this.selectedIndices.size) return this.deleteSelected();
+    if (this.activeIndex === null || !this.blocks[this.activeIndex]) return false;
+    const index = this.activeIndex;
+    const block = this.blocks[index];
+    const headOffset = block.start + (this.code ? this.code.state.selection.main.head : 0);
+    const unitIndex = this.unitIndexForOffset(headOffset);
+    const unit = this.units[unitIndex];
+    if (unit && unit.kind === 'listItem' && !this.groupCoversWholeBlock(index, [unit])) {
+      this.remember(true);
+      const hadTrailingEol = /\r?\n$/.test(this.body);
+      const nextBlockRaw = this.removeRangesFromText(block.raw, [[unit.start - block.start, unit.end - block.start]]);
+      let nextBody = this.body.slice(0, block.start) + nextBlockRaw + this.body.slice(block.end);
+      if (!hadTrailingEol) nextBody = nextBody.replace(/\r?\n$/, '');
+      else if (nextBody && !/\r?\n$/.test(nextBody)) nextBody += this.newline;
+      const targetOffset = Math.min(unit.start, Math.max(block.start, block.start + nextBlockRaw.replace(/\r?\n$/, '').length));
+      this.body = nextBody;
+      this.render(targetOffset, true, Math.max(0, targetOffset - block.start));
+      this.onChange();
+      return true;
+    }
+    this.remember(true);
+    if (block.type === 'space') {
+      this.body = this.body.slice(0, block.start) + this.body.slice(block.end);
+      this.render(Math.min(block.start, Math.max(0, this.body.length - 1)), true, 0);
+      this.onChange();
+      return true;
+    }
+    const hadTrailingEol = /\r?\n$/.test(this.body);
+    const { removeSet } = this.extractWithSingleSeparators([index]);
+    const surviving = this.blocks
+      .map((item, idx) => ({ item, idx }))
+      .filter(({ idx }) => !removeSet.has(idx));
+    while (surviving.length && surviving[0].item.type === 'space') surviving.shift();
+    while (surviving.length && surviving.at(-1).item.type === 'space') surviving.pop();
+    let nextBody = surviving.map(({ item }) => item.raw).join('');
+    if (!hadTrailingEol) nextBody = nextBody.replace(/\r?\n$/, '');
+    else if (nextBody && !/\r?\n$/.test(nextBody)) nextBody += this.newline;
+    let targetOffset = 0;
+    const contentEntries = surviving.filter(({ item }) => item.type !== 'space');
+    const targetEntry = contentEntries.find(({ idx }) => idx > index) || contentEntries.at(-1);
+    if (targetEntry) {
+      const targetPos = surviving.indexOf(targetEntry);
+      for (let i = 0; i < targetPos; i++) targetOffset += surviving[i].item.raw.length;
+    }
+    this.body = nextBody;
+    this.render(targetOffset, true, 0);
+    this.onChange();
+    return true;
+  }
+
+  moveActiveBlock(direction, { skipContainers = false } = {}) {
+    if (this.selectedIndices.size) return this.moveSelectedByStep(direction, { skipContainers });
     if (this.readonly || this.activeIndex === null) return false;
     const index = this.activeIndex;
     const current = this.blocks[index];
     if (!current) return false;
+    const cursorPos = this.code ? this.code.state.selection.main.head : 0;
+    const unitIndex = this.unitIndexForOffset(current.start + cursorPos);
+    const activeUnit = this.units[unitIndex];
+    if (activeUnit && activeUnit.kind === 'listItem') {
+      const partnerIdx = this.findSiblingListPartner(unitIndex, direction);
+      if (partnerIdx >= 0) {
+        this.remember(true);
+        const partner = this.units[partnerIdx];
+        const relOffset = Math.max(0, (current.start + cursorPos) - activeUnit.start);
+        const swap = direction < 0
+          ? this.swapByteSpans(partner.start, partner.end, activeUnit.start, activeUnit.end)
+          : this.swapByteSpans(activeUnit.start, activeUnit.end, partner.start, partner.end);
+        const movedStart = direction < 0 ? swap.newFirstStart : swap.newSecondStart;
+        const targetOffset = movedStart + relOffset;
+        this.body = swap.nextBody;
+        this.render(targetOffset, true, targetOffset - current.start);
+        this.onChange();
+        return true;
+      }
+    }
+    if (!skipContainers && current.type !== 'space' && isRealContainerBlock(current.raw)) {
+      const extracted = extractBlockFromContainer(current.raw, cursorPos, direction, this.newline);
+      if (extracted?.internal) {
+        this.remember(true);
+        this.body = this.body.slice(0, current.start) + extracted.containerRaw + this.body.slice(current.end);
+        this.render(current.start, true, extracted.cursorOffset);
+        this.onChange();
+        return true;
+      }
+      if (extracted && !extracted.internal) {
+        this.remember(true);
+        const hadTrailingEol = /\r?\n$/.test(this.body);
+        const before = this.body.slice(0, current.start);
+        const after = this.body.slice(current.end);
+        const parts = (extracted.beforeContainer
+          ? [extracted.extractedRaw, extracted.containerRemainder]
+          : [extracted.containerRemainder, extracted.extractedRaw]
+        ).filter(Boolean).map(part => part.replace(/(?:\r?\n)+$/, ''));
+        const insertedText = parts.join(this.newline.repeat(2));
+        const afterSep = after ? (/^\r?\n/.test(after) ? this.newline : this.newline.repeat(2)) : (hadTrailingEol ? this.newline : '');
+        let nextBody = before + insertedText + afterSep + after;
+        if (!hadTrailingEol && !after) nextBody = nextBody.replace(/\r?\n$/, '');
+        const movedStart = extracted.beforeContainer
+          ? before.length
+          : before.length + (parts.length > 1 ? parts[0].length + this.newline.repeat(2).length : 0);
+        this.body = nextBody;
+        this.render(movedStart, true, 0);
+        this.onChange();
+        return true;
+      }
+    }
     if (current.type === 'space') {
       const target = index + direction;
       if (target < 0 || target >= this.blocks.length) return false;
@@ -1375,8 +3142,39 @@ export class HybridEditor {
     let partner = index + direction;
     while (partner >= 0 && partner < this.blocks.length && this.blocks[partner].type === 'space') partner += direction;
     if (partner < 0 || partner >= this.blocks.length) return false;
+    if (!skipContainers && isRealContainerBlock(this.blocks[partner].raw)) {
+      const inserted = insertBlockIntoContainer(this.blocks[partner].raw, current.raw, direction > 0, this.newline);
+      if (inserted) {
+        this.remember(true);
+        const hadTrailingEol = /\r?\n$/.test(this.body);
+        const { removeSet } = this.extractWithSingleSeparators([index]);
+        removeSet.delete(partner);
+        const surviving = [];
+        let partnerEntry = null;
+        for (let i = 0; i < this.blocks.length; i++) {
+          if (removeSet.has(i)) continue;
+          const raw = i === partner ? inserted.containerRaw : this.blocks[i].raw;
+          if (!raw.trim() && (!surviving.length || !surviving.at(-1).raw.trim())) continue;
+          const entry = { i, raw };
+          if (i === partner) partnerEntry = entry;
+          surviving.push(entry);
+        }
+        while (surviving.length && !surviving[0].raw.trim()) surviving.shift();
+        while (surviving.length && !surviving.at(-1).raw.trim()) surviving.pop();
+        const rawList = surviving.map((entry, slot) => slot < surviving.length - 1 && !entry.raw.endsWith('\n') ? entry.raw + this.newline : entry.raw);
+        let nextBody = rawList.join('');
+        if (!hadTrailingEol) nextBody = nextBody.replace(/\r?\n$/, '');
+        else if (nextBody && !/\r?\n$/.test(nextBody)) nextBody += this.newline;
+        const partnerPos = surviving.indexOf(partnerEntry);
+        let offset = 0;
+        for (let slot = 0; slot < partnerPos; slot++) offset += rawList[slot].length;
+        this.body = nextBody;
+        this.render(offset, true, inserted.cursorOffset);
+        this.onChange();
+        return true;
+      }
+    }
     this.remember(true);
-    const cursorPos = this.code ? this.code.state.selection.main.head : 0;
     const rawBlocks = this.blocks.map(block => block.raw);
     const splitEnd = raw => {
       const body = raw.replace(/\r?\n$/, '');
@@ -1398,14 +3196,17 @@ export class HybridEditor {
   duplicateActiveBlock() {
     if (this.selectedIndices.size) return this.duplicateSelected();
     if (this.readonly || !this.blocks.length) return false;
-    this.blockAction(this.activeIndex ?? 0, 'duplicate');
+    const focusedAttr = document.activeElement?.closest?.('.hybrid-block')?.dataset?.block;
+    const focusedBlock = focusedAttr !== undefined ? Number(focusedAttr) : NaN;
+    const targetIndex = this.activeIndex ?? (Number.isInteger(focusedBlock) ? focusedBlock : 0);
+    this.blockAction(targetIndex, 'duplicate');
     return true;
   }
 
   dragStart(event, index, handle) {
     if (event.button !== 0 || this.readonly || event.shiftKey || event.ctrlKey || event.metaKey) return;
     event.preventDefault();
-    const draggingSelected = this.selectedIndices.has(index) && this.selectedIndices.size > 0;
+    const draggingSelected = this.selectedTopUnits().some(entry => entry.unit.blockIndex === index) && this.selectedIndices.size > 0;
     this.dragState = { pointerId: event.pointerId, index, draggingSelected, handle, startX: event.clientX, startY: event.clientY, active: false, dropSlot: null };
     handle.setPointerCapture(event.pointerId);
   }
@@ -1485,7 +3286,7 @@ export class HybridEditor {
     return this.code ? inspectMarkdownFormatting(this.code.state.doc.toString(), this.code.state.selection.main.from, this.code.state.selection.main.to) : null;
   }
 
-  selectBodyRange(from, to, focus = false) {
+  selectBodyRange(from, to, focus = false, { center = false } = {}) {
     let blockIndex = this.blocks.findIndex(block => from >= block.start && from < block.end);
     if (blockIndex < 0) blockIndex = this.blocks.length - 1;
     this.activate(blockIndex, focus);
@@ -1494,7 +3295,131 @@ export class HybridEditor {
     const length = this.code.state.doc.length;
     const anchor = Math.max(0, Math.min(from - block.start, length));
     const head = Math.max(anchor, Math.min(to - block.start, length));
-    this.code.dispatch({ selection: { anchor, head }, effects: EditorView.scrollIntoView(head) });
+    this.code.dispatch({
+      selection: { anchor, head },
+      effects: EditorView.scrollIntoView(head, center ? { y: 'center' } : undefined),
+    });
+  }
+
+  clearSearchHighlights() {
+    this.searchState = { matches: [], activeIndex: -1, query: '', caseSensitive: false, regex: false };
+    this.code?.dispatch({ effects: [setHybridSearchEffect.of(Decoration.none), refreshLivePreviewEffect.of(null)] });
+    for (const shell of this.host.children) {
+      clearPreviewSearchMarks(shell.querySelector('.hybrid-preview'));
+    }
+  }
+
+  applyCodeSearchDecorations() {
+    if (!this.code) return;
+    const block = this.blocks[this.activeIndex];
+    if (!block) return;
+    const { matches, activeIndex } = this.searchState;
+    const docLen = this.code.state.doc.length;
+    if (!matches.length || !docLen) {
+      this.code.dispatch({ effects: setHybridSearchEffect.of(Decoration.none) });
+      return;
+    }
+    const decorations = [];
+    for (let index = 0; index < matches.length; index++) {
+      const match = matches[index];
+      const from = Math.max(0, match.from - block.start);
+      const to = Math.min(docLen, match.to - block.start);
+      if (to <= from) continue;
+      const isActive = index === activeIndex;
+      const groups = (match.groupRanges || [])
+        .map(gr => ({ group: gr.group, from: Math.max(from, gr.from - block.start), to: Math.min(to, gr.to - block.start) }))
+        .filter(gr => gr.to > gr.from);
+      const hasGroups = groups.length > 0;
+      const slices = splitMatchRanges(from, to, groups);
+      const sliced = slices.length > 1;
+      for (const slice of slices) {
+        decorations.push(Decoration.mark({
+          class: searchSliceClasses(slice, { active: isActive, hasGroups, sliced }),
+        }).range(slice.from, slice.to));
+      }
+    }
+    this.code.dispatch({ effects: [setHybridSearchEffect.of(Decoration.set(decorations, true)), refreshLivePreviewEffect.of(null)] });
+  }
+
+  applyPreviewSearchHighlightsForBlock(blockIndex) {
+    const shell = this.host.children[blockIndex];
+    const preview = shell?.querySelector('.hybrid-preview');
+    if (!preview) return;
+    clearPreviewSearchMarks(preview);
+    const block = this.blocks[blockIndex];
+    const { matches, activeIndex, query, caseSensitive, regex } = this.searchState;
+    if (!block || !matches.length || !query) return;
+    const blockMatches = [];
+    for (let globalIndex = 0; globalIndex < matches.length; globalIndex++) {
+      const match = matches[globalIndex];
+      if (match.from < block.end && match.to > block.start) {
+        blockMatches.push({ match, globalIndex });
+      }
+    }
+    if (!blockMatches.length) return;
+    const { text } = collectPreviewTextNodes(preview);
+    if (!text) return;
+    const previewMatches = findDetailedMatches(text, query, { caseSensitive, regex }).matches;
+    if (!previewMatches.length) return;
+    const prepared = [];
+    if (previewMatches.length === blockMatches.length) {
+      for (let i = 0; i < previewMatches.length; i++) {
+        prepared.push({ ...previewMatches[i], active: blockMatches[i].globalIndex === activeIndex });
+      }
+    } else {
+      let cursor = 0;
+      for (const bm of blockMatches) {
+        const needle = caseSensitive ? bm.match.matchText : bm.match.matchText.toLowerCase();
+        let found = -1;
+        for (let p = cursor; p < previewMatches.length; p++) {
+          const candidate = caseSensitive ? previewMatches[p].matchText : previewMatches[p].matchText.toLowerCase();
+          if (candidate === needle) { found = p; break; }
+        }
+        if (found >= 0) {
+          prepared.push({ ...previewMatches[found], active: bm.globalIndex === activeIndex });
+          cursor = found + 1;
+        }
+      }
+      if (!prepared.length) {
+        for (const pm of previewMatches) prepared.push({ ...pm, active: false });
+      }
+    }
+    highlightPreviewMatches(preview, prepared);
+  }
+
+  applyPreviewSearchHighlights() {
+    for (let index = 0; index < this.blocks.length; index++) {
+      if (index === this.activeIndex) continue;
+      this.applyPreviewSearchHighlightsForBlock(index);
+    }
+  }
+
+  setSearchHighlights(matches = [], activeIndex = -1, { navigate = false, query = '', caseSensitive = false, regex = false } = {}) {
+    this.searchState = { matches: matches || [], activeIndex, query, caseSensitive, regex };
+    this.applyCodeSearchDecorations();
+    this.applyPreviewSearchHighlights();
+    if (!navigate || activeIndex < 0 || activeIndex >= this.searchState.matches.length) return;
+    const match = this.searchState.matches[activeIndex];
+    const blockIndex = this.blocks.findIndex(block => match.from >= block.start && match.from < block.end);
+    if (blockIndex < 0) return;
+    if (blockIndex === this.activeIndex && this.code) {
+      const block = this.blocks[blockIndex];
+      const head = Math.max(0, Math.min(match.to - block.start, this.code.state.doc.length));
+      this.code.dispatch({ effects: EditorView.scrollIntoView(head, { y: 'center' }) });
+      return;
+    }
+    const shell = this.host.children[blockIndex];
+    const activePreviewEl = shell?.querySelector('.hybrid-preview .search-match-active');
+    if (activePreviewEl) {
+      let ancestor = activePreviewEl.closest('details');
+      while (ancestor) {
+        ancestor.open = true;
+        ancestor = ancestor.parentElement?.closest('details');
+      }
+      activePreviewEl.scrollIntoView({ block: 'center', inline: 'nearest' });
+      return;
+    }
+    this.selectBodyRange(match.from, match.to, false, { center: true });
   }
 
   replaceBodyRange(from, to, replacement) {
@@ -1522,11 +3447,48 @@ export class HybridEditor {
     if (this.readonly || !matches.length) return false;
     this.remember(true);
     let nextBody = this.body;
-    for (const match of [...matches].reverse()) nextBody = nextBody.slice(0, match.from) + replacement + nextBody.slice(match.to);
+    for (const match of [...matches].reverse()) {
+      const value = typeof replacement === 'function' ? replacement(match) : replacement;
+      nextBody = nextBody.slice(0, match.from) + value + nextBody.slice(match.to);
+    }
     this.body = nextBody;
     const activeStart = this.activeIndex !== null ? this.blocks[this.activeIndex]?.start ?? null : null;
     this.render(activeStart, false);
     this.onChange();
+    return true;
+  }
+
+  pastePlainText(rawText, stripMarkdown) {
+    if (this.readonly || typeof rawText !== 'string' || !rawText) return false;
+    if (this.selectedIndices.size) {
+      const plain = stripMarkdown(rawText).replace(/\r?\n/g, this.newline);
+      return this.pasteOverSelection(plain);
+    }
+    if (!this.code) this.activate(0, true, 0);
+    if (!this.code) return false;
+    const range = this.code.state.selection.main;
+    const beforeLines = this.code.state.doc.sliceString(0, range.from).split(/\r?\n/);
+    let inFence = false;
+    let fenceChar = '';
+    let fenceLen = 0;
+    for (const line of beforeLines) {
+      if (!inFence) {
+        const m = line.match(/^ {0,3}(`{3,}|~{3,})/);
+        if (m) { inFence = true; fenceChar = m[1][0]; fenceLen = m[1].length; }
+      } else if (new RegExp(`^ {0,3}${fenceChar}{${fenceLen},}[ \\t]*$`).test(line)) {
+        inFence = false;
+      }
+    }
+    const text = (inFence
+      ? rawText.replace(/^\uFEFF/, '').replace(/\r?\n/g, '\n')
+      : stripMarkdown(rawText)).replace(/\r?\n/g, this.newline);
+    if (!text) return false;
+    this.code.dispatch({
+      changes: { from: range.from, to: range.to, insert: text },
+      selection: { anchor: range.from + text.length, head: range.from + text.length },
+      scrollIntoView: true,
+    });
+    this.code.focus();
     return true;
   }
 
@@ -1546,14 +3508,33 @@ export class HybridEditor {
 
   readOnly(value) { this.readonly = value; this.code?.dispatch({ effects: this.editable.reconfigure(EditorView.editable.of(!value)) }); }
 
+  applyTrailingSpaceFixes(body, mapOffset) {
+    const block = this.blocks[this.activeIndex];
+    const selection = this.code?.state.selection.main;
+    const focused = this.code?.hasFocus;
+    this.remember(true);
+    this.body = body;
+    const start = block ? mapOffset(block.start) : null;
+    this.render(start, focused);
+    if (selection && this.code) {
+      const map = position => Math.min(this.code.state.doc.length, Math.max(0, mapOffset(block.start + position) - start));
+      this.code.dispatch({ selection: { anchor: map(selection.anchor), head: map(selection.head) } });
+    }
+    this.onChange();
+  }
+
   destroy() {
+    this.removeClipboard();
     this.closeMenus();
+    this.callbacks.linkPicker?.close();
     this.hideLinkPopover();
     this.endDrag();
     this.bubbleListeners.clear();
     this.scroller.removeEventListener('scroll', this.boundScroll);
     window.removeEventListener('resize', this.boundScroll);
     this.scroller.removeEventListener('pointerdown', this.boundHostPointerDown);
+    this.host.removeEventListener('error', this.boundMediaError, true);
+    this.host.removeEventListener('load', this.boundMediaLoad, true);
     document.removeEventListener('pointerdown', this.boundOutsideMenu);
     document.removeEventListener('pointermove', this.boundWindowPointerMove);
     document.removeEventListener('pointerup', this.boundWindowPointerUp);

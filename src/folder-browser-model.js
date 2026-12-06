@@ -17,6 +17,13 @@ export function folderPathKey(rawPath) {
   return normalizeFolderPath(rawPath).replaceAll('/', '\\').toLowerCase();
 }
 
+export function relocatedPath(path, previous, next, directory) {
+  if (!path) return path;
+  if (folderPathKey(path) === folderPathKey(previous)) return next;
+  if (directory && isPathInsideRoot(path, previous)) return next + normalizeFolderPath(path).slice(normalizeFolderPath(previous).length);
+  return path;
+}
+
 export function parentDirectory(filePath) {
   const clean = normalizeFolderPath(filePath);
   if (!clean || /^[A-Za-z]:\\$/.test(clean) || clean === '/' || /^\\\\[^\\]+\\[^\\]+$/.test(clean)) return null;
@@ -93,6 +100,34 @@ export function joinPath(dirPath, name) {
 }
 
 // ==> Section 2 - File Format Detection, Validation And State <==
+const HANDLED_EXTENSION_PATTERN = /\.(md|markdown|mdbbcode|txt|bbcode)$/i;
+
+export function fileTypeForEntry(entry) {
+  if (entry?.isDir) return 'folder';
+  const name = String(entry?.name || entry?.path || '').toLowerCase();
+  if (name.endsWith('.mdbbcode')) return 'mdbbcode';
+  if (name.endsWith('.bbcode') || entry?.kind === 'bbcode') return 'bbcode';
+  if (name.endsWith('.txt') || entry?.kind === 'txt') return 'txt';
+  if (/\.(md|markdown)$/.test(name) || entry?.kind === 'markdown') return 'markdown';
+  return 'txt';
+}
+
+export function fileIconName(entry, { expanded = false } = {}) {
+  const type = fileTypeForEntry(entry);
+  if (type === 'folder') return expanded ? 'folder_open' : 'folder';
+  if (type === 'mdbbcode') return 'file_mdbbcode';
+  if (type === 'bbcode') return 'file_bbcode';
+  if (type === 'txt') return 'file_text';
+  return 'file_markdown';
+}
+
+export function displayFileName(name, { isDir = false } = {}) {
+  const clean = String(name ?? '');
+  if (!clean || isDir) return clean;
+  const stripped = clean.replace(HANDLED_EXTENSION_PATTERN, '');
+  return stripped || clean;
+}
+
 export function validateFolderName(rawName) {
   const trimmed = String(rawName ?? '').trim();
   const hasControlChar = [...trimmed].some(character => character.charCodeAt(0) < 32);
@@ -169,6 +204,8 @@ export function folderBrowserState(saved = {}) {
     open: typeof saved?.open === 'boolean' ? saved.open : true,
     width: Number.isFinite(width) ? Math.max(170, Math.min(420, Math.round(width))) : 236,
     pinnedFolders: dedupe(saved?.pinnedFolders),
+    manualOrder: Object.fromEntries(Object.entries(saved?.manualOrder || {}).filter(([, names]) => Array.isArray(names))
+      .map(([path, names]) => [folderPathKey(path), [...new Set(names.filter(name => typeof name === 'string').map(name => name.toLowerCase()))]])),
     recentFolders: dedupe(saved?.recentFolders).slice(0, 10),
     rootPath,
     rootLocked: Boolean(saved?.rootLocked && rootPath),

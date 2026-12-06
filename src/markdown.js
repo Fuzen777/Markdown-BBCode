@@ -1,18 +1,23 @@
 // ==> Section 1 - Markdown Extension Delimiters <==
-import { Mark, Node, Extension, markInputRule, textblockTypeInputRule, getSchema, isNodeActive } from '@tiptap/core';
+import { Mark, Node, Extension, InputRule, markInputRule, textblockTypeInputRule, getSchema, isNodeActive, mergeAttributes } from '@tiptap/core';
 import { NodeRange, Slice } from '@tiptap/pm/model';
 import { findWrapping } from '@tiptap/pm/transform';
-import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { Plugin, PluginKey, EditorState, TextSelection } from '@tiptap/pm/state';
+import { liftListItem } from '@tiptap/pm/schema-list';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import StarterKit from '@tiptap/starter-kit';
 import Image from '@tiptap/extension-image';
 import { TaskList, TaskItem } from '@tiptap/extension-list';
 import { Table, TableRow, TableCell, TableHeader } from '@tiptap/extension-table';
 import { Callout, calloutTitle } from './callout.js';
+import { ToggleSummary, ToggleBlock } from './toggle-details.js';
 import { SearchHighlight } from './find-replace.js';
-import { steamDocumentToBBCodeParts, RAW_HTML_WARNING, isRawInlineHtml, withoutRawInlineHtml } from './steam-bbcode.js';
+import { Ligatures } from './ligatures.js';
+import { steamDocumentToBBCodeParts, RAW_HTML_WARNING, WIKI_LINK_WARNING, isRawInlineHtml, withoutRawInlineHtml, isWikiLink, withoutWikiLink } from './steam-bbcode.js';
 import { codeFenceFor, matchOpeningFence, isClosingFence } from './code-fence.js';
 import { MarkdownManager } from '@tiptap/markdown';
+import { VisualListItems, indentAcrossListBoundary } from './visual-list-items.js';
+import { localLinkKind, wikiLinkKind } from './file-link-index.js';
 import { Marked } from 'marked';
 
 function closingDelimiter(source, openingLength, closingPattern, openingPattern, lineOnly = false) {
@@ -82,6 +87,20 @@ export function normalizeColor(value) {
 
 export function isHttpUrl(value) {
   return /^https?:\/\/[^\s<>[\]]+$/i.test(String(value || '').trim());
+}
+
+export function isImageUrl(value) {
+  const trimmed = String(value || '').trim();
+  if (!isHttpUrl(trimmed)) return false;
+  try {
+    const url = new URL(trimmed);
+    const path = url.pathname.toLowerCase();
+    if (/\.(?:png|jpe?g|gif|webp|svg|avif|bmp|ico)$/i.test(path)) return true;
+    const format = url.searchParams.get('format') || url.searchParams.get('fm') || '';
+    return /^(?:png|jpe?g|gif|webp|avif|bmp)$/i.test(format);
+  } catch {
+    return false;
+  }
 }
 
 const InlineSpoiler = Mark.create({
@@ -200,6 +219,74 @@ const RawInlineHtml = Mark.create({
   renderMarkdown: (node, helpers) => helpers.renderChildren(node),
 });
 
+// Wiki-style backlinks (`[[Page]]` and `[[Page|Alias]]`): preserved verbatim as Obsidian/wiki links
+// in Markdown while rendering as styled display labels in Visual and Hybrid.
+const WikiLink = Mark.create({
+  name: 'wikiLink',
+  code: true,
+  excludes: '',
+  inclusive: false,
+  priority: 55,
+  addAttributes: () => ({
+    target: { default: '' },
+    hasAlias: { default: false },
+  }),
+  parseHTML: () => [{
+    tag: 'span[data-wiki-target]',
+    getAttrs: element => ({
+      target: element.getAttribute('data-wiki-target') || '',
+      hasAlias: element.getAttribute('data-wiki-has-alias') === 'true',
+    }),
+  }],
+  renderHTML: ({ mark }) => ['span', {
+    class: 'wiki-link',
+    'data-wiki-target': mark.attrs.target,
+    'data-local-link': wikiLinkKind(mark.attrs.target),
+    ...(mark.attrs.hasAlias ? { 'data-wiki-has-alias': 'true' } : {}),
+    title: mark.attrs.target,
+  }, 0],
+  parseMarkdown: (token, helpers) => helpers.applyMark(
+    'wikiLink',
+    [{ type: 'text', text: token.alias ?? token.target }],
+    { target: token.target, hasAlias: token.alias !== null },
+  ),
+  renderMarkdown: node => {
+    const label = (node.content || []).map(child => child.text || '').join('');
+    return node.attrs.hasAlias ? `[[${node.attrs.target}|${label}]]` : `[[${label}]]`;
+  },
+  markdownTokenizer: {
+    name: 'wikiLink',
+    level: 'inline',
+    start: source => source.indexOf('[['),
+    tokenize(source) {
+      const match = source.match(/^\[\[([^[\]\r\n|]+?)(?:\|([^[\]\r\n]+?))?\]\]/);
+      if (!match || !match[1].trim()) return;
+      return { type: 'wikiLink', raw: match[0], target: match[1], alias: match[2] ?? null };
+    },
+  },
+  addInputRules() {
+    return [
+      new InputRule({
+        find: /\[\[([^[\]\r\n|]+?)(?:\|([^[\]\r\n]+?))?\]\]$/,
+        handler: ({ state, range, match }) => {
+          const target = match[1];
+          if (!target.trim()) return null;
+          const $from = state.doc.resolve(range.from);
+          if ($from.parent.type.spec.code) return null;
+          const codeMark = state.schema.marks.code;
+          if (codeMark && (codeMark.isInSet($from.marks()) || state.doc.rangeHasMark(range.from, range.to, codeMark))) return null;
+          const hasAlias = match[2] !== undefined;
+          const label = hasAlias ? match[2] : target;
+          const existingMarks = $from.marks().filter(mark => mark.type !== this.type && mark.type.name !== 'rawInlineHtml');
+          const textNode = state.schema.text(label, [...existingMarks, this.type.create({ target, hasAlias })]);
+          state.tr.replaceWith(range.from, range.to, textNode);
+          state.tr.setStoredMarks(existingMarks);
+        },
+      }),
+    ];
+  },
+});
+
 export const blockHighlightPluginKey = new PluginKey('blockHighlight');
 export const activePlaceholderPluginKey = new PluginKey('activePlaceholder');
 
@@ -309,13 +396,15 @@ const SmartUrlPaste = Extension.create({
           handlePaste(view, event) {
             if (!view.editable) return false;
             const { selection } = view.state;
-            if (selection.empty) return false;
-            let inCodeBlock = false;
-            view.state.doc.nodesBetween(selection.from, selection.to, node => {
-              if (node.type.name === 'codeBlock') inCodeBlock = true;
-            });
-            if (inCodeBlock) return false;
+            if (isSelectionInCode(view.state)) return false;
             const text = event.clipboardData?.getData('text/plain')?.trim();
+            if (selection.empty) {
+              if (!isImageUrl(text)) return false;
+              const imageNode = view.state.schema.nodes.image?.create({ src: text, alt: '' });
+              if (!imageNode) return false;
+              view.dispatch(view.state.tr.replaceSelectionWith(imageNode).scrollIntoView());
+              return true;
+            }
             const linkMark = view.state.schema.marks.link;
             if (!isHttpUrl(text) || !linkMark) return false;
             view.dispatch(view.state.tr.addMark(selection.from, selection.to, linkMark.create({ href: text })));
@@ -330,7 +419,13 @@ const SmartUrlPaste = Extension.create({
 function hasRichHtmlMarkup(html) {
   if (!html) return false;
   if (/data-pm-slice=/i.test(html)) return true;
-  return /<\/?(?:h[1-6]|ul|ol|li|table|thead|tbody|tr|th|td|blockquote|strong|b|em|i|s|del|img|hr)\b|<a\b[^>]*\bhref=/i.test(html);
+  return /<\/?(?:h[1-6]|ul|ol|li|table|thead|tbody|tr|th|td|blockquote|strong|b|em|i|u|s|del|img|hr)\b|<a\b[^>]*\bhref=/i.test(html);
+}
+
+const WINDOWS_PATH_SPAN_PATTERN = /(?:[A-Za-z]:\\|\\\\[^\\]+\\)[^\s"'`<>|]*/g;
+
+function isWindowsPathText(text) {
+  return !text.includes('\n') && /^(?:[A-Za-z]:\\|\\\\[^\\]+\\)/.test(text);
 }
 
 function hasExplicitMarkdown(docJson, rawText) {
@@ -352,7 +447,8 @@ function hasExplicitMarkdown(docJson, rawText) {
   walk(docJson);
   if (hasNonLinkFormatting) return true;
   if (hasLinkMark && /\[[^\]]*\]\([^)]+\)|<(?:https?:\/\/|mailto:)/i.test(rawText)) return true;
-  if (/\\[\\`*_{}[\]()#+\-.!|>~]/.test(rawText)) {
+  const maskedRaw = rawText.replace(WINDOWS_PATH_SPAN_PATTERN, match => match.replaceAll('\\', '/'));
+  if (/\\[\\`*_{}[\]()#+\-.!|>~]/.test(maskedRaw)) {
     const normalizedRaw = rawText.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
     const plainText = (docJson.content || []).map(node => (node.content || []).map(child => child.text || '').join('')).join('\n\n');
     if (plainText !== normalizedRaw) return true;
@@ -361,12 +457,55 @@ function hasExplicitMarkdown(docJson, rawText) {
 }
 
 export function parsePastedMarkdown(rawText, html = '') {
-  if (!rawText || !rawText.trim() || hasRichHtmlMarkup(html) || isHttpUrl(rawText.trim())) return null;
+  const trimmed = String(rawText || '').trim();
+  if (!trimmed || hasRichHtmlMarkup(html) || isHttpUrl(trimmed) || isWindowsPathText(trimmed)) return null;
   try {
     const parsed = parseMarkdown(rawText);
     return hasExplicitMarkdown(parsed, rawText) ? parsed : null;
   } catch {
     return null;
+  }
+}
+
+function extractPlainTextFromJson(node) {
+  if (!node) return '';
+  if (node.type === 'text') return node.text || '';
+  if (node.type === 'hardBreak') return '\n';
+  if (node.type === 'image') return node.attrs?.alt || '';
+  if (node.type === 'horizontalRule') return '---';
+  if (node.type === 'tableRow') {
+    return (node.content || []).map(cell => extractPlainTextFromJson(cell).replace(/\n+/g, ' ')).filter(Boolean).join('\t');
+  }
+  const childTexts = (node.content || []).map(extractPlainTextFromJson);
+  if (node.type === 'paragraph' || node.type === 'heading' || node.type === 'codeBlock') {
+    return childTexts.join('');
+  }
+  const body = childTexts.filter(text => text.length > 0).join('\n');
+  if (node.type === 'callout') {
+    const rawTitle = String(node.attrs?.title || '');
+    const title = rawTitle ? (extractPlainTextFromJson(parseMarkdown(rawTitle)) || rawTitle) : calloutTitle(node.attrs || {});
+    return title ? (body ? `${title}\n${body}` : title) : body;
+  }
+  return body;
+}
+
+/**
+ * Strips Markdown block and inline formatting to plain text when clipboard text
+ * contains explicit Markdown syntax; leaves plain strings, paths, and bare URLs intact.
+ */
+export function stripMarkdownFormatting(rawText) {
+  const normalized = String(rawText ?? '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+  const trimmed = normalized.trim();
+  if (!trimmed || isHttpUrl(trimmed) || isWindowsPathText(trimmed)) {
+    return normalized;
+  }
+  try {
+    const parsed = parseMarkdown(normalized);
+    if (!hasExplicitMarkdown(parsed, normalized)) return normalized;
+    const stripped = extractPlainTextFromJson(parsed);
+    return stripped || normalized;
+  } catch {
+    return normalized;
   }
 }
 
@@ -426,7 +565,7 @@ const ListIndentShortcuts = Extension.create({
     return {
       Tab: () => {
         if (this.editor.isActive('table')) return false;
-        return this.editor.chain().sinkListItem('taskItem').run() || this.editor.chain().sinkListItem('listItem').run();
+        return this.editor.chain().sinkListItem('taskItem').run() || this.editor.chain().sinkListItem('listItem').run() || indentAcrossListBoundary(this.editor);
       },
       'Shift-Tab': () => {
         if (this.editor.isActive('table')) return false;
@@ -436,7 +575,97 @@ const ListIndentShortcuts = Extension.create({
   },
 });
 
+export function liftListItemInTr(state, tr) {
+  const schema = state.schema;
+  for (const name of ['taskItem', 'listItem']) {
+    const itemType = schema.nodes[name];
+    if (!itemType) continue;
+    const freshState = EditorState.create({ schema, doc: tr.doc, selection: tr.selection });
+    let resultTr = null;
+    if (liftListItem(itemType)(freshState, nextTr => { resultTr = nextTr; }) && resultTr) {
+      for (const step of resultTr.steps) tr.step(step);
+      return true;
+    }
+  }
+  return false;
+}
+
+function ensureCanReplaceWithHeading(state, tr, headingType) {
+  for (let step = 0; step < 20; step++) {
+    const { $from } = tr.selection;
+    if ($from.node(-1).canReplaceWith($from.index(-1), $from.indexAfter(-1), headingType)) return true;
+    if (!liftListItemInTr(state, tr)) return false;
+  }
+  return false;
+}
+
 // ==> Section 2 - Shared Document Model <==
+function leadingSeparatorNewlines(token) {
+  const leading = (token?.raw || '').match(/^(?:[ \t]*\r?\n)+/)?.[0] || '';
+  return (leading.match(/\n/g) || []).length;
+}
+
+function trailingSeparatorNewlines(token) {
+  const trailing = (token?.raw || '').match(/(?:\r?\n[ \t]*)+$/)?.[0] || '';
+  return (trailing.match(/\n/g) || []).length;
+}
+
+function trailingCenterHeadingToken(token) {
+  let current = token;
+  while (current?.type === 'centerBlock') {
+    const tokens = (current.tokens || []).filter(child => child && child.type !== 'space');
+    current = tokens.at(-1);
+  }
+  return current?.type === 'heading' ? current : null;
+}
+
+function endsWithHeadingNode(node) {
+  let current = node;
+  while (current?.type === 'centerBlock') {
+    current = current.content?.at(-1);
+  }
+  return current?.type === 'heading';
+}
+
+function endsWithTightHeading(node) {
+  let current = node;
+  while (current?.type === 'centerBlock') {
+    current = current.content?.at(-1);
+  }
+  return current?.type === 'heading' && Boolean(current?.attrs?.tightAfter);
+}
+
+function markTightHeadings(tokens) {
+  if (!Array.isArray(tokens)) return;
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index];
+    if (!token) continue;
+    if (Array.isArray(token.tokens)) markTightHeadings(token.tokens);
+    if (Array.isArray(token.items)) markTightHeadings(token.items);
+    if (Array.isArray(token.nestedTokens)) markTightHeadings(token.nestedTokens);
+    const next = tokens[index + 1];
+    const gapNewlines = next && next.type !== 'space'
+      ? trailingSeparatorNewlines(token) + leadingSeparatorNewlines(next)
+      : 0;
+    const isTightNext = Boolean(next && next.type !== 'space' && gapNewlines < 2);
+    if (token.type === 'heading') {
+      token.tightAfter = Boolean(token.tightAfter || isTightNext);
+    } else if (token.type === 'centerBlock' && isTightNext) {
+      const innerHeading = trailingCenterHeadingToken(token);
+      if (innerHeading) innerHeading.tightAfter = true;
+    }
+  }
+}
+
+function liftToReplaceableParent(state, tr, targetType) {
+  for (let step = 0; step < 20; step++) {
+    const { $from } = tr.selection;
+    if ($from.node(-1).canReplaceWith($from.index(-1), $from.indexAfter(-1), targetType)) return true;
+    if (!liftListItemInTr(state, tr)) return false;
+  }
+  return false;
+}
+
 const EditorStarterKit = StarterKit.extend({
   addExtensions() {
     return this.parent().map(extension => {
@@ -446,6 +675,142 @@ const EditorStarterKit = StarterKit.extend({
       // A lower priority sorts code last among a text node's marks, so it serializes innermost
       // (*`x`* stays *`x`*, not `*x*`, and code text is never wrapped in other syntax).
       if (extension.name === 'code') return extension.extend({ excludes: '', priority: 50 });
+      if (extension.name === 'link') {
+        return extension.extend({
+          renderHTML({ HTMLAttributes }) {
+            const spec = this.parent?.({ HTMLAttributes });
+            if (!Array.isArray(spec)) return spec;
+            const kind = localLinkKind(HTMLAttributes?.href);
+            if (!kind) return spec;
+            return [spec[0], mergeAttributes(spec[1], { 'data-local-link': kind }), ...spec.slice(2)];
+          },
+        });
+      }
+      if (extension.name === 'blockquote') {
+        return extension.extend({
+          addInputRules() { return []; },
+          renderMarkdown(node, helpers) {
+            const body = helpers.renderChildren(node, '\n\n');
+            if (!body) return '> ';
+            return body.split('\n').map(line => (line.trim() === '' ? '>' : `> ${line}`)).join('\n');
+          },
+        });
+      }
+      if (extension.name === 'heading') {
+        return extension.extend({
+          addAttributes() {
+            return {
+              ...this.parent?.(),
+              tightAfter: {
+                default: false,
+                parseHTML: element => element.dataset.tightAfter === 'true',
+                renderHTML: attributes => (attributes.tightAfter ? { 'data-tight-after': 'true' } : {}),
+              },
+            };
+          },
+          parseMarkdown: (token, helpers) => helpers.createNode(
+            'heading',
+            { level: token.depth, tightAfter: Boolean(token.tightAfter) },
+            helpers.parseInline(token.tokens || []),
+          ),
+          addCommands() {
+            const canSetHeading = ($from, targetType, allowListLift) => {
+              if ($from.node(-1).canReplaceWith($from.index(-1), $from.indexAfter(-1), targetType)) return true;
+              if (!allowListLift) return false;
+              for (let depth = $from.depth; depth > 0; depth--) {
+                const name = $from.node(depth).type.name;
+                if (name === 'listItem' || name === 'taskItem') return true;
+              }
+              return false;
+            };
+            return {
+              setHeading: attributes => ({ state, tr, dispatch }) => {
+                if (!this.options.levels.includes(attributes.level)) return false;
+                if (tr.selection.$from.parent.type.name === 'toggleSummary') {
+                  if (!tr.selection.$from.sameParent(tr.selection.$to)) return false;
+                  if (dispatch) tr.setNodeMarkup(tr.selection.$from.before(), undefined, { ...tr.selection.$from.parent.attrs, headingLevel: attributes.level });
+                  return true;
+                }
+                if (!dispatch) return canSetHeading(tr.selection.$from, this.type, true);
+                if (!ensureCanReplaceWithHeading(state, tr, this.type)) return false;
+                tr.setBlockType(tr.selection.from, tr.selection.to, this.type, attributes);
+                return true;
+              },
+              toggleHeading: attributes => ({ state, tr, dispatch }) => {
+                if (!this.options.levels.includes(attributes.level)) return false;
+                const { $from, $to } = tr.selection;
+                if ($from.parent.type.name === 'toggleSummary') {
+                  if (!$from.sameParent($to)) return false;
+                  const current = Number($from.parent.attrs?.headingLevel) || 0;
+                  if (dispatch) tr.setNodeMarkup($from.before(), undefined, { ...$from.parent.attrs, headingLevel: current === attributes.level ? 0 : attributes.level });
+                  return true;
+                }
+                const isSameHeading = $from.parent.type === this.type && $from.parent.attrs.level === attributes.level;
+                if (!dispatch) {
+                  return canSetHeading($from, isSameHeading ? state.schema.nodes.paragraph : this.type, !isSameHeading);
+                }
+                if (isSameHeading) {
+                  tr.setBlockType(tr.selection.from, tr.selection.to, state.schema.nodes.paragraph);
+                  return true;
+                }
+                if (!ensureCanReplaceWithHeading(state, tr, this.type)) return false;
+                tr.setBlockType(tr.selection.from, tr.selection.to, this.type, attributes);
+                return true;
+              },
+            };
+          },
+          addKeyboardShortcuts() {
+            return {
+              'Shift-Enter': ({ editor }) => {
+                const { state, view } = editor;
+                const { $from, $to } = state.selection;
+                if ($from.parent.type !== this.type || !$from.sameParent($to)) return false;
+                const headingPos = $from.before();
+                const headingNode = $from.parent;
+                const beforeContent = headingNode.content.cut(0, $from.parentOffset);
+                const afterContent = headingNode.content.cut($to.parentOffset);
+                const newHeading = headingNode.type.create({ ...headingNode.attrs, tightAfter: true }, beforeContent.size ? beforeContent : undefined);
+                const newParagraph = state.schema.nodes.paragraph.create(null, afterContent.size ? afterContent : undefined);
+                const tr = state.tr.replaceWith(headingPos, headingPos + headingNode.nodeSize, [newHeading, newParagraph]);
+                tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(headingPos + newHeading.nodeSize + 1, tr.doc.content.size)), 1));
+                view.dispatch(tr.scrollIntoView());
+                return true;
+              },
+              Enter: ({ editor }) => {
+                const { state, view } = editor;
+                const { $from, empty } = state.selection;
+                if (!empty || $from.parent.type !== this.type || !$from.parent.attrs.tightAfter) return false;
+                if ($from.parentOffset === 0 && $from.parent.content.size > 0) return false;
+                view.dispatch(state.tr.setNodeMarkup($from.before(), undefined, { ...$from.parent.attrs, tightAfter: false }));
+                return false;
+              },
+            };
+          },
+          addInputRules() {
+            return [
+              new InputRule({
+                find: /^(#{1,6})\s$/,
+                handler: ({ state, range, match }) => {
+                  const level = match[1].length;
+                  if (!this.options.levels.includes(level)) return null;
+                  const $start = state.tr.doc.resolve(range.from);
+                  if ($start.parent.type.spec.code || $start.parent.type.name === 'toggleSummary') return null;
+                  const canDirect = $start.node(-1).canReplaceWith($start.index(-1), $start.indexAfter(-1), this.type);
+                  let insideList = false;
+                  for (let depth = $start.depth; depth > 0; depth--) {
+                    const name = $start.node(depth).type.name;
+                    if (name === 'listItem' || name === 'taskItem') { insideList = true; break; }
+                  }
+                  if (!canDirect && !insideList) return null;
+                  state.tr.delete(range.from, range.to);
+                  if (!ensureCanReplaceWithHeading(state, state.tr, this.type)) return null;
+                  state.tr.setBlockType(state.tr.selection.from, state.tr.selection.to, this.type, { level });
+                },
+              }),
+            ];
+          },
+        });
+      }
       if (extension.name !== 'codeBlock') return extension;
       return extension.extend({
         parseMarkdown: (token, helpers) => {
@@ -481,18 +846,191 @@ const EditorStarterKit = StarterKit.extend({
   },
 });
 
+const UniversalBlockInputRules = Extension.create({
+  name: 'universalBlockInputRules',
+  priority: 1050,
+  addInputRules() {
+    const insideListItem = $pos => {
+      for (let depth = $pos.depth; depth > 0; depth--) {
+        const name = $pos.node(depth).type.name;
+        if (name === 'listItem' || name === 'taskItem') return true;
+      }
+      return false;
+    };
+    const isEligibleTextblock = $pos => {
+      const name = $pos.parent.type.name;
+      return (name === 'paragraph' || name === 'heading') && !$pos.parent.type.spec.code;
+    };
+    const replaceBlockWith = (state, range, targetTypeName, buildNodes, caretOffset = 1) => {
+      const $start = state.tr.doc.resolve(range.from);
+      if (!isEligibleTextblock($start)) return null;
+      const targetType = state.schema.nodes[targetTypeName];
+      if (!targetType) return null;
+      state.tr.delete(range.from, range.to);
+      if (!liftToReplaceableParent(state, state.tr, targetType)) return null;
+      const $pos = state.tr.selection.$from;
+      const blockPos = $pos.before();
+      const textblock = $pos.parent;
+      const nodes = buildNodes(state.schema, textblock);
+      state.tr.replaceWith(blockPos, blockPos + textblock.nodeSize, nodes);
+      const pos = Math.min(blockPos + caretOffset, state.tr.doc.content.size);
+      state.tr.setSelection(TextSelection.near(state.tr.doc.resolve(pos), 1));
+    };
+
+    return [
+      new InputRule({
+        find: /^>\s$/,
+        handler: ({ state, range }) => replaceBlockWith(
+          state,
+          range,
+          'toggleBlock',
+          (schema, block) => [schema.nodes.toggleBlock.create({ open: false }, [
+            schema.nodes.toggleSummary.create(
+              block.type.name === 'heading' ? { headingLevel: Number(block.attrs?.level) || 0 } : null,
+              block.content.size ? block.content : undefined,
+            ),
+            schema.nodes.paragraph.create(),
+          ])],
+          2,
+        ),
+      }),
+      new InputRule({
+        find: /^"\s$/,
+        handler: ({ state, range }) => replaceBlockWith(
+          state,
+          range,
+          'blockquote',
+          (schema, block) => [schema.nodes.blockquote.create(null, [
+            schema.nodes.paragraph.create(null, block.content.size ? block.content : undefined),
+          ])],
+          2,
+        ),
+      }),
+      new InputRule({
+        find: /^\[([ xX]?)\]\s$/,
+        handler: ({ state, range, match }) => {
+          const $start = state.tr.doc.resolve(range.from);
+          if (!isEligibleTextblock($start)) return null;
+          if ($start.parent.type.name === 'paragraph' && insideListItem($start)) return null;
+          const checked = match[1]?.toLowerCase() === 'x';
+          const taskList = state.schema.nodes.taskList;
+          const taskItem = state.schema.nodes.taskItem;
+          const para = state.schema.nodes.paragraph;
+          if (!taskList || !taskItem || !$start.node(-1).canReplaceWith($start.index(-1), $start.indexAfter(-1), taskList)) return null;
+          state.tr.delete(range.from, range.to);
+          const $pos = state.tr.selection.$from;
+          const blockPos = $pos.before();
+          const textblock = $pos.parent;
+          const list = taskList.create(null, [taskItem.create({ checked }, [para.create(null, textblock.content.size ? textblock.content : undefined)])]);
+          state.tr.replaceWith(blockPos, blockPos + textblock.nodeSize, list);
+          state.tr.setSelection(TextSelection.near(state.tr.doc.resolve(Math.min(blockPos + 3, state.tr.doc.content.size)), 1));
+        },
+      }),
+      new InputRule({
+        find: /^[-*+]\s$/,
+        handler: ({ state, range }) => {
+          const $start = state.tr.doc.resolve(range.from);
+          if ($start.parent.type.name !== 'heading') return null;
+          return replaceBlockWith(
+            state,
+            range,
+            'bulletList',
+            (schema, block) => [schema.nodes.bulletList.create(null, [
+              schema.nodes.listItem.create(null, [schema.nodes.paragraph.create(null, block.content.size ? block.content : undefined)]),
+            ])],
+            3,
+          );
+        },
+      }),
+      new InputRule({
+        find: /^(\d+)\.\s$/,
+        handler: ({ state, range, match }) => {
+          const $start = state.tr.doc.resolve(range.from);
+          if ($start.parent.type.name !== 'heading') return null;
+          return replaceBlockWith(
+            state,
+            range,
+            'orderedList',
+            (schema, block) => [schema.nodes.orderedList.create({ start: Number(match[1]) }, [
+              schema.nodes.listItem.create(null, [schema.nodes.paragraph.create(null, block.content.size ? block.content : undefined)]),
+            ])],
+            3,
+          );
+        },
+      }),
+      new InputRule({
+        find: /^(?:`{3,}|~{3,})([a-zA-Z0-9_-]+)?\s$/,
+        handler: ({ state, range, match }) => {
+          const $start = state.tr.doc.resolve(range.from);
+          if (!isEligibleTextblock($start)) return null;
+          if ($start.parent.type.name === 'paragraph' && !insideListItem($start)) return null;
+          return replaceBlockWith(
+            state,
+            range,
+            'codeBlock',
+            (schema, block) => [schema.nodes.codeBlock.create(
+              { language: match[1] || null },
+              block.textContent ? schema.text(block.textContent) : undefined,
+            )],
+            1,
+          );
+        },
+      }),
+      new InputRule({
+        find: /^(?:---|\*\*\*|___)\s$/,
+        handler: ({ state, range }) => {
+          const $start = state.tr.doc.resolve(range.from);
+          if (!isEligibleTextblock($start)) return null;
+          if ($start.parent.type.name === 'paragraph' && !insideListItem($start)) return null;
+          state.tr.delete(range.from, range.to);
+          const hrType = state.schema.nodes.horizontalRule;
+          if (!hrType || !liftToReplaceableParent(state, state.tr, hrType)) return null;
+          const $pos = state.tr.selection.$from;
+          const blockPos = $pos.before();
+          const textblock = $pos.parent;
+          const trailingPara = state.schema.nodes.paragraph.create(null, textblock.content.size ? textblock.content : undefined);
+          state.tr.replaceWith(blockPos, blockPos + textblock.nodeSize, [hrType.create(), trailingPara]);
+          state.tr.setSelection(TextSelection.near(state.tr.doc.resolve(Math.min(blockPos + 2, state.tr.doc.content.size)), 1));
+        },
+      }),
+    ];
+  },
+});
+
 export const editorExtensions = [
-  EditorStarterKit.configure({ underline: false, trailingNode: false, link: { openOnClick: false, autolink: false } }),
-  Image.configure({ inline: true, allowBase64: false }), RawInlineHtml, InlineSpoiler, SpoilerBlock, CenterBlock, TextColor, Callout,
-  TaskList, TaskItem.configure({ nested: true }), Table, TableRow, TableCell, TableHeader, SearchHighlight, BlockHighlight, ActivePlaceholder, SmartUrlPaste, MarkdownPaste, ListIndentShortcuts,
+  EditorStarterKit.configure({ trailingNode: false, link: { openOnClick: false, autolink: false } }),
+  Image.configure({ inline: true, allowBase64: false, HTMLAttributes: { referrerpolicy: 'no-referrer' } }), RawInlineHtml, WikiLink, InlineSpoiler, SpoilerBlock, CenterBlock, TextColor, Callout, ToggleSummary, ToggleBlock,
+  TaskList, TaskItem.configure({ nested: true }), Table, TableRow, TableCell, TableHeader, SearchHighlight, Ligatures, BlockHighlight, ActivePlaceholder, SmartUrlPaste, MarkdownPaste, ListIndentShortcuts, VisualListItems, UniversalBlockInputRules,
 ];
 // The upstream serializer does not know that literal pipes delimit our custom spoiler marks.
 // Inline HTML tags become RawInlineHtml text instead of going through Tiptap's HTML parsing,
 // which would drop or rewrite them.
 class EditorMarkdownManager extends MarkdownManager {
   escapeMarkdownSyntax(text) { return super.escapeMarkdownSyntax(text).replaceAll('|', '\\|'); }
+  parseTokens(tokens, parseImplicitEmptyParagraphs = false) {
+    markTightHeadings(tokens);
+    return super.parseTokens(tokens, parseImplicitEmptyParagraphs);
+  }
   parseInlineTokens(tokens) {
     return super.parseInlineTokens(tokens.map(token => (token.type === 'html' && !token.block ? { type: 'rawInlineHtml', raw: token.raw } : token)));
+  }
+  renderNodes(nodeOrNodes, parentNode, separator = '', index = 0, level = 0) {
+    if (
+      Array.isArray(nodeOrNodes)
+      && separator === '\n\n'
+      && nodeOrNodes.some(endsWithTightHeading)
+    ) {
+      let result = '';
+      for (let i = 0; i < nodeOrNodes.length; i++) {
+        const tight = i > 0 && endsWithTightHeading(nodeOrNodes[i - 1]);
+        if (i > 0) result += tight ? '\n' : separator;
+        let rendered = this.renderNodeToMarkdown(nodeOrNodes[i], parentNode, i, level);
+        if (tight && rendered.startsWith('\n')) rendered = rendered.replace(/^\n+/, '');
+        result += rendered;
+      }
+      return result;
+    }
+    return super.renderNodes(nodeOrNodes, parentNode, separator, index, level);
   }
 }
 const markdownManager = new EditorMarkdownManager({ extensions: editorExtensions, marked: new Marked(), markedOptions: { gfm: true } });
@@ -538,7 +1076,20 @@ export function parseMarkdown(source) {
   if (!documentModel.content?.length) documentModel.content = [{ type: 'paragraph' }];
   const normalizeBlocks = node => {
     node.content?.forEach(normalizeBlocks);
-    if (!['doc', 'blockquote', 'listItem', 'centerBlock', 'spoilerBlock', 'callout', 'taskItem', 'tableCell', 'tableHeader'].includes(node.type)) return;
+    if (!['doc', 'blockquote', 'listItem', 'centerBlock', 'spoilerBlock', 'callout', 'toggleBlock', 'taskItem', 'tableCell', 'tableHeader'].includes(node.type)) return;
+    if (node.type === 'toggleBlock') {
+      const first = node.content?.[0]?.type === 'toggleSummary' ? node.content[0] : { type: 'toggleSummary' };
+      const rest = node.content?.[0]?.type === 'toggleSummary' ? (node.content || []).slice(1) : (node.content || []);
+      const body = [];
+      for (const child of rest) {
+        if (documentSchema.nodes[child.type]?.isInline) {
+          if (!body.at(-1)?.inlineGroup) body.push({ type: 'paragraph', content: [], inlineGroup: true });
+          body.at(-1).content.push(child);
+        } else body.push(child);
+      }
+      node.content = [first, ...(body.length ? body.map(({ inlineGroup, ...child }) => { void inlineGroup; return child; }) : [{ type: 'paragraph' }])];
+      return;
+    }
     const children = [];
     for (const child of node.content || []) {
       if (documentSchema.nodes[child.type]?.isInline) {
@@ -590,6 +1141,7 @@ function isSingleNewlineBlock(node) {
 function nexusSeparatorNewlines(previousNode, nextNode) {
   if (isListBlock(nextNode)) return 0;
   if (isListBlock(previousNode) || isSingleNewlineBlock(previousNode) || isSingleNewlineBlock(nextNode)) return 1;
+  if (endsWithTightHeading(previousNode) || (endsWithHeadingNode(previousNode) && endsWithHeadingNode(nextNode))) return 1;
   return 2;
 }
 
@@ -611,8 +1163,8 @@ function joinNexusBlocks(nodes) {
 function bbcodeNode(node) {
   if (node.type === 'text') {
     let content = node.text;
-    for (const mark of [...(withoutRawInlineHtml(node).marks || [])].reverse()) {
-      const wrappers = { bold: ['[b]', '[/b]'], italic: ['[i]', '[/i]'], strike: ['[s]', '[/s]'], spoiler: ['[spoiler]', '[/spoiler]'], code: ['[code]', '[/code]'] };
+    for (const mark of [...(withoutWikiLink(withoutRawInlineHtml(node)).marks || [])].reverse()) {
+      const wrappers = { bold: ['[b]', '[/b]'], italic: ['[i]', '[/i]'], underline: ['[u]', '[/u]'], strike: ['[s]', '[/s]'], spoiler: ['[spoiler]', '[/spoiler]'], code: ['[code]', '[/code]'] };
       const wrapper = mark.type === 'textColor' ? [`[color=${normalizeColor(mark.attrs.color)}]`, '[/color]']
         : mark.type === 'link' ? [`[url=${safeUrl(mark.attrs.href)}]`, '[/url]'] : wrappers[mark.type];
       if (!wrapper) throw new Error(`Unsupported text formatting: ${mark.type}`);
@@ -631,6 +1183,18 @@ function bbcodeNode(node) {
     case 'horizontalRule': return '[hr]';
     case 'image': return `[img]${safeUrl(node.attrs.src)}[/img]`;
     case 'blockquote': return `[quote]${blocks()}[/quote]`;
+    case 'toggleBlock': {
+      const children = node.content || [];
+      const summaryNode = children[0]?.type === 'toggleSummary' ? children[0] : null;
+      const bodyNodes = summaryNode ? children.slice(1) : children;
+      const summary = summaryNode ? (summaryNode.content || []).map(bbcodeNode).join('') : '';
+      const headingLevel = Number(summaryNode?.attrs?.headingLevel) || 0;
+      const formattedSummary = summary
+        ? (headingLevel > 0 ? `[size=${7 - headingLevel}][b]${summary}[/b][/size]` : `[b]${summary}[/b]`)
+        : '';
+      const body = joinNexusBlocks(bodyNodes);
+      return `[spoiler]${formattedSummary ? `${formattedSummary}${body ? '\n' : ''}` : ''}${body}[/spoiler]`;
+    }
     case 'centerBlock': return `[center]${blocks()}[/center]`;
     case 'spoilerBlock': return `[spoiler]${blocks()}[/spoiler]`;
     case 'codeBlock': {
@@ -803,6 +1367,7 @@ export function markdownToBBCodeWithWarnings(source, target = 'nexus') {
     if (node.type === 'taskList') warnings.add('Task checkboxes are exported as text, not interactive controls.');
     if (node.type === 'callout') warnings.add('Callouts are exported as titled quotes; collapsible callouts use spoilers.');
     if (isRawInlineHtml(node)) warnings.add(RAW_HTML_WARNING);
+    if (isWikiLink(node)) warnings.add(WIKI_LINK_WARNING);
     node.content?.forEach(inspect);
   };
   inspect(documentModel);

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-012",
+  "aliases": [],
+  "title": "Apply Ctrl+/ commands to the selected text",
+  "description": "FEAT - Ctrl + Slash with text selected should only apply to that text - so it’s possible to apply a color through this menu for instance.",
+  "type": "feature",
+  "status": "pending",
+  "priority": 5,
+  "labels": [
+    "quick-win"
+  ],
+  "order": 10000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [],
+  "created_at": "2026-11-29T02:01:19Z",
+  "updated_at": "2026-11-29T02:01:19Z",
+  "closed_at": null
+}

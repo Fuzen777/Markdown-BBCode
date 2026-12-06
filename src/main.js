@@ -2,28 +2,31 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
-import { DocumentStore, documentName, pathKey, outputPath, normalizeViewportWidth, normalizeBBCodeTarget, normalizeOutlineMode, normalizePropertiesPanel, propertiesPanelCollapsed } from './documents.js';
+import { DocumentStore, documentName, pathKey, outputPath, normalizeViewportWidth, normalizeBBCodeTarget, normalizeOutlineMode, normalizePropertiesPanel, normalizeTabCloseButton, normalizeLigaturesMode, propertiesPanelCollapsed } from './documents.js';
 // Settings dialog, rule browser and project config discovery are dynamically imported on demand.
 import { MarkdownEditor } from './visual-editor.js';
-import { documentToBBCodeWithWarnings, hasDocumentContent, readDocumentSource, readBBCodeLintProperty, withBBCodeLintProperty } from './document-format.js';
+import { documentToBBCodeWithWarnings, hasDocumentContent, readDocumentSource, readBBCodeLintProperty, withBBCodeLintProperty, readLintDisableProperty, withLintDisableProperty } from './document-format.js';
 import { importBBCode } from './bbcode-import.js';
 import { ColorPicker } from './color-picker.js';
 import { FindReplaceController } from './find-replace.js';
 import { TableGridPicker } from './table-controls.js';
-import { DocumentOutline } from './outline.js';
+import { DocumentOutline, extractOutlineHeadings, jumpToOutlineHeading } from './outline.js';
 import { LintPanel } from './lint/lint-panel.js';
 import { LintController } from './lint/lint-controller.js';
-import { normalizeLintSettings, presetConfigSync, loadPresetConfig, mergeLintConfig, withFileTypeOverrides, BBCODE_WARNINGS_MAX_KB, BBCODE_SCOPES, bbcodeScopeDefault, bbcodeWarningsActive } from './lint/lint-config.js';
+import { normalizeLintSettings, presetConfigSync, loadPresetConfig, mergeLintConfig, withFileTypeOverrides, withDisabledRules, BBCODE_WARNINGS_MAX_KB, BBCODE_SCOPES, bbcodeScopeDefault, bbcodeWarningsActive } from './lint/lint-config.js';
 import { applyEdit, diffEdit } from './lint/lint-engine.js';
+import { sourceUnits, editingUnit, mappedOffset, ownsOffset } from './lint/lint-editing-block.js';
 import { DISMISSABLE_PROMPTS, normalizeDismissedPrompts } from './prompts.js';
 import { FolderBrowser } from './folder-browser.js';
 import { DiffDialog } from './diff-dialog.js';
-import { detectTextFormat, parentDirectory, addRecentFolder } from './folder-browser-model.js';
-import { shortcutKey } from './shortcuts.js';
+import { detectTextFormat, normalizeFolderPath, parentDirectory, addRecentFolder, relocatedPath } from './folder-browser-model.js';
+import { shortcutKey, isTurnIntoShortcut, isSettingsShortcut, isAddPropertyShortcut, isPlainPasteShortcut } from './shortcuts.js';
 import { installContextMenuGuard } from './context-menu.js';
 import { openPopupMenu } from './popup-menu.js';
+import { installReorderDrag } from './reorder-drag.js';
 import { showToast } from './toasts.js';
 import { hiddenDrafts, removeDocuments, restoreDocuments } from './drafts.js';
+import { FileLinkIndex, normalizeLinkSearchSettings, resolveLocalLinkPath, resolveWikiLinkTarget } from './file-link-index.js';
 import './style.css';
 import { initializeIcons, setButtonIcon, createIcon } from './icons.js';
 
@@ -38,6 +41,7 @@ const backend = {
   pathInfo: path => invoke('path_info', { path }),
   listDirectory: (path, showAll = false) => invoke('list_directory', { path, showAll }),
   searchDirectory: (root, query, maxResults = 100) => invoke('search_directory', { root, query, maxResults }),
+  indexWorkspaceFiles: (roots, maxDepth = 5, maxFiles = 5000) => invoke('index_workspace_files', { roots, maxDepth, maxFiles }),
   createFile: (path, content = '') => invoke('create_file', { path, content }),
   renamePath: (oldPath, newPath) => invoke('rename_path', { oldPath, newPath }),
   revealInExplorer: path => invoke('reveal_in_explorer', { path }),
@@ -49,27 +53,36 @@ const backend = {
 };
 const store = new DocumentStore(backend, render, handleExternalSync);
 let editor;
+let fileLinkIndex = null;
 let colorPicker;
 let findReplace;
 let documentOutline;
 let lintPanel;
 let lintController;
 let settingsDialog = null;
+let shortcutsDialog = null;
+let commandPalette = null;
 // Applied natively before the window shows (appearance.json); only read once Settings opens.
 let themePreference = null;
 let projectConfigFinder = null;
 let projectLintState = null;
+let activeBaseLintConfig = presetConfigSync('app');
 let lintConfigToken = 0;
 let lintMarkers = null;
 let lintMarkersLoading = null;
 let bbcodeController;
 let markdownlintResult = null;
+let editingSession = null;
+let selectionUpdateQueued = false;
 let bbcodeResult = null;
 let folderBrowser;
 let diffDialog;
 let draftsPanel = null;
 let previewOpen = false;
 let previewMeta = { blockOffsets: [], totalLines: 1 };
+let previewWorker = null;
+let latestPreview = null;
+let runningPreview = null;
 let scrollSyncSource = null;
 let scrollSyncTimer;
 let baselineValue = '';
@@ -80,6 +93,15 @@ let globalError = '';
 let safetyNotice = '';
 let closingWindow = false;
 let actionQueue = Promise.resolve();
+const closedTabs = [];
+const tabActivationHistory = [];
+
+function recordTabActivation(documentId) {
+  if (!documentId) return;
+  const existing = tabActivationHistory.indexOf(documentId);
+  if (existing >= 0) tabActivationHistory.splice(existing, 1);
+  tabActivationHistory.push(documentId);
+}
 let startupComplete = false;
 let runtimeInfo = { version: '0.2.12', isPortable: true, executablePath: '' };
 let availableUpdate = null;
@@ -106,6 +128,8 @@ function anyDialogOpen() {
     || elements['image-dialog']?.open
     || elements['diff-dialog']?.open
     || elements['settings-dialog']?.open
+    || elements['command-palette']?.open
+    || elements['shortcuts-dialog']?.open
   );
 }
 
@@ -148,15 +172,57 @@ function updateBBCodePreview() {
   elements['preview-resizer'].hidden = !previewOpen;
   elements['preview-resizer'].setAttribute('aria-orientation', window.innerWidth <= 840 ? 'horizontal' : 'vertical');
   elements['preview-bbcode'].setAttribute('aria-pressed', String(previewOpen));
-  if (!previewOpen || !store.active) return;
+  if (!previewOpen || !store.active) {
+    previewWorker?.terminate();
+    previewWorker = latestPreview = runningPreview = null;
+    return;
+  }
+  const { id, path, content } = store.active;
+  const target = normalizeBBCodeTarget(store.bbcodeTarget);
+  if (latestPreview?.id === id && latestPreview.path === path && latestPreview.content === content && latestPreview.target === target) return;
+  if (latestPreview?.id !== id || latestPreview.target !== target) {
+    elements['bbcode-preview-output'].value = '';
+    elements['bbcode-preview-notes'].hidden = true;
+    previewMeta = { blockOffsets: [], totalLines: 1 };
+  }
+  latestPreview = { id, path, content, target };
+  if (runningPreview) return;
   try {
-    const result = documentToBBCodeWithWarnings(store.active.content, store.active.path, normalizeBBCodeTarget(store.bbcodeTarget));
+    if (!previewWorker) {
+      previewWorker = new Worker(new URL('./preview-worker.js', import.meta.url), { type: 'module', name: 'bbcode-preview' });
+      previewWorker.onmessage = ({ data }) => {
+        if (runningPreview !== latestPreview) { sendLatestPreview(); return; }
+        runningPreview = null;
+        displayPreview(data);
+      };
+      previewWorker.onerror = event => {
+        previewWorker?.terminate();
+        previewWorker = runningPreview = latestPreview = null;
+        displayPreview({ error: event.message || 'The preview worker stopped.' });
+      };
+    }
+    sendLatestPreview();
+  } catch (error) {
+    runningPreview = latestPreview = null;
+    displayPreview({ error: errorMessage(error) });
+  }
+}
+
+function sendLatestPreview() {
+  runningPreview = latestPreview;
+  previewWorker.postMessage(runningPreview);
+}
+
+function displayPreview({ result, error }) {
+  if (result) {
     elements['bbcode-preview-output'].value = result.bbcode;
     elements['bbcode-preview-notes'].textContent = result.warnings.join('\n');
     elements['bbcode-preview-notes'].hidden = result.warnings.length === 0;
     elements['bbcode-preview-notes'].classList.remove('error');
     previewMeta = { blockOffsets: result.blockOffsets || [], totalLines: result.totalLines || 1 };
-  } catch (error) {
+    // A scroll during conversion may have had no preview content to scroll yet.
+    if (activeEditorScroller().scrollTop > 0) syncScrollFromEditor();
+  } else {
     elements['bbcode-preview-output'].value = '';
     elements['bbcode-preview-notes'].textContent = errorMessage(error);
     elements['bbcode-preview-notes'].hidden = false;
@@ -342,6 +408,7 @@ function renderBBCodeTarget() {
   if (elements['bbcode-preview-title']) {
     elements['bbcode-preview-title'].textContent = target === 'steam' ? 'Steam BBCode Preview' : 'Nexus BBCode Preview';
   }
+  editor?.properties?.syncGlobalTarget?.();
 }
 
 function renderViewportWidth() {
@@ -351,19 +418,35 @@ function renderViewportWidth() {
   elements['viewport-full']?.setAttribute('aria-pressed', String(mode === 'full'));
 }
 
+function visibleTabs() {
+  return store.documents.filter(record => record.open).sort((left, right) => Number(Boolean(right.pinned)) - Number(Boolean(left.pinned)));
+}
+
+async function reorderTab(source, target, after) {
+  if (!source?.open || !target?.open || source === target || Boolean(source.pinned) !== Boolean(target.pinned)) return;
+  store.documents.splice(store.documents.indexOf(source), 1);
+  store.documents.splice(store.documents.indexOf(target) + Number(after), 0, source);
+  render();
+  await persist();
+}
+
 function render() {
   if (!editor) return;
   const activeDocument = store.active;
+  const tabCloseMode = normalizeTabCloseButton(store.preferences.tabCloseButton);
+  elements.tabs.dataset.tabClose = tabCloseMode;
   elements.tabs.replaceChildren();
-  for (const documentRecord of store.documents.filter(documentRecord => documentRecord.open)) {
+  for (const documentRecord of visibleTabs()) {
     const tabGroup = document.createElement('div');
     tabGroup.className = 'tab-group';
+    tabGroup.dataset.tabId = documentRecord.id;
+    tabGroup.dataset.pinned = String(Boolean(documentRecord.pinned));
     tabGroup.classList.toggle('active', documentRecord.id === store.activeId);
     tabGroup.onmousedown = event => { if (event.button === 1) event.preventDefault(); };
     tabGroup.onauxclick = event => {
       if (event.button !== 1) return;
       event.preventDefault();
-      void runAction(() => closeTab(documentRecord));
+      if (!documentRecord.pinned) void runAction(() => closeTab(documentRecord));
     };
     tabGroup.oncontextmenu = event => {
       event.preventDefault();
@@ -375,14 +458,21 @@ function render() {
     tab.setAttribute('aria-selected', String(documentRecord.id === store.activeId));
     const changed = documentRecord.content !== documentRecord.savedContent;
     tab.textContent = `${documentName(documentRecord)}${documentRecord.error ? ' !' : changed ? ' •' : ''}`;
+    if (documentRecord.pinned) {
+      tab.prepend(createIcon('push_pin'));
+      tab.setAttribute('aria-label', `Pinned: ${tab.textContent}`);
+    }
     tab.title = documentRecord.path || 'Recoverable Draft';
     tab.onclick = () => runAction(() => activate(documentRecord.id));
-    const closeButton = document.createElement('button');
-    closeButton.className = 'close-tab';
-    setButtonIcon(closeButton, 'close', `Close ${documentName(documentRecord)}`);
-    closeButton.setAttribute('aria-label', `Close ${documentName(documentRecord)}`);
-    closeButton.onclick = () => runAction(() => closeTab(documentRecord));
-    tabGroup.append(tab, closeButton);
+    tabGroup.append(tab);
+    if (!documentRecord.pinned && tabCloseMode !== 'off') {
+      const closeButton = document.createElement('button');
+      closeButton.className = 'close-tab';
+      setButtonIcon(closeButton, 'close', `Close ${documentName(documentRecord)}`);
+      closeButton.setAttribute('aria-label', `Close ${documentName(documentRecord)}`);
+      closeButton.onclick = () => runAction(() => closeTab(documentRecord));
+      tabGroup.append(closeButton);
+    }
     elements.tabs.append(tabGroup);
   }
   const draftCount = hiddenDrafts(store.documents).length;
@@ -397,19 +487,6 @@ function render() {
   elements.visual.setAttribute('aria-pressed', String(editor.mode === 'visual'));
   elements.hybrid.setAttribute('aria-pressed', String(editor.mode === 'hybrid'));
   elements.source.setAttribute('aria-pressed', String(sourceMode));
-  elements['document-properties'].hidden = sourceMode || !editor.documentSource?.legacyMetadata;
-  if (!sourceMode && editor.documentSource) {
-    const target = editor.documentSource.target;
-    const knownTarget = ['nexus', 'steam'].includes(target);
-    elements['unknown-target'].hidden = knownTarget;
-    elements['unknown-target'].textContent = knownTarget ? 'Unsupported Target' : target + ' (Unsupported)';
-    elements['document-target'].value = knownTarget ? target : 'unknown';
-    elements['target-note'].textContent = target === 'nexus'
-      ? 'Generates Nexus Mods BBCode'
-      : target === 'steam'
-        ? 'Generates Steam BBCode'
-        : 'Unsupported Target — Choose Nexus Mods Or Steam To Generate BBCode';
-  }
   renderFormatting();
   const error = activeDocument?.error;
   const lastSync = !error && !globalError && !safetyNotice ? activeDocument?.lastSync : null;
@@ -455,6 +532,7 @@ function capture() {
   if (currentValue === baselineValue) return;
   store.active.content = currentValue;
   baselineValue = currentValue;
+  queueEditingBlockUpdate();
   render();
   findReplace?.syncOnEdit();
   scheduleSave();
@@ -471,9 +549,11 @@ function scheduleSave() {
 }
 
 function showDocument() {
+  editingSession = null;
   loadingDocument = true;
   try {
     const documentRecord = store.active;
+    recordTabActivation(documentRecord?.id);
     safetyNotice = editor.load(documentRecord.content, documentRecord.mode, documentRecord.path);
     documentRecord.mode = editor.mode;
     baselineValue = editor.val();
@@ -486,6 +566,7 @@ function showDocument() {
 }
 
 async function activate(documentId) {
+  if (documentId !== store.activeId) await finishEditingBlock();
   capture();
   store.activeId = documentId;
   showDocument();
@@ -526,17 +607,18 @@ function restoreScrollAnchor(anchor) {
 }
 
 async function changeMode(mode) {
+  if (mode !== editor.mode) await finishEditingBlock();
   const anchor = captureScrollAnchor();
   capture();
   store.active.mode = mode;
   showDocument();
   restoreScrollAnchor(anchor);
-  await persist();
   const blockAnchored = anchor.index >= 0 && activeEditorBlockElements().length === anchor.count;
   if (blockAnchored) editor.focusBlock(anchor.index); else editor.focus();
   restoreScrollAnchor(anchor);
   // The lazy Properties panel can mount above the blocks after this; settle once more on the next frame.
   requestAnimationFrame(() => { if (editor.mode === mode) restoreScrollAnchor(anchor); });
+  await persist();
 }
 
 async function setViewportWidth(mode) {
@@ -559,10 +641,15 @@ function createBBCodeWorker() {
   return new Worker(new URL('./lint/bbcode-worker.js', import.meta.url), { type: 'module', name: 'bbcode-warnings' });
 }
 
+function effectiveLintConfig(base = activeBaseLintConfig, content = store.active?.content || '') {
+  return withDisabledRules(base, readLintDisableProperty(content));
+}
+
 function updateLint(options = {}) {
   if (!lintController?.enabled || !store.active) return;
   renderBBCodeFileToggle();
-  lintController.update(store.active.id, store.active.content, options);
+  const configChanged = lintController.setConfig(effectiveLintConfig());
+  lintController.update(store.active.id, store.active.content, configChanged ? { immediate: true, ...options } : options);
   // The BBCode worker is created on its first update, so out-of-scope documents never load it.
   if (bbcodeController.enabled && bbcodeWarningsForActive()) {
     bbcodeController.setTiming({ debounceMs: store.lint.debounceMs, largeFileBytes: Math.min(store.lint.largeFileKB, BBCODE_WARNINGS_MAX_KB) * 1024 });
@@ -574,7 +661,14 @@ function updateLint(options = {}) {
 
 // The Lint tab shows markdownlint problems plus, when on, a BBCode section for the same text.
 function combinedLintResult() {
-  const result = markdownlintResult;
+  let result = markdownlintResult;
+  const session = editingSession;
+  if (session?.active && result?.state === 'ready' && result.docKey === session.id) {
+    const normalized = editor.sourceMode() && result.text.includes('\r\n');
+    const problems = result.problems.filter(problem => problem.code !== 'MD009' || !problem.fix ||
+      !ownsOffset(session.active, normalized ? result.text.slice(0, problem.fix.from).replace(/\r\n/g, '\n').length : problem.fix.from));
+    if (problems.length !== result.problems.length) result = { ...result, problems };
+  }
   if (!result || result.state !== 'ready' || !bbcodeWarningsForActive()) return result;
   const target = activeBBCodeTarget();
   const label = `BBCode (${target === 'steam' ? 'Steam' : 'Nexus'})`;
@@ -586,6 +680,138 @@ function combinedLintResult() {
   return { ...result, problems: [...result.problems, ...bbcode.problems], bbcode: { label, state: 'ready' } };
 }
 
+function queueEditingBlockUpdate() {
+  if (selectionUpdateQueued || loadingDocument || !lintController?.enabled) return;
+  selectionUpdateQueued = true;
+  queueMicrotask(() => {
+    selectionUpdateQueued = false;
+    trackEditingBlock();
+  });
+}
+
+// The textarea normalizes CRLF to LF. Map its offsets back into the original
+// file when applying whitespace-only edits, including files with mixed endings.
+function rawSourceOffset(raw, offset) {
+  let rawOffset = 0;
+  for (let index = 0; index < offset && rawOffset < raw.length; index++, rawOffset++) {
+    if (raw.startsWith('\r\n', rawOffset)) rawOffset++;
+  }
+  return rawOffset;
+}
+
+function trackEditingBlock() {
+  if (!lintController?.enabled || loadingDocument || !store.active || editor.readonly || editingSession?.finishing) return;
+  const surface = editor.sourceMode() ? editor.sourceElement : editor.mode === 'hybrid' ? editor.hybridView?.code?.contentDOM : editor.editor?.view.dom;
+  if (!surface?.contains(document.activeElement)) return;
+  const text = editor.val();
+  if (text.length > lintController.largeFileBytes || !/[ \t](?:\r?\n|$)/.test(text)) {
+    if (editingSession) { editingSession = null; showLintResult(); }
+    return;
+  }
+  if (!editingSession || editingSession.id !== store.activeId) {
+    editingSession = { id: store.activeId, text: null, active: null, pending: new Set() };
+  }
+  const session = editingSession;
+  let previous = session.active?.start;
+  if (session.text !== text) {
+    if (session.text !== null) {
+      const edit = diffEdit(session.text, text);
+      const mapStart = start => start > edit.from && start < edit.to ? undefined : mappedOffset(start, [edit]);
+      previous = previous === undefined ? undefined : mapStart(previous);
+      session.pending = new Set([...session.pending].map(mapStart).filter(start => start !== undefined));
+    }
+    session.units = sourceUnits(editor, text);
+    session.text = text;
+  }
+  if (!session.units.length) { editingSession = null; return; }
+  const current = editingUnit(editor, session.units);
+  if (!current) return;
+  if (previous !== undefined && previous !== current.start) session.pending.add(previous);
+  session.pending.delete(current.start);
+  const changed = session.active?.start !== current.start || session.active?.end !== current.end;
+  session.active = current;
+  if (changed) showLintResult();
+  if (session.pending.size && !session.running) void cleanDepartedBlocks(session);
+}
+
+async function cleanDepartedBlocks(session) {
+  if (!store.lint.autoFixMD009) { session.pending.clear(); return; }
+  if (session.running) return session.running;
+  const text = session.text;
+  const candidates = session.units.filter(unit => session.pending.has(unit.start) && /[ \t](?:\r?\n|$)/.test(text.slice(unit.start, unit.end)));
+  session.pending.clear();
+  if (!candidates.length) return;
+  const path = store.active.path;
+  session.running = (async () => {
+    const project = path ? await projectConfigFor(path) : null;
+    const config = withFileTypeOverrides(project?.config || mergeLintConfig(await loadPresetConfig(store.lint.preset), store.lint.rules), path);
+    if (session !== editingSession || !lintController.enabled) return;
+    const configKey = JSON.stringify(config);
+    const cached = markdownlintResult;
+    const problems = cached?.state === 'ready' && cached.docKey === session.id && cached.text === text && cached.configKey === configKey
+      ? cached.problems : await lintController.lintOnce(text, config);
+    if (session !== editingSession || store.activeId !== session.id || editor.readonly || !store.lint.autoFixMD009) return;
+    if (text !== editor.val()) {
+      // Recheck only departed blocks whose exact text still occupies the mapped span.
+      const current = editor.val();
+      const change = diffEdit(text, current);
+      for (const unit of candidates) {
+        const start = mappedOffset(unit.start, [change]);
+        if (current.startsWith(text.slice(unit.start, unit.end), start) && start !== session.active?.start) session.pending.add(start);
+      }
+      return;
+    }
+    const edits = problems.filter(problem => problem.code === 'MD009' && problem.fix && candidates.some(unit =>
+      unit.start !== session.active?.start && ownsOffset(unit, problem.fix.from) && problem.fix.to <= unit.end)).map(problem => problem.fix);
+    if (!edits.length) return;
+    let next = text;
+    for (const edit of edits.slice().reverse()) next = applyEdit(next, edit);
+    if (editor.sourceMode()) {
+      const field = editor.sourceElement;
+      const original = store.active.content;
+      const start = mappedOffset(field.selectionStart, edits);
+      const end = mappedOffset(field.selectionEnd, edits);
+      const direction = field.selectionDirection;
+      const edit = diffEdit(text, next);
+      if (document.activeElement === field) applySourceTextEdit(edit);
+      else field.setRangeText(edit.insert, edit.from, edit.to);
+      field.setSelectionRange(start, end, direction);
+      if (original.includes('\r\n') && original.replace(/\r\n/g, '\n') === text) {
+        let raw = original;
+        for (const fix of edits.slice().reverse()) {
+          raw = applyEdit(raw, { ...fix, from: rawSourceOffset(original, fix.from), to: rawSourceOffset(original, fix.to) });
+        }
+        baselineValue = field.value;
+        store.active.content = raw;
+        render();
+        scheduleSave();
+      }
+    } else {
+      const prefix = editor.documentSource.prefix.length;
+      if (edits[0].from < prefix) return;
+      if (editor.mode === 'visual') editor.applyVisualBodyChange(next.slice(prefix), { preserveSelection: true });
+      else editor.hybridView.applyTrailingSpaceFixes(next.slice(prefix), offset => mappedOffset(prefix + offset, edits) - prefix);
+    }
+    capture();
+  })().catch(error => {
+    if (lintController.enabled) { globalError = errorMessage(error); render(); }
+  }).finally(() => { session.running = null; });
+  await session.running;
+  if (session === editingSession && session.pending.size && !session.finishing) queueEditingBlockUpdate();
+}
+
+async function finishEditingBlock() {
+  trackEditingBlock();
+  const session = editingSession;
+  if (!session || session.id !== store.activeId) return;
+  session.finishing = true;
+  if (session.running) await session.running;
+  if (session.active) session.pending.add(session.active.start);
+  session.active = null;
+  await cleanDepartedBlocks(session);
+  if (editingSession === session) editingSession = null;
+}
+
 function showLintResult() {
   if (!markdownlintResult || markdownlintResult.docKey !== store.active?.id) return;
   lintPanel.setResult(combinedLintResult());
@@ -594,7 +820,8 @@ function showLintResult() {
 
 function handleLintResult(result) {
   if (!store.active || result.docKey !== store.active.id) return;
-  markdownlintResult = result;
+  markdownlintResult = { ...result, configKey: lintController.configKey };
+  queueEditingBlockUpdate();
   showLintResult();
 }
 
@@ -650,6 +877,26 @@ async function setBBCodeWarningsForFile(enabled) {
   updateLint();
   showLintResult();
   renderBBCodeFileToggle();
+}
+
+async function disableLintRuleForFile(code) {
+  capture();
+  if (!store.active || !/^MD\d{3}$/i.test(code || '')) return;
+  const normalized = code.trim().toUpperCase();
+  const current = editor.val();
+  const existing = readLintDisableProperty(current);
+  if (existing.includes(normalized)) return;
+  const next = withLintDisableProperty(current, [...existing, normalized]);
+  if (next === current) return;
+  if (editor.sourceMode()) {
+    applySourceTextEdit(diffEdit(current, next));
+  } else {
+    const parsed = readDocumentSource(next, /\.mdbbcode$/i.test(store.active.path || ''));
+    editor.replacePrefix(parsed.prefix);
+  }
+  capture();
+  updateLint({ immediate: true });
+  showLintResult();
 }
 
 // Inline markers load as their own chunk the first time a result is ready with markers on.
@@ -763,7 +1010,10 @@ function applyLintEnabled() {
   if (store.lint.enabled) {
     lintController.setTiming({ debounceMs: store.lint.debounceMs, largeFileBytes: store.lint.largeFileKB * 1024 });
     const presetConfig = presetConfigSync(store.lint.preset);
-    if (presetConfig && !projectLintState?.config) lintController.setConfig(withFileTypeOverrides(mergeLintConfig(presetConfig, store.lint.rules), store.active?.path));
+    if (presetConfig && !projectLintState?.config) {
+      activeBaseLintConfig = withFileTypeOverrides(mergeLintConfig(presetConfig, store.lint.rules), store.active?.path);
+      lintController.setConfig(effectiveLintConfig());
+    }
     lintController.enable();
     applyBBCodeWarningsEnabled();
     lintPanel.setEnabled(true);
@@ -771,6 +1021,7 @@ function applyLintEnabled() {
     void refreshLintConfig();
   } else {
     lintConfigToken++;
+    editingSession = null;
     projectLintState = null;
     folderAudit?.cancel();
     lintController.disable();
@@ -778,6 +1029,7 @@ function applyLintEnabled() {
     markdownlintResult = null;
     lintPanel.setEnabled(false);
   }
+  editor?.properties?.render();
   syncLintMarkers();
   settingsDialog?.sync();
 }
@@ -808,7 +1060,10 @@ async function runFolderAudit() {
       readFile: path => backend.readFile(path),
       lintText: async (text, path) => {
         const project = await projectConfigFor(path);
-        const config = withFileTypeOverrides(project?.config || mergeLintConfig(await loadPresetConfig(store.lint.preset), store.lint.rules), path);
+        const config = withDisabledRules(
+          withFileTypeOverrides(project?.config || mergeLintConfig(await loadPresetConfig(store.lint.preset), store.lint.rules), path),
+          readLintDisableProperty(text),
+        );
         const problems = await lintController.lintOnce(text, config);
         // The BBCode pass follows the same scope and per-file bbcodeLint rule as the open document.
         if (!bbcodeWarningsState(path, text).active || text.length > BBCODE_WARNINGS_MAX_KB * 1024) return problems;
@@ -833,7 +1088,8 @@ async function refreshLintConfig({ recheck = false } = {}) {
   const project = documentPath ? await projectConfigFor(documentPath, { recheck }) : null;
   if (token !== lintConfigToken || !store.lint.enabled) return;
   projectLintState = project;
-  const configChanged = lintController.setConfig(withFileTypeOverrides(project?.config || mergeLintConfig(presetConfig, store.lint.rules), documentPath));
+  activeBaseLintConfig = withFileTypeOverrides(project?.config || mergeLintConfig(presetConfig, store.lint.rules), documentPath);
+  const configChanged = lintController.setConfig(effectiveLintConfig());
   settingsDialog?.sync();
   if (configChanged || timingChanged) updateLint();
 }
@@ -848,6 +1104,46 @@ async function updateLintSettings(patch) {
   await persist();
 }
 
+async function resolveLocalTargetInfo(target, { isWiki = false } = {}) {
+  const entries = fileLinkIndex ? await fileLinkIndex.ensureIndexed() : [];
+  const resolved = isWiki
+    ? resolveWikiLinkTarget(target, entries, store.active?.path || null)
+    : resolveLocalLinkPath(store.active?.path || null, target, entries);
+  if (!resolved) throw new Error(`Linked file could not be resolved: ${target}`);
+  const info = await backend.pathInfo(resolved).catch(() => null);
+  const canonicalOrDirect = info?.exists && info.path ? info.path : resolved;
+  const resolvedKey = pathKey(resolved);
+  const canonicalKey = pathKey(canonicalOrDirect);
+  const indexedMatch = entries.find(entry => pathKey(entry.path) === canonicalKey || pathKey(entry.path) === resolvedKey);
+  const isDir = Boolean(info?.isDir || indexedMatch?.isDir || /[\\/]$/.test(String(target || '').split(/[?#]/)[0]));
+  return { resolved, info, canonicalOrDirect, isDir };
+}
+
+async function openLinkedTarget(target, { isWiki = false } = {}) {
+  const { resolved, info, canonicalOrDirect, isDir } = await resolveLocalTargetInfo(target, { isWiki });
+  if (isDir) {
+    if (info && !info.exists) throw new Error(`Linked folder does not exist: ${resolved}`);
+    await folderBrowser?.focusFolder(canonicalOrDirect);
+    return;
+  }
+  const existing = findOpenDocument(canonicalOrDirect, { canonicalPath: info?.canonicalPath });
+  if (existing) {
+    await activate(existing.id);
+    editor.focus();
+    return;
+  }
+  if (info && !info.exists) throw new Error(`Linked file does not exist: ${resolved}`);
+  await openPaths([canonicalOrDirect]);
+  editor.focus();
+}
+
+async function revealLinkedTarget(target, { isWiki = false } = {}) {
+  if (!target || /^(?:https?:\/\/|mailto:|#)/i.test(target)) return;
+  const { resolved, info, canonicalOrDirect } = await resolveLocalTargetInfo(target, { isWiki });
+  if (info && !info.exists) throw new Error(`Linked item does not exist: ${resolved}`);
+  await backend.revealInExplorer(canonicalOrDirect);
+}
+
 // ==> Settings Dialog - loaded on first open so it adds nothing to startup <==
 function settingsHost() {
   return {
@@ -857,9 +1153,18 @@ function settingsHost() {
       viewportWidth: normalizeViewportWidth(store.viewportWidth),
       outlineMode: normalizeOutlineMode(store.outlineMode),
       propertiesPanel: store.propertiesPanel.behavior,
+      tabCloseButton: normalizeTabCloseButton(store.preferences.tabCloseButton),
+      ligatures: normalizeLigaturesMode(store.preferences.ligatures),
+      linkSearch: normalizeLinkSearchSettings(store.preferences.linkSearch),
       lint: store.lint,
       project: store.lint.enabled ? projectLintState : null,
       dismissedPrompts: store.preferences.dismissedPrompts,
+    }),
+    setLinkSearch: patch => runAction(async () => {
+      store.preferences.linkSearch = normalizeLinkSearchSettings({ ...store.preferences.linkSearch, ...patch });
+      fileLinkIndex?.invalidate();
+      settingsDialog?.sync();
+      await persist();
     }),
     setPromptShown: (id, shown) => runAction(async () => {
       const next = { ...store.preferences.dismissedPrompts };
@@ -882,6 +1187,18 @@ function settingsHost() {
     setViewportWidth: mode => runAction(() => setViewportWidth(mode)),
     setOutlineMode: mode => runAction(() => setOutlineMode(mode)),
     setPropertiesPanel: behavior => runAction(() => updatePropertiesPanel({ behavior })),
+    setTabCloseButton: mode => runAction(async () => {
+      store.preferences.tabCloseButton = normalizeTabCloseButton(mode);
+      render();
+      settingsDialog?.sync();
+      await persist();
+    }),
+    setLigatures: mode => runAction(async () => {
+      store.preferences.ligatures = normalizeLigaturesMode(mode);
+      editor.setLigaturesMode(store.preferences.ligatures);
+      settingsDialog?.sync();
+      await persist();
+    }),
     setLintEnabled: enabled => runAction(() => setLintEnabled(enabled)),
     updateLint: patch => runAction(() => updateLintSettings(patch)),
     loadPresetConfig: preset => loadPresetConfig(preset),
@@ -897,6 +1214,53 @@ async function openSettings(page) {
   }
   capture();
   await settingsDialog.open(page);
+}
+
+async function openShortcutsHelp() {
+  if (!shortcutsDialog) {
+    const { ShortcutsDialog } = await import('./shortcuts-dialog.js');
+    shortcutsDialog ??= new ShortcutsDialog(elements['shortcuts-dialog']);
+  }
+  capture();
+  shortcutsDialog.open(() => editor.focus());
+}
+
+async function openCommandPalette() {
+  if (!commandPalette) {
+    const { CommandPalette } = await import('./command-palette.js');
+    commandPalette ??= new CommandPalette(elements['command-palette']);
+  }
+  capture();
+  commandPalette.open({
+    headings: extractOutlineHeadings(editor),
+    tabs: store.documents.filter(documentRecord => documentRecord.open).map(documentRecord => ({
+      id: documentRecord.id,
+      name: documentName(documentRecord),
+      path: documentRecord.path,
+      dirty: documentRecord.content !== documentRecord.savedContent,
+    })),
+    activeTabId: store.activeId,
+    mode: editor.mode,
+    previewOpen,
+    bbcodeTarget: activeBBCodeTarget(),
+  }, {
+    onExecute: item => runAction(async () => {
+      if (item.kind === 'heading') {
+        jumpToOutlineHeading(elements, editor, item.heading);
+        documentOutline?.updateActiveHeading();
+      } else if (item.kind === 'tab') {
+        if (item.tabId === store.activeId) editor.focus();
+        else await activate(item.tabId);
+      } else if (item.kind === 'command') {
+        if (item.action === 'mode') await changeMode(item.value);
+        else if (item.action === 'preview') { toggleBBCodePreview(); editor.focus(); }
+        else if (item.action === 'copy') { await copySource(); editor.focus(); }
+        else if (item.action === 'export') { await exportBBCode(); editor.focus(); }
+        else if (item.action === 'shortcuts') await openShortcutsHelp();
+      }
+    }),
+    onCancel: () => editor.focus(),
+  });
 }
 
 async function updatePropertiesPanel(patch) {
@@ -926,7 +1290,7 @@ async function setOutlineMode(mode) {
 async function setBBCodeTarget(target) {
   const next = normalizeBBCodeTarget(target);
   store.bbcodeTarget = next;
-  if (!editor.sourceMode() && editor.documentSource?.legacyMetadata) {
+  if (!editor.sourceMode() && editor.documentSource?.explicitTarget) {
     editor.setTarget(next);
   }
   render();
@@ -1015,6 +1379,8 @@ async function saveDocument(documentRecord = store.active, saveAs = false) {
 }
 
 function removeClosedTab(documentRecord) {
+  const closedIndex = tabActivationHistory.indexOf(documentRecord.id);
+  if (closedIndex >= 0) tabActivationHistory.splice(closedIndex, 1);
   if (!documentRecord.path && hasDocumentContent(documentRecord.content)) documentRecord.open = false;
   else {
     store.documents = store.documents.filter(otherDocument => otherDocument.id !== documentRecord.id);
@@ -1023,9 +1389,19 @@ function removeClosedTab(documentRecord) {
   if (store.activeId === documentRecord.id) activateFallbackTab();
 }
 
-// After the active tab goes away: show the first open tab, or a fresh one (returned) when none is left.
+// After the active tab goes away: show the most recently active open tab, or a fresh one (returned) when none is left.
 function activateFallbackTab() {
-  store.activeId = store.documents.find(otherDocument => otherDocument.open)?.id;
+  const openIds = new Set(store.documents.filter(otherDocument => otherDocument.open).map(otherDocument => otherDocument.id));
+  let nextId = null;
+  for (let i = tabActivationHistory.length - 1; i >= 0; i--) {
+    const candidate = tabActivationHistory[i];
+    if (openIds.has(candidate)) {
+      nextId = candidate;
+      break;
+    }
+    tabActivationHistory.splice(i, 1);
+  }
+  store.activeId = nextId || store.documents.find(otherDocument => otherDocument.open)?.id;
   const placeholder = store.activeId ? null : store.add();
   showDocument();
   return placeholder;
@@ -1034,7 +1410,22 @@ function activateFallbackTab() {
 // Draft deletion and Undo.
 function tabMenuItems(documentRecord) {
   const items = [{ icon: 'close', label: 'Close', action: () => runAction(() => closeTab(documentRecord)) }];
+  items.push({ icon: 'push_pin', label: documentRecord.pinned ? 'Unpin Tab' : 'Pin Tab', action: () => runAction(async () => {
+    documentRecord.pinned = !documentRecord.pinned;
+    render();
+    await persist();
+  }) });
+  if (closedTabs.length) items.push({ icon: 'history', label: 'Reopen Closed Tab', action: () => runAction(reopenClosedTab) });
   if (!documentRecord.path) items.push({ icon: 'delete', label: 'Discard Draft', danger: true, action: () => runAction(() => discardDraft(documentRecord)) });
+  if (documentRecord.path) {
+    const filePath = normalizeFolderPath(documentRecord.path);
+    items.push(
+      'divider',
+      { icon: 'content_copy', label: 'Copy Path', action: () => { navigator.clipboard?.writeText(filePath).catch(() => {}); } },
+      { icon: 'folder_open', label: 'Reveal In Explorer', action: () => runAction(() => backend.revealInExplorer(filePath)) },
+      { icon: 'folder', label: 'Show In Folder Browser', action: () => runAction(() => folderBrowser?.focusFile(filePath)) },
+    );
+  }
   return items;
 }
 
@@ -1213,7 +1604,23 @@ async function openSyncDiff() {
   }
 }
 
-async function openPaths(paths, { forceImport = false, knownKind = null } = {}) {
+function findOpenDocument(path, { canonicalPath = null, includeImported = true } = {}) {
+  const targetKey = pathKey(path);
+  const canonicalKey = canonicalPath ? pathKey(canonicalPath) : '';
+  return store.documents.find(record => {
+    if (!record.open) return false;
+    if (targetKey && record.path && pathKey(record.path) === targetKey) return true;
+    if (canonicalKey && record.canonicalPath && pathKey(record.canonicalPath) === canonicalKey) return true;
+    if (canonicalKey && record.path && pathKey(record.path) === canonicalKey) return true;
+    if (includeImported && record.importedFrom) {
+      const importedKey = pathKey(record.importedFrom);
+      if ((targetKey && importedKey === targetKey) || (canonicalKey && importedKey === canonicalKey)) return true;
+    }
+    return false;
+  }) || null;
+}
+
+async function openPaths(paths, { forceImport = false, knownKind = null, explicitReimport = false } = {}) {
   capture();
   const failures = [];
   let openedDir = null;
@@ -1226,6 +1633,12 @@ async function openPaths(paths, { forceImport = false, knownKind = null } = {}) 
         continue;
       }
       const resolvedPath = info?.exists && info.path ? info.path : path;
+      const existing = findOpenDocument(resolvedPath, { canonicalPath: info?.canonicalPath, includeImported: !explicitReimport });
+      if (existing) {
+        if (existing.id !== store.activeId) await finishEditingBlock();
+        store.activeId = existing.id;
+        continue;
+      }
       const fileKind = info?.kind || knownKind || null;
       if (forceImport || fileKind === 'bbcode' || /\.bbcode$/i.test(resolvedPath)) {
         const snapshot = await backend.readFile(resolvedPath);
@@ -1245,10 +1658,10 @@ async function openPaths(paths, { forceImport = false, knownKind = null } = {}) 
             if (!store.folderBrowser.rootPath && folderBrowser) await folderBrowser.openFolder(parent, { lock: false, openSidebar: false });
           }
         } else {
-          await store.open(resolvedPath, { knownKind: fileKind });
+          await openDocumentPath(resolvedPath, fileKind);
         }
       } else {
-        await store.open(resolvedPath, { knownKind: fileKind });
+        await openDocumentPath(resolvedPath, fileKind);
       }
     }
     catch (error) { failures.push(`${path}: ${errorMessage(error)}`); }
@@ -1261,6 +1674,7 @@ async function openPaths(paths, { forceImport = false, knownKind = null } = {}) 
 }
 
 async function closeTab(documentRecord) {
+  if (documentRecord?.id === store.activeId) await finishEditingBlock();
   capture();
   if (!documentRecord || !store.documents.includes(documentRecord)) return;
   const missingClean = documentRecord.error?.kind === 'missing' && documentRecord.content === documentRecord.savedContent;
@@ -1280,13 +1694,48 @@ async function closeTab(documentRecord) {
       await store.flush(documentRecord);
     }
   }
+  const earlierClose = closedTabs.findIndex(entry => entry.id === documentRecord.id || (entry.path && pathKey(entry.path) === pathKey(documentRecord.path)));
+  if (earlierClose >= 0) closedTabs.splice(earlierClose, 1);
+  closedTabs.push({ id: documentRecord.id, path: documentRecord.path, mode: documentRecord.mode, pinned: documentRecord.pinned, name: documentRecord.name,
+    emptyContent: !documentRecord.path && !hasDocumentContent(documentRecord.content) ? documentRecord.content : null });
   removeClosedTab(documentRecord);
   globalError = '';
   await persist();
   render();
 }
 
+async function openDocumentPath(path, knownKind) {
+  if (pathKey(path) !== pathKey(store.active?.path)) await finishEditingBlock();
+  return store.open(path, { knownKind });
+}
+
+async function newDocument() {
+  await finishEditingBlock();
+  capture();
+  store.add();
+  showDocument();
+  await persist();
+  editor.focus();
+}
+
+async function reopenClosedTab() {
+  while (closedTabs.length) {
+    const previous = closedTabs.at(-1);
+    let record = store.documents.find(item => item.id === previous.id || (previous.path && pathKey(item.path) === pathKey(previous.path)));
+    if (record?.open || (!record && !previous.path && previous.emptyContent === null)) { closedTabs.pop(); continue; }
+    await finishEditingBlock();
+    capture();
+    if (!record && previous.path) record = await store.open(previous.path, { knownKind: 'txt' });
+    if (!record) { record = store.add(previous.emptyContent); record.name = previous.name; }
+    Object.assign(record, { open: true, mode: previous.mode, pinned: previous.pinned });
+    closedTabs.pop();
+    await activate(record.id);
+    return;
+  }
+}
+
 async function flushDocumentsForShutdown() {
+  await finishEditingBlock();
   capture();
   clearTimeout(recoveryTimer);
   clearTimeout(autosaveTimer);
@@ -1364,17 +1813,82 @@ async function applyAppUpdate() {
 }
 
 // ==> Section 4 - Keyboard And Window Events <==
+let plainPastePending = false;
+let plainPasteTimer = 0;
+
+function clearPlainPastePending() {
+  plainPastePending = false;
+  clearTimeout(plainPasteTimer);
+}
+
+function runPlainClipboardPaste() {
+  void runAction(async () => {
+    const text = await navigator.clipboard?.readText().catch(() => '');
+    if (text && editor.pastePlainText(text)) capture();
+  });
+}
+
 function keyboardShortcut(event) {
+  if (event.key === 'F1' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+    if (elements['command-palette']?.open) {
+      event.preventDefault();
+      event.stopPropagation();
+      commandPalette?.close();
+      return;
+    }
+    if (!anyDialogOpen()) {
+      event.preventDefault();
+      event.stopPropagation();
+      void runAction(() => openCommandPalette());
+    }
+    return;
+  }
   if (anyDialogOpen()) return;
+  if (event.shiftKey && !event.altKey && !event.metaKey) {
+    const page = !event.ctrlKey && ['PageUp', 'PageDown'].includes(event.key);
+    const arrow = event.ctrlKey && ['ArrowUp', 'ArrowDown'].includes(event.key);
+    if (page || arrow) {
+      event.preventDefault(); event.stopPropagation();
+      const forward = event.key.endsWith('Down');
+      void runAction(() => {
+        const tabs = visibleTabs();
+        return reorderTab(store.active, tabs[tabs.indexOf(store.active) + (forward ? 1 : -1)], forward);
+      });
+      return;
+    }
+  }
   if (!(event.ctrlKey || event.metaKey)) return;
   const target = event.target instanceof Element ? event.target : null;
   const inPlainInput = Boolean(target && (
     elements['find-bar'].contains(target)
-    || target.matches('input, select')
+    || (target.matches('input, select') && !target.matches('#visual-editor input[type="checkbox"], #hybrid-blocks input[type="checkbox"]'))
     || (target.matches('textarea') && target !== elements['markdown-source'])
     || target.closest('.properties-panel, .properties-menu')
   ));
   const inPreview = Boolean(target && elements['bbcode-preview-pane'].contains(target));
+  if (isPlainPasteShortcut(event) && !inPlainInput && !inPreview && !editor.readonly) {
+    if (event.key === 'Insert') {
+      event.preventDefault();
+      event.stopPropagation();
+      runPlainClipboardPaste();
+    } else {
+      clearPlainPastePending();
+      plainPastePending = true;
+      plainPasteTimer = setTimeout(() => {
+        if (!plainPastePending) return;
+        plainPastePending = false;
+        runPlainClipboardPaste();
+      }, 40);
+    }
+    return;
+  }
+  if (event.key === 'Enter' && !event.shiftKey && !event.altKey && target?.matches('#visual-editor .tiptap input[type="checkbox"], #hybrid-blocks input[type="checkbox"]') && !editor.readonly) {
+    event.preventDefault(); event.stopPropagation(); target.click(); return;
+  }
+  if (event.key === 'Enter' && !event.shiftKey && !event.altKey && (!inPlainInput || target?.matches('.callout-title input')) && !inPreview &&
+      (target === document.body || target?.closest('#editor-host, .multi-block-bar, .block-controls')) && editor.toggleCurrentBlock(target)) {
+    event.preventDefault(); event.stopPropagation(); return;
+  }
   if (event.altKey && !event.shiftKey) {
     const digit = event.code?.match(/^Digit([0-6])$/)?.[1] || (/^[0-6]$/.test(event.key) ? event.key : null);
     if (!digit || inPlainInput) return;
@@ -1385,10 +1899,8 @@ function keyboardShortcut(event) {
     return;
   }
   if (event.altKey) return;
-  // Ctrl+, : the comma character on any layout, or VK_OEM_COMMA for split Ctrl layouts.
-  if (!event.shiftKey && (event.key === ',' || event.keyCode === 188)) { event.preventDefault(); event.stopPropagation(); void runAction(() => openSettings()); return; }
-  // Ctrl+; : add a property (VK_OEM_1 for split Ctrl layouts). Properties exist only above Visual and Hybrid.
-  if (!event.shiftKey && (event.key === ';' || event.keyCode === 186)) {
+  if (isSettingsShortcut(event)) { event.preventDefault(); event.stopPropagation(); void runAction(() => openSettings()); return; }
+  if (isAddPropertyShortcut(event)) {
     if (editor.sourceMode()) return;
     event.preventDefault();
     event.stopPropagation();
@@ -1396,15 +1908,36 @@ function keyboardShortcut(event) {
     return;
   }
   const key = shortcutKey(event);
+  if (!event.shiftKey && ['PageUp', 'PageDown'].includes(event.key)) {
+    event.preventDefault(); event.stopPropagation();
+    const direction = event.key === 'PageDown' ? 1 : -1;
+    void runAction(async () => {
+      const tabs = visibleTabs();
+      if (tabs.length < 2) { editor.focus(); return; }
+      const index = tabs.findIndex(record => record.id === store.activeId);
+      await activate(tabs[(index + direction + tabs.length) % tabs.length].id);
+    });
+    return;
+  }
+  if (key === 't' && event.shiftKey) {
+    event.preventDefault(); event.stopPropagation(); void runAction(reopenClosedTab); return;
+  }
   if (key === 'f' && !event.shiftKey) { event.preventDefault(); event.stopPropagation(); findReplace.open(false, selectedSearchText()); return; }
   if (key === 'h' && !event.shiftKey) { event.preventDefault(); event.stopPropagation(); findReplace.open(true, selectedSearchText()); return; }
   if (!inPlainInput) {
+    if (isTurnIntoShortcut(event) && !inPreview && !editor.sourceMode()) {
+      event.preventDefault();
+      event.stopPropagation();
+      editor.openTurnIntoMenu();
+      return;
+    }
     if (key === 'b' && !event.shiftKey) { event.preventDefault(); event.stopPropagation(); void runAction(() => formatDocument('bold')); return; }
     if (key === 'i' && !event.shiftKey) { event.preventDefault(); event.stopPropagation(); void runAction(() => formatDocument('italic')); return; }
+    if (key === 'u' && !event.shiftKey) { event.preventDefault(); event.stopPropagation(); void runAction(() => formatDocument('underline')); return; }
     if (key === 'k' && !event.shiftKey) { event.preventDefault(); event.stopPropagation(); void runAction(() => formatDocument('link')); return; }
     if (key === 'x' && event.shiftKey) { event.preventDefault(); event.stopPropagation(); void runAction(() => formatDocument('strike')); return; }
     if (key === 'e' && !event.shiftKey) { event.preventDefault(); event.stopPropagation(); void runAction(() => formatDocument('inlineCode')); return; }
-    if (key === 'd' && !event.shiftKey) { event.preventDefault(); event.stopPropagation(); if (editor.duplicateCurrent()) capture(); return; }
+    if (key === 'd' && !event.shiftKey) { event.preventDefault(); event.stopPropagation(); event.stopImmediatePropagation(); if (editor.duplicateCurrent()) capture(); return; }
     if (!editor.sourceMode() && !inPreview) {
       if (key === 'z' || (key === 'y' && !event.shiftKey)) {
         event.preventDefault();
@@ -1424,10 +1957,10 @@ function keyboardShortcut(event) {
   }
   if (key === 'p' && event.shiftKey) { event.preventDefault(); event.stopPropagation(); toggleBBCodePreview(); return; }
   if (key === 'e' && event.shiftKey) { event.preventDefault(); event.stopPropagation(); folderBrowser?.toggle(); return; }
-  const action = key === 'n' ? () => { capture(); store.add(); showDocument(); return persist(); }
+  const action = key === 'n' ? newDocument
     : key === 'o' ? () => elements.open.click()
     : key === 's' ? () => saveDocument(store.active, event.shiftKey)
-    : key === 'w' ? () => closeTab(store.active)
+    : key === 'w' ? () => store.active.pinned ? undefined : closeTab(store.active)
     : key === 'c' && event.shiftKey ? () => copySource() : null;
   if (action) { event.preventDefault(); event.stopPropagation(); void runAction(action); }
 }
@@ -1484,6 +2017,7 @@ async function importDocument(snapshot) {
     if (choice !== 'import') return false;
   }
   capture();
+  await finishEditingBlock();
   const documentRecord = store.add(result.markdown);
   documentRecord.importedFrom = snapshot.path || null;
   const originalName = snapshot.path?.split(/[\\/]/).at(-1) || snapshot.name || 'Recovered';
@@ -1576,6 +2110,13 @@ async function formatDocument(command, value) {
 }
 
 async function initialize() {
+  fileLinkIndex = new FileLinkIndex(backend, () => ({
+    folderRoot: store.folderBrowser.rootPath,
+    rootLocked: store.folderBrowser.rootLocked,
+    activePath: store.active?.path || null,
+    linkSearch: store.preferences.linkSearch,
+    openDocs: store.documents.filter(documentRecord => documentRecord.open && documentRecord.path),
+  }));
   const chooseAndApplyColor = async () => {
     capture();
     const bookmark = editor.selectionBookmark();
@@ -1587,7 +2128,7 @@ async function initialize() {
     elements['visual-editor'],
     elements['markdown-source'],
     capture,
-    renderFormatting,
+    () => { renderFormatting(); queueEditingBlockUpdate(); },
     (command, value) => {
       if (command === 'color') return runAction(() => applyColor(store.preferences.lastColor));
       if (command === 'setColor') return runAction(() => applyColor(value));
@@ -1597,7 +2138,14 @@ async function initialize() {
       return runAction(() => formatDocument(command));
     },
     {
-      onOpenUrl: href => runAction(() => invoke('open_external_url', { url: href })),
+      onOpenUrl: href => runAction(async () => {
+        if (/^(?:https?:\/\/|mailto:)/i.test(href || '')) await invoke('open_external_url', { url: href });
+        else await openLinkedTarget(href, { isWiki: false });
+      }),
+      onOpenLocalLink: (target, options) => runAction(() => openLinkedTarget(target, options)),
+      onRevealLocalLink: (target, options) => runAction(() => revealLinkedTarget(target, options)),
+      searchLinkFiles: (query, options) => (fileLinkIndex ? fileLinkIndex.search(query, options) : Promise.resolve([])),
+      getFolderRoot: () => store.folderBrowser.rootPath,
       onEditLink: () => runAction(() => formatDocument('link')),
       onEditImage: target => runAction(() => openImageDialog(target)),
       onInsertImage: () => runAction(() => openImageDialog()),
@@ -1607,14 +2155,22 @@ async function initialize() {
       setPropertiesCollapsed: collapsed => {
         if (store.propertiesPanel.behavior === 'remember') void runAction(() => updatePropertiesPanel({ collapsed }));
       },
+      getGlobalBBCodeTarget: () => normalizeBBCodeTarget(store.bbcodeTarget),
+      isLintEnabled: () => Boolean(store.lint.enabled),
       onError: error => { globalError = errorMessage(error); render(); },
     },
   );
-  findReplace = new FindReplaceController(elements, () => editor, () => { capture(); render(); });
+  findReplace = new FindReplaceController(elements, () => editor, () => { capture(); render(); }, {
+    onCheatSheetSavedChange: saved => {
+      store.preferences.findRegexSheet = saved;
+      void persist().catch(() => {});
+    },
+  });
   diffDialog = new DiffDialog(elements);
   documentOutline = new DocumentOutline(elements, () => editor, mode => { void runAction(() => setOutlineMode(mode)); });
   lintController = new LintController({ createWorker: createLintWorker, config: presetConfigSync('app'), onResult: handleLintResult });
   bbcodeController = new LintController({ createWorker: createBBCodeWorker, config: { target: 'nexus', path: null }, onResult: handleBBCodeResult, largeFileBytes: BBCODE_WARNINGS_MAX_KB * 1024 });
+  elements['shortcuts-help'].onclick = () => runAction(() => openShortcutsHelp());
   elements['settings-open'].onclick = () => runAction(() => openSettings());
   lintPanel = new LintPanel(elements, {
     getEditor: () => editor,
@@ -1627,23 +2183,84 @@ async function initialize() {
     onFixAll: () => { void runAction(fixAllLintProblems); },
     onFolderAudit: () => { void runFolderAudit(); },
     onBBCodeFileToggle: enabled => { void runAction(() => setBBCodeWarningsForFile(enabled)); },
+    onDisableRule: code => runAction(() => disableLintRuleForFile(code)),
   });
   folderBrowser = new FolderBrowser(elements, backend, {
     getState: () => store.folderBrowser,
     persistState: () => persist(),
     getOpenDocuments: () => ({
       activePath: store.active?.path || null,
-      openPaths: store.documents.filter(documentRecord => documentRecord.open && documentRecord.path).map(documentRecord => documentRecord.path),
+      openPaths: store.documents
+        .filter(documentRecord => documentRecord.open && documentRecord.path)
+        .flatMap(documentRecord => [documentRecord.path, documentRecord.canonicalPath].filter(Boolean)),
     }),
-    onOpenFile: (path, options) => runAction(() => openPaths([path], options).then(() => { editor.focus(); })),
+    onOpenFile: (path, options) => runAction(async () => {
+      const previous = store.active;
+      const info = await backend.pathInfo(path).catch(() => null);
+      const resolvedPath = info?.exists && info.path ? info.path : path;
+      const existing = findOpenDocument(resolvedPath, {
+        canonicalPath: info?.canonicalPath,
+        includeImported: !options?.explicitReimport,
+      });
+      if (existing) {
+        await activate(existing.id);
+        editor.focus();
+        return;
+      }
+      await openPaths([resolvedPath], options);
+      const opened = store.active;
+      if (options?.replaceCurrent && previous?.open && !previous.pinned && opened !== previous) {
+        await reorderTab(opened, previous, false);
+        await closeTab(previous);
+      }
+      editor.focus();
+    }),
     onBrowseFolder: () => open({ directory: true, multiple: false }),
+    beforeMove: async (path, isDir) => {
+      capture();
+      const from = pathKey(path);
+      for (const record of store.documents) {
+        const key = pathKey(record.path);
+        if (key === from || (isDir && key?.startsWith(from + '\\'))) await store.flush(record);
+      }
+    },
     onRenamed: (oldPath, newPath, isDir) => {
       store.renameDocumentPath(oldPath, newPath, isDir);
+      for (const entry of closedTabs) entry.path = relocatedPath(entry.path, oldPath, newPath, isDir);
+      editor.path = store.active?.path;
+      fileLinkIndex?.invalidate();
+      if (store.lint.enabled) void refreshLintConfig({ recheck: true });
       render();
       void persist();
     },
   });
   document.addEventListener('keydown', keyboardShortcut, true);
+  document.addEventListener('paste', event => {
+    if (!plainPastePending) return;
+    clearPlainPastePending();
+    const target = event.target instanceof Element ? event.target : null;
+    const inPlainInput = Boolean(target && (
+      elements['find-bar'].contains(target)
+      || target.matches('input, select')
+      || (target.matches('textarea') && target !== elements['markdown-source'])
+      || target.closest('.properties-panel, .properties-menu')
+    ));
+    if (anyDialogOpen() || inPlainInput || (target && elements['bbcode-preview-pane'].contains(target)) || editor.readonly) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const text = event.clipboardData?.getData('text/plain') || '';
+    if (text && editor.pastePlainText(text)) capture();
+  }, true);
+    installReorderDrag(elements.tabs, '.tab-group', (source, row, event, rect = row.getBoundingClientRect()) => {
+      if (source.dataset.pinned !== row.dataset.pinned) return null;
+      return { row, position: event.clientX < rect.left + rect.width / 2 ? 'left' : 'right' };
+    }, (source, target) => {
+      const tabFor = row => store.documents.find(record => record.id === row.dataset.tabId);
+      void runAction(() => reorderTab(tabFor(source), tabFor(target.row), target.position === 'right'));
+    }, {
+      axis: 'x',
+      sameGroup: (source, row) => source.dataset.pinned === row.dataset.pinned,
+    });
   installContextMenuGuard(document);
   elements['find-toggle'].onclick = () => findReplace.isOpen() ? findReplace.close() : findReplace.open(false, selectedSearchText());
   elements['preview-bbcode'].onclick = () => toggleBBCodePreview();
@@ -1708,7 +2325,9 @@ async function initialize() {
     scroller.addEventListener('scroll', syncScrollFromEditor);
   }
   elements['bbcode-preview-output'].addEventListener('scroll', syncScrollFromPreview);
-  elements.new.onclick = () => runAction(async () => { capture(); store.add(); showDocument(); await persist(); editor.focus(); });
+  elements.new.onclick = () => runAction(newDocument);
+  document.addEventListener('focusin', queueEditingBlockUpdate);
+  elements['markdown-source'].addEventListener('selectionchange', queueEditingBlockUpdate);
   elements.open.onclick = () => runAction(async () => {
     const paths = await open({ multiple: true, filters: [{ name: 'Editor Documents', extensions: ['mdbbcode', 'md', 'markdown', 'txt'] }] });
     if (paths) await openPaths(Array.isArray(paths) ? paths : [paths]);
@@ -1727,7 +2346,6 @@ async function initialize() {
     await persist();
     render();
   });
-  elements['document-target'].onchange = () => runAction(() => { editor.setTarget(elements['document-target'].value); render(); });
   elements.export.onclick = () => runAction(exportBBCode);
   const tableButton = document.querySelector('[data-format="table"]');
   let tableBookmark = null;
@@ -1795,6 +2413,8 @@ async function initialize() {
   await listen('open-files', () => { if (startupComplete) void runAction(async () => openPaths(await invoke('take_pending_paths'))); });
   runtimeInfo = await backend.runtimeInfo().catch(() => runtimeInfo);
   await store.restore();
+  editor.setLigaturesMode(normalizeLigaturesMode(store.preferences.ligatures));
+  findReplace.setSavedCheatSheetOpen(Boolean(store.preferences.findRegexSheet));
   documentOutline.setMode(store.outlineMode, false);
   lintPanel.setTab(store.rightPanelTab, false);
   applyLintEnabled();
@@ -1813,6 +2433,7 @@ async function initialize() {
   const handleWindowActivated = () => {
     if (!startupComplete || closingWindow || anyDialogOpen()) return;
     runExternalCheck();
+    fileLinkIndex?.invalidate();
     folderBrowser?.refreshOnWindowFocus();
     if (store.lint.enabled) void refreshLintConfig({ recheck: true });
   };

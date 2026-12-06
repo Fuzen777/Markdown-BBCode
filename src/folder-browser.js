@@ -1,14 +1,19 @@
 // ==> Section 1 - Left Folder Browser Controller <==
 import { setButtonIcon, createIcon } from './icons.js';
 import { openPopupMenu } from './popup-menu.js';
+import { installReorderDrag } from './reorder-drag.js';
 import {
   normalizeFolderPath,
   folderPathKey,
+  relocatedPath,
   parentDirectory,
   folderLabel,
   pathBreadcrumbs,
   isPathInsideRoot,
   joinPath,
+  fileTypeForEntry,
+  fileIconName,
+  displayFileName,
   validateFileName,
   validateFolderName,
   addRecentFolder,
@@ -59,6 +64,22 @@ export class FolderBrowser {
 
     this.setupIcons();
     this.bindEvents();
+    installReorderDrag(this.treeContainer, '.folder-tree-row[data-is-dir]', (source, row, event, rect = row.getBoundingClientRect()) => {
+      const fraction = (event.clientY - rect.top) / rect.height;
+      const inside = row.dataset.isDir === 'true' && fraction >= 0.25 && fraction <= 0.75;
+      const parent = inside ? row.dataset.path : parentDirectory(row.dataset.path);
+      if (!parent || (source.dataset.isDir === 'true' && isPathInsideRoot(parent, source.dataset.path))) return null;
+      return { row, parent, position: inside ? 'inside' : fraction < 0.5 ? 'before' : 'after' };
+    }, (source, target) => {
+      if (this.moving) return;
+      this.moving = true;
+      this.moveEntry(source.dataset.path, source.dataset.isDir === 'true', target)
+        .catch(error => this.showNotice(error?.message || 'Move failed.')).finally(() => { this.moving = false; });
+    }, {
+      axis: 'y',
+      sameGroup: (source, row) => folderPathKey(parentDirectory(source.dataset.path)) === folderPathKey(parentDirectory(row.dataset.path)),
+      isChildRow: (parent, row) => parent.dataset.isDir === 'true' && isPathInsideRoot(row.dataset.path, parent.dataset.path),
+    });
   }
 
   state() {
@@ -280,6 +301,50 @@ export class FolderBrowser {
     await this.openFolder(parent, { lock: false, openSidebar: true });
     this.selectedPath = activePath;
     this.render();
+  }
+
+  async focusFolder(dirPath) {
+    const clean = normalizeFolderPath(dirPath);
+    if (!clean) return;
+    const state = this.state();
+    if (!state.open) this.setOpen(true, true);
+    if (!state.rootPath) {
+      await this.openFolder(parentDirectory(clean) || clean, { lock: false, openSidebar: true });
+    } else if (!isPathInsideRoot(clean, state.rootPath)) {
+      const nextRoot = state.rootLocked ? clean : (parentDirectory(clean) || clean);
+      await this.openFolder(nextRoot, { lock: Boolean(state.rootLocked), openSidebar: true });
+    }
+    if (isPathInsideRoot(clean, this.state().rootPath)) {
+      await this.expandAncestors(clean);
+      const key = folderPathKey(clean);
+      this.expandedPaths.add(key);
+      if (!this.listingCache.has(key)) await this.loadDirectory(clean, false);
+      this.selectedPath = clean;
+      this.render();
+      const row = [...this.treeContainer.querySelectorAll('.folder-tree-row[data-path]')]
+        .find(element => folderPathKey(element.dataset.path) === key);
+      row?.scrollIntoView?.({ block: 'nearest' });
+    }
+  }
+
+  async focusFile(filePath) {
+    const clean = normalizeFolderPath(filePath);
+    if (!clean) return;
+    const parent = parentDirectory(clean);
+    const state = this.state();
+    if (!state.open) this.setOpen(true, true);
+    if (!state.rootPath || !isPathInsideRoot(clean, state.rootPath)) {
+      if (parent) await this.openFolder(parent, { lock: false, openSidebar: true });
+    }
+    if (isPathInsideRoot(clean, this.state().rootPath)) {
+      if (parent) await this.expandAncestors(clean);
+      const key = folderPathKey(clean);
+      this.selectedPath = clean;
+      this.render();
+      const row = [...this.treeContainer.querySelectorAll('.folder-tree-row[data-path]')]
+        .find(element => folderPathKey(element.dataset.path) === key);
+      row?.scrollIntoView?.({ block: 'nearest' });
+    }
   }
 
   async onActiveFileChanged(filePath, { persist = true } = {}) {
@@ -712,12 +777,14 @@ export class FolderBrowser {
       const isOpen = openKeySet.has(rowKey);
       row.classList.toggle('active', isActive);
       row.classList.toggle('open', isOpen);
-      const existingDot = row.querySelector('.folder-open-dot');
-      if (isOpen && !existingDot && !row.querySelector('.folder-badge-import') && !row.classList.contains('folder-search-row')) {
+      const slot = row.querySelector('.folder-chevron, .folder-open-slot');
+      if (!slot) continue;
+      const existingDot = slot.querySelector('.folder-open-dot');
+      if (isOpen && !existingDot) {
         const dot = document.createElement('span');
         dot.className = 'folder-open-dot';
         dot.setAttribute('aria-hidden', 'true');
-        row.append(dot);
+        slot.replaceChildren(dot);
       } else if (!isOpen && existingDot) {
         existingDot.remove();
       }
@@ -781,20 +848,38 @@ export class FolderBrowser {
 
     for (const entry of this.searchResults) {
       const entryKey = folderPathKey(entry.path);
+      const isOpen = openKeySet.has(entryKey);
+      const fileType = fileTypeForEntry(entry);
       const row = document.createElement('div');
       row.className = 'folder-tree-row folder-search-row';
       row.setAttribute('role', 'treeitem');
       row.dataset.path = entry.path;
+      row.dataset.fileType = fileType;
       row.classList.toggle('active', activeKey === entryKey);
       row.classList.toggle('selected', folderPathKey(this.selectedPath) === entryKey);
-      row.classList.toggle('open', openKeySet.has(entryKey));
+      row.classList.toggle('open', isOpen);
 
-      row.append(createIcon('description'));
+      const slot = document.createElement('span');
+      slot.className = 'folder-open-slot';
+      slot.setAttribute('aria-hidden', 'true');
+      if (isOpen) {
+        const dot = document.createElement('span');
+        dot.className = 'folder-open-dot';
+        dot.setAttribute('aria-hidden', 'true');
+        slot.append(dot);
+      }
+      row.append(slot);
+
+      const icon = createIcon(fileIconName(entry));
+      icon.classList.add('folder-type-icon', `folder-type-${fileType}`);
+      row.append(icon);
+
       const meta = document.createElement('div');
       meta.className = 'folder-search-meta';
       const title = document.createElement('span');
       title.className = 'folder-entry-name';
-      title.textContent = entry.name;
+      title.textContent = displayFileName(entry.name, { isDir: false });
+      title.title = entry.path;
       const rel = document.createElement('span');
       rel.className = 'folder-search-rel';
       rel.textContent = normalizeFolderPath(entry.path).slice(rootPrefixLength);
@@ -806,10 +891,7 @@ export class FolderBrowser {
         badge.textContent = 'Import';
         row.append(badge);
       }
-      row.onclick = () => {
-        this.selectedPath = entry.path;
-        void this.callbacks.onOpenFile?.(entry.path, { forceImport: entry.kind === 'bbcode', knownKind: entry.kind });
-      };
+      this.bindRowOpen(row, entry);
       row.oncontextmenu = event => {
         event.preventDefault();
         this.selectedPath = entry.path;
@@ -831,36 +913,49 @@ export class FolderBrowser {
       this.treeContainer.append(this.buildInlineNewFileRow(dirPath, depth));
     }
 
-    for (const entry of listing.entries) {
+    for (const entry of this.orderedEntries(dirPath, listing.entries)) {
       const entryKey = folderPathKey(entry.path);
       if (this.inlineAction?.mode === 'rename' && folderPathKey(this.inlineAction.path) === entryKey) {
         this.treeContainer.append(this.buildInlineRenameRow(entry, depth));
         continue;
       }
 
+      const fileType = fileTypeForEntry(entry);
+      const isOpen = !entry.isDir && openKeySet.has(entryKey);
       const row = document.createElement('div');
       row.className = 'folder-tree-row';
       row.setAttribute('role', 'treeitem');
       row.dataset.path = entry.path;
       row.dataset.isDir = String(Boolean(entry.isDir));
+      row.dataset.fileType = fileType;
       row.style.paddingLeft = `${8 + depth * 14}px`;
 
       const isExpanded = Boolean(entry.isDir && this.expandedPaths.has(entryKey));
       if (entry.isDir) row.setAttribute('aria-expanded', String(isExpanded));
       row.classList.toggle('active', !entry.isDir && activeKey === entryKey);
       row.classList.toggle('selected', folderPathKey(this.selectedPath) === entryKey);
-      row.classList.toggle('open', !entry.isDir && openKeySet.has(entryKey));
+      row.classList.toggle('open', isOpen);
 
       const chevron = document.createElement('span');
       chevron.className = 'folder-chevron';
       chevron.setAttribute('aria-hidden', 'true');
-      chevron.textContent = entry.isDir ? (isExpanded ? '▾' : '▸') : '';
+      if (entry.isDir) {
+        chevron.textContent = isExpanded ? '▾' : '▸';
+      } else if (isOpen) {
+        const dot = document.createElement('span');
+        dot.className = 'folder-open-dot';
+        dot.setAttribute('aria-hidden', 'true');
+        chevron.append(dot);
+      }
       row.append(chevron);
-      row.append(createIcon(entry.isDir ? 'folder' : 'description'));
+
+      const icon = createIcon(fileIconName(entry, { expanded: isExpanded }));
+      icon.classList.add('folder-type-icon', `folder-type-${fileType}`);
+      row.append(icon);
 
       const label = document.createElement('span');
       label.className = 'folder-entry-name';
-      label.textContent = entry.name;
+      label.textContent = displayFileName(entry.name, { isDir: Boolean(entry.isDir) });
       label.title = entry.path;
       row.append(label);
 
@@ -869,18 +964,9 @@ export class FolderBrowser {
         badge.className = 'folder-badge-import';
         badge.textContent = 'Import';
         row.append(badge);
-      } else if (!entry.isDir && openKeySet.has(entryKey)) {
-        const dot = document.createElement('span');
-        dot.className = 'folder-open-dot';
-        dot.setAttribute('aria-hidden', 'true');
-        row.append(dot);
       }
 
-      row.onclick = () => {
-        this.selectedPath = entry.path;
-        if (entry.isDir) void this.toggleDirectory(entry.path);
-        else void this.callbacks.onOpenFile?.(entry.path, { forceImport: entry.kind === 'bbcode', knownKind: entry.kind });
-      };
+      this.bindRowOpen(row, entry);
       row.oncontextmenu = event => {
         event.preventDefault();
         this.selectedPath = entry.path;
@@ -893,6 +979,74 @@ export class FolderBrowser {
         this.renderDirectoryChildren(entry.path, depth + 1);
       }
     }
+  }
+
+  bindRowOpen(row, entry) {
+    const open = replaceCurrent => {
+      this.selectedPath = entry.path;
+      if (entry.isDir) void this.toggleDirectory(entry.path);
+      else void this.callbacks.onOpenFile?.(entry.path, { forceImport: entry.kind === 'bbcode', knownKind: entry.kind, replaceCurrent });
+    };
+    row.onclick = () => open(true);
+    if (!entry.isDir) {
+      row.onmousedown = event => { if (event.button === 1) event.preventDefault(); };
+      row.onauxclick = event => { if (event.button === 1) { event.preventDefault(); open(false); } };
+    }
+  }
+
+  orderedEntries(parent, entries) {
+    const order = this.state().manualOrder?.[folderPathKey(parent)];
+    if (!order) return entries;
+    const ranks = new Map(order.map((name, index) => [name, index]));
+    return [...entries].sort((a, b) => (ranks.get(a.name.toLowerCase()) ?? Infinity) - (ranks.get(b.name.toLowerCase()) ?? Infinity));
+  }
+
+  async moveEntry(path, isDir, { parent, position, row }) {
+    const state = this.state();
+    const parentKey = folderPathKey(parent);
+    const oldParent = folderPathKey(parentDirectory(path));
+    const name = folderLabel(path).toLowerCase();
+    const targetName = folderLabel(row.dataset.path).toLowerCase();
+    const orders = state.manualOrder ??= {};
+    const listing = this.listingCache.get(parentKey) || await this.backend.listDirectory(parent, state.showAllFolders);
+    const order = [...new Set([...(orders[parentKey] || []), ...listing.entries.map(entry => entry.name.toLowerCase())])].filter(item => item !== name);
+    const index = position === 'inside' ? order.length : order.indexOf(targetName);
+    if (index < 0) return;
+    order.splice(index + Number(position === 'after'), 0, name);
+    if (parentKey !== oldParent) {
+      if (isDir && isPathInsideRoot(parent, path)) return;
+      await this.callbacks.beforeMove?.(path, isDir);
+      const moved = await this.backend.renamePath(path, joinPath(parent, folderLabel(path)));
+      this.remapNavigatorPath(path, moved);
+      this.callbacks.onRenamed?.(path, moved, isDir);
+      this.selectedPath = moved;
+      this.expandedPaths.add(parentKey);
+    }
+    orders[parentKey] = order;
+    await this.saveState();
+    await this.refresh();
+  }
+
+  remapNavigatorPath(oldPath, newPath) {
+    const state = this.state();
+    const orders = state.manualOrder ??= {};
+    const remap = path => relocatedPath(path, oldPath, newPath, true);
+    for (const key of Object.keys(orders)) {
+      if (!isPathInsideRoot(key, oldPath)) continue;
+      const order = orders[key];
+      delete orders[key];
+      orders[folderPathKey(remap(key))] = order;
+    }
+    const parent = folderPathKey(parentDirectory(oldPath));
+    if (orders[parent]) {
+      const oldName = folderLabel(oldPath).toLowerCase();
+      orders[parent] = parent === folderPathKey(parentDirectory(newPath))
+        ? orders[parent].map(name => name === oldName ? folderLabel(newPath).toLowerCase() : name)
+        : orders[parent].filter(name => name !== oldName);
+    }
+    state.pinnedFolders = state.pinnedFolders.map(remap);
+    state.recentFolders = state.recentFolders.map(remap);
+    this.expandedPaths = new Set([...this.expandedPaths].map(path => folderPathKey(remap(path))));
   }
 
   async toggleDirectory(dirPath) {
@@ -936,7 +1090,7 @@ export class FolderBrowser {
 
   buildInlineNewFileRow(parentDir, depth) {
     return this.buildInlineInputRow({
-      iconName: 'description',
+      iconName: 'file_markdown',
       initialValue: '',
       placeholder: 'notes.md',
       ariaLabel: 'New File Name',
@@ -962,8 +1116,9 @@ export class FolderBrowser {
   }
 
   buildInlineRenameRow(entry, depth) {
+    const defaultExtension = entry.name.match(/\.(md|markdown|mdbbcode|txt)$/i)?.[0] || '.md';
     return this.buildInlineInputRow({
-      iconName: entry.isDir ? 'folder' : 'description',
+      iconName: fileIconName(entry),
       initialValue: entry.name,
       placeholder: entry.name,
       ariaLabel: `Rename ${entry.name}`,
@@ -976,11 +1131,12 @@ export class FolderBrowser {
         if (entry.isDir) {
           nextName = validateFolderName(trimmed);
         } else {
-          nextName = validateFileName(trimmed, '.md');
+          nextName = validateFileName(trimmed, defaultExtension);
         }
         const parentDir = parentDirectory(entry.path);
         const targetPath = joinPath(parentDir, nextName);
         const actualNewPath = await this.backend.renamePath(entry.path, targetPath);
+        this.remapNavigatorPath(entry.path, actualNewPath);
         this.inlineAction = null;
         this.clearNotice();
         this.callbacks.onRenamed?.(entry.path, actualNewPath, Boolean(entry.isDir));
@@ -1110,12 +1266,12 @@ export class FolderBrowser {
       addOption('edit', 'Rename', () => this.beginRename(entry));
     } else {
       addOption(
-        entry.kind === 'bbcode' ? 'file_open' : 'description',
+        entry.kind === 'bbcode' ? 'file_open' : fileIconName(entry),
         entry.kind === 'bbcode' ? 'Import BBCode' : 'Open',
         () => this.callbacks.onOpenFile?.(entry.path, { forceImport: entry.kind === 'bbcode', knownKind: entry.kind }),
       );
       if (entry.kind === 'txt') {
-        addOption('file_open', 'Import As BBCode', () => this.callbacks.onOpenFile?.(entry.path, { forceImport: true, knownKind: entry.kind }));
+        addOption('file_open', 'Import As BBCode', () => this.callbacks.onOpenFile?.(entry.path, { forceImport: true, knownKind: entry.kind, explicitReimport: true }));
       }
       addOption('add', 'New File In Folder', () => this.beginNewFile(parentDirectory(entry.path)));
       addOption('edit', 'Rename', () => this.beginRename(entry));
@@ -1125,7 +1281,7 @@ export class FolderBrowser {
       try { await this.backend.revealInExplorer(entry.path); }
       catch (error) { this.showNotice(error?.message || 'Could not reveal item.'); }
     });
-    addOption('content_copy', 'Copy Path', () => navigator.clipboard?.writeText(entry.path).catch(() => {}));
+    addOption('content_copy', 'Copy Path', () => navigator.clipboard?.writeText(normalizeFolderPath(entry.path)).catch(() => {}));
 
     this.contextMenu = openPopupMenu(clientX, clientY, items, { className: 'folder-context-menu' });
   }

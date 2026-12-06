@@ -104,6 +104,7 @@ export function importBBCode(source) {
       case 'h3': return block(`${'#'.repeat(Number(node.tag.slice(1)))} ${content().trim()}`);
       case 'b': return `**${content()}**`;
       case 'i': return `*${content()}*`;
+      case 'u': return `<u>${content()}</u>`;
       case 's':
       case 'strike': return `~~${content()}~~`;
       case 'spoiler': {

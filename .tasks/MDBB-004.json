@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-004",
+  "aliases": [],
+  "title": "Keep undo history across tab switches",
+  "description": "FEAT - harden the undo stack so it works better overall and survives a tab switch.",
+  "type": "feature",
+  "status": "pending",
+  "priority": 5,
+  "labels": [
+    "quick-win"
+  ],
+  "order": 2000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [],
+  "created_at": "2026-11-29T02:01:07Z",
+  "updated_at": "2026-11-29T02:01:07Z",
+  "closed_at": null
+}

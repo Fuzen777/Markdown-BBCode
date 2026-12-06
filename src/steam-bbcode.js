@@ -13,6 +13,7 @@ const CENTER_WARNING = 'Centered alignment has no Steam BBCode tag; alignment wa
 const ORDERED_START_WARNING = 'Steam ordered lists always start at 1.';
 // Shared with the Nexus exporter in src/markdown.js.
 export const RAW_HTML_WARNING = 'Raw HTML is exported as plain text.';
+export const WIKI_LINK_WARNING = 'Wiki backlinks have no BBCode target; their display text was exported as plain text.';
 
 // An inline HTML tag (src/markdown.js RawInlineHtml mark) exports as its literal text.
 export function isRawInlineHtml(node) {
@@ -20,6 +21,13 @@ export function isRawInlineHtml(node) {
 }
 export function withoutRawInlineHtml(node) {
   return isRawInlineHtml(node) ? { ...node, marks: node.marks.filter(mark => mark.type !== 'rawInlineHtml') } : node;
+}
+
+export function isWikiLink(node) {
+  return (node.marks || []).some(mark => mark.type === 'wikiLink');
+}
+export function withoutWikiLink(node) {
+  return isWikiLink(node) ? { ...node, marks: node.marks.filter(mark => mark.type !== 'wikiLink') } : node;
 }
 
 const FOOTNOTE_PATTERN = /\[\^[^\]]+\]/;
@@ -114,6 +122,7 @@ function openSteamMark(mark) {
   switch (mark.type) {
     case 'bold': return '[b]';
     case 'italic': return '[i]';
+    case 'underline': return '[u]';
     case 'strike': return '[strike]';
     case 'spoiler': return '[spoiler]';
     case 'code': return '[code]';
@@ -126,6 +135,7 @@ function closeSteamMark(mark) {
   switch (mark.type) {
     case 'bold': return '[/b]';
     case 'italic': return '[/i]';
+    case 'underline': return '[/u]';
     case 'strike': return '[/strike]';
     case 'spoiler': return '[/spoiler]';
     case 'code': return '[/code]';
@@ -170,7 +180,8 @@ function renderSteamInline(children, warnings) {
 
   for (const inlineChild of children || []) {
     if (isRawInlineHtml(inlineChild)) warnings.add(RAW_HTML_WARNING);
-    const child = withoutRawInlineHtml(inlineChild);
+    if (isWikiLink(inlineChild)) warnings.add(WIKI_LINK_WARNING);
+    const child = withoutWikiLink(withoutRawInlineHtml(inlineChild));
     if (child.type === 'text') {
       const targetMarks = filterSteamMarks(child.marks, warnings);
       const isCode = targetMarks.some(mark => mark.type === 'code');
@@ -220,6 +231,13 @@ function renderSteamInline(children, warnings) {
   return output;
 }
 
+function isTightCenteredHeading(node) {
+  let current = node;
+  if (current?.type !== 'centerBlock') return false;
+  while (current?.type === 'centerBlock') current = current.content?.at(-1);
+  return current?.type === 'heading' && Boolean(current?.attrs?.tightAfter);
+}
+
 // ==> Section 3 - Steam Block Conversion And Spacing <==
 export function steamSeparatorNewlines(previousNode, previousText, nextNode) {
   if (
@@ -228,7 +246,7 @@ export function steamSeparatorNewlines(previousNode, previousText, nextNode) {
   ) {
     return 0;
   }
-  if (previousNode?.type === 'heading' || isListBlock(previousNode) || isListBlock(nextNode)) {
+  if (previousNode?.type === 'heading' || isTightCenteredHeading(previousNode) || isListBlock(previousNode) || isListBlock(nextNode)) {
     return 1;
   }
   void nextNode;
@@ -311,6 +329,25 @@ function steamBlockNode(node, warnings, allowEmbed = true) {
       return `[code]${escapeSteamBbcode(text)}[/code]`;
     }
     case 'blockquote': return `[quote]${joinSteamBlocks(node.content, warnings, allowEmbed)}[/quote]`;
+    case 'toggleBlock': {
+      const children = node.content || [];
+      const summaryNode = children[0]?.type === 'toggleSummary' ? children[0] : null;
+      const bodyNodes = summaryNode ? children.slice(1) : children;
+      const summary = summaryNode ? renderSteamInline(summaryNode.content || [], warnings) : '';
+      const sourceLevel = Number(summaryNode?.attrs?.headingLevel) || 0;
+      const body = joinSteamBlocks(bodyNodes, warnings, allowEmbed);
+      let formattedSummary = '';
+      if (summary) {
+        if (sourceLevel > 0) {
+          const level = Math.min(sourceLevel, 3);
+          if (sourceLevel > 3) warnings.add(HEADING_DOWNGRADE_WARNING);
+          formattedSummary = `[h${level}]${summary}[/h${level}]`;
+        } else {
+          formattedSummary = `[b]${summary}[/b]`;
+        }
+      }
+      return `[spoiler]${formattedSummary ? `${formattedSummary}${body ? '\n' : ''}` : ''}${body}[/spoiler]`;
+    }
     case 'spoilerBlock': return `[spoiler]${joinSteamBlocks(node.content, warnings, allowEmbed)}[/spoiler]`;
     case 'centerBlock': {
       warnings.add(CENTER_WARNING);

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-017",
+  "aliases": [],
+  "title": "Fix Enter inserting a literal &nbsp; block in lists",
+  "description": "In a list, enter sometimes creates a new block with \"&amp;nbsp;\" as its text. Couldn’t isolate a cause, but it’s only happening since recently.",
+  "type": "bug",
+  "status": "pending",
+  "priority": 5,
+  "labels": [
+    "quick-win"
+  ],
+  "order": 14000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [],
+  "created_at": "2026-11-29T02:01:26Z",
+  "updated_at": "2026-11-29T02:01:26Z",
+  "closed_at": null
+}

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-020",
+  "aliases": [],
+  "title": "Support moving blocks into and past callouts with keyboard shortcuts",
+  "description": "BUG - Alt Up/Down moves a block that was outside a callout past the callout instead of inside the callout. This behavior is desirable though, but should be on a secondary keybind, something like Shift + Alt Up/Down.",
+  "type": "bug",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "quick-win"
+  ],
+  "order": 625.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [],
+  "created_at": "2026-11-29T02:01:30Z",
+  "updated_at": "2026-11-29T07:53:36Z",
+  "closed_at": "2026-11-29T07:53:36Z"
+}

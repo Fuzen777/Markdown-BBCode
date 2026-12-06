@@ -1,7 +1,7 @@
 // ==> Section 1 - Markdown Persistence Tests <==
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DocumentStore, pathKey, outputPath, normalizeViewportWidth, normalizeBBCodeTarget, normalizeOutlineMode } from '../src/documents.js';
+import { DocumentStore, pathKey, outputPath, normalizeViewportWidth, normalizeBBCodeTarget, normalizeOutlineMode, normalizeTabCloseButton } from '../src/documents.js';
 import { backendFixture } from './backend.js';
 
 test('opening and saving preserve untouched Markdown without creating an export', async () => {
@@ -344,4 +344,31 @@ test('externally deleted files surface missing errors across checkExternal, flus
   assert.equal(restored.active.error?.kind, 'missing');
   assert.equal(restored.active.content, 'Unsaved local edit');
   assert.equal(restored.active.savedContent, 'Original content');
+});
+
+test('tabCloseButton preference normalizes, persists, and falls back safely', async () => {
+  assert.equal(normalizeTabCloseButton(undefined), 'hover');
+  assert.equal(normalizeTabCloseButton('always'), 'hover');
+  assert.equal(normalizeTabCloseButton('off'), 'off');
+
+  const backend = backendFixture();
+  const store = new DocumentStore(backend);
+  assert.equal(store.preferences.tabCloseButton, 'hover');
+
+  store.preferences.tabCloseButton = normalizeTabCloseButton('off');
+  await store.persist();
+  const saved = await backend.loadSession();
+  assert.equal(saved.preferences.tabCloseButton, 'off');
+
+  const restored = new DocumentStore(backend);
+  await restored.restore();
+  assert.equal(restored.preferences.tabCloseButton, 'off');
+
+  await backend.saveSession({
+    ...saved,
+    preferences: { ...saved.preferences, tabCloseButton: 'invalid' },
+  });
+  const fallbackStore = new DocumentStore(backend);
+  await fallbackStore.restore();
+  assert.equal(fallbackStore.preferences.tabCloseButton, 'hover');
 });

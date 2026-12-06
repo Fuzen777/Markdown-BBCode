@@ -8,13 +8,16 @@ import {
   pathBreadcrumbs,
   isPathInsideRoot,
   joinPath,
+  fileTypeForEntry,
+  fileIconName,
+  displayFileName,
   validateFileName,
   detectTextFormat,
   addRecentFolder,
   togglePinnedFolder,
   folderBrowserState,
 } from '../src/folder-browser-model.js';
-import { DocumentStore, outputPath } from '../src/documents.js';
+import { DocumentStore, outputPath, pathKey } from '../src/documents.js';
 import { backendFixture } from './backend.js';
 
 test('detectTextFormat distinguishes BBCode from Markdown and plain text safely', () => {
@@ -82,6 +85,7 @@ test('recent folders, pinned folders and DocumentStore folderBrowser state persi
     open: false,
     width: 420,
     pinnedFolders: [],
+    manualOrder: {},
     recentFolders: [],
     rootPath: 'C:\\Mods',
     rootLocked: true,
@@ -120,4 +124,50 @@ test('DocumentStore.open accepts extensionless symlink paths when knownKind is m
   assert.equal(txtDoc.content, 'Plain text notes');
   await assert.rejects(() => store.open('C:\\Mods\\README'), /Markdown or text document/);
   await assert.rejects(() => store.open('C:\\Mods\\archive.zip', { knownKind: 'bbcode' }), /Markdown or text document/);
+});
+
+test('fileTypeForEntry, fileIconName and displayFileName distinguish handled types and hide extensions', () => {
+  assert.equal(fileTypeForEntry({ isDir: true, name: 'ModA' }), 'folder');
+  assert.equal(fileTypeForEntry({ isDir: false, name: 'Guide.md', kind: 'markdown' }), 'markdown');
+  assert.equal(fileTypeForEntry({ isDir: false, name: 'Guide.markdown', kind: 'markdown' }), 'markdown');
+  assert.equal(fileTypeForEntry({ isDir: false, name: 'Mod Page.mdbbcode', kind: 'markdown' }), 'mdbbcode');
+  assert.equal(fileTypeForEntry({ isDir: false, name: 'Readme.txt', kind: 'txt' }), 'txt');
+  assert.equal(fileTypeForEntry({ isDir: false, name: 'Export.bbcode', kind: 'bbcode' }), 'bbcode');
+
+  assert.equal(fileIconName({ isDir: true, name: 'ModA' }, { expanded: false }), 'folder');
+  assert.equal(fileIconName({ isDir: true, name: 'ModA' }, { expanded: true }), 'folder_open');
+  assert.equal(fileIconName({ isDir: false, name: 'Guide.md', kind: 'markdown' }), 'file_markdown');
+  assert.equal(fileIconName({ isDir: false, name: 'Page.mdbbcode', kind: 'markdown' }), 'file_mdbbcode');
+  assert.equal(fileIconName({ isDir: false, name: 'Notes.txt', kind: 'txt' }), 'file_text');
+  assert.equal(fileIconName({ isDir: false, name: 'Old.bbcode', kind: 'bbcode' }), 'file_bbcode');
+
+  assert.equal(displayFileName('Guide.md'), 'Guide');
+  assert.equal(displayFileName('Guide.markdown'), 'Guide');
+  assert.equal(displayFileName('Auto Doors.mdbbcode'), 'Auto Doors');
+  assert.equal(displayFileName('README.TXT'), 'README');
+  assert.equal(displayFileName('legacy.bbcode'), 'legacy');
+  assert.equal(displayFileName('Folder.md', { isDir: true }), 'Folder.md');
+  assert.equal(displayFileName('.md'), '.md');
+});
+
+test('pathKey and DocumentStore.open deduplicate slash, UNC and canonical symlink paths', async () => {
+  assert.equal(pathKey('\\\\?\\C:/Mods/Guide.md/'), 'c:\\mods\\guide.md');
+  assert.equal(pathKey('\\\\?\\UNC\\Server\\Share\\Guide.md'), '\\\\server\\share\\guide.md');
+  const canonicalFiles = {
+    'c:\\mods\\target.md': { path: 'C:\\Mods\\target.md', canonicalPath: 'C:\\Mods\\target.md', content: '# Target', revision: '1' },
+    'c:\\mods\\alias.md': { path: 'C:\\Mods\\alias.md', canonicalPath: 'C:\\Mods\\target.md', content: '# Target', revision: '1' },
+  };
+  const canonicalBackend = {
+    async readFile(target) {
+      const hit = canonicalFiles[pathKey(target)];
+      if (!hit) throw new Error('missing');
+      return { ...hit };
+    },
+    async saveSession() {},
+  };
+  const store = new DocumentStore(canonicalBackend);
+  const first = await store.open('C:\\Mods\\target.md');
+  const second = await store.open('C:\\Mods\\alias.md');
+  assert.equal(first.id, second.id);
+  assert.equal(store.documents.length, 1);
 });

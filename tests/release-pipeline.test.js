@@ -187,9 +187,9 @@ test('closeRunningProcessesGracefully handles idle, standard hot-swap, and eleva
     }),
     /Running elevated Markdown BBCode instance \(PID 68600\).*administrator approval, which was declined.*Close Markdown BBCode manually and retry/,
   );
-  assert.equal(gracefulCalls, 1);
+  assert.equal(gracefulCalls, 0);
   assert.deepEqual(closedMainPids, []);
-  assert.deepEqual(elevatedRequests, [[[68600], exeSource, 10_000]]);
+  assert.deepEqual(elevatedRequests, [[[68600], join(targetDir, 'Markdown BBCode.exe'), 10_000]]);
 
   // Elevated instance closed by the elevated helper after one UAC prompt.
   let helperDone = false;
@@ -238,14 +238,16 @@ test('closeRunningProcessesGracefully handles idle, standard hot-swap, and eleva
     requestCloseMainWindow: async pid => { closedMainPids.push(pid); },
   });
   assert.equal(elevatedExited, true);
-  assert.equal(gracefulCalls, 1);
+  assert.equal(gracefulCalls, 0);
   assert.deepEqual(closedMainPids, []);
 });
 
 test('the elevated close script sends --graceful-close, then WM_CLOSE, and reports whether the PIDs exited', () => {
   const script = elevatedCloseScript("D:\\Apps\\It's\\Markdown BBCode.exe", [68600, 'x', 4], 10_000, 3000);
   assert.match(script, /\$ids = @\(68600,4\)/);
-  assert.match(script, /Start-Process -FilePath 'D:\\Apps\\It''s\\Markdown BBCode\.exe' -ArgumentList '--graceful-close'/);
+  assert.match(script, /Split-Path -LiteralPath 'D:\\Apps\\It''s\\Markdown BBCode\.exe'/);
+  assert.match(script, /Where-Object \{ \$_\.Path -in \$paths \}/);
+  assert.match(script, /Start-Process -FilePath \$targets\[0\]\.Path -ArgumentList '--graceful-close'/);
   assert.match(script, /CloseMainWindow\(\)/);
   assert.match(script, /-lt 10000/);
   assert.match(script, /-ge 3000/);

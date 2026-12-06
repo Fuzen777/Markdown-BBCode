@@ -1,8 +1,9 @@
 // ==> Section 1 - Portable Distribution And Live Hot-Swap <==
-import { cp, mkdir, open, writeFile, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, open, writeFile, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 
 const execFileAsync = promisify(execFile);
@@ -63,7 +64,7 @@ export async function isFileLockedForWrite(filePath) {
 
 /** Splits queried Windows process rows into path-matched PIDs and path-hidden elevated lock PIDs. */
 export function classifyTargetProcesses(rows, targetDir, lockedExeNames = new Set()) {
-  const prefix = resolve(targetDir).toLowerCase() + '\\';
+  const targetPaths = new Set(TARGET_EXE_NAMES.map(name => resolve(targetDir, name).toLowerCase()));
   const lockedSet = new Set(Array.from(lockedExeNames, name => String(name).trim().toLowerCase()));
   const matchedPids = new Set();
   const elevatedPids = new Set();
@@ -74,7 +75,7 @@ export function classifyTargetProcesses(rows, targetDir, lockedExeNames = new Se
 
     const exePath = String(row?.ExecutablePath || '').trim();
     if (exePath) {
-      if (exePath.toLowerCase().startsWith(prefix)) {
+      if (targetPaths.has(exePath.toLowerCase())) {
         matchedPids.add(pid);
       }
       continue;
@@ -170,14 +171,18 @@ export function elevatedCloseScript(exePath, pids, timeoutMs = 10_000, closeMain
   const pidList = pids.map(pid => Number(pid)).filter(Number.isInteger).join(',');
   return [
     `$ids = @(${pidList})`,
+    `$folder = Split-Path -LiteralPath ${quotedExe}`,
+    `$paths = @((Join-Path $folder 'Markdown BBCode.exe'), (Join-Path $folder 'BBCode Editor.exe'))`,
+    `$targets = @(Get-Process -Id $ids -ErrorAction SilentlyContinue | Where-Object { $_.Path -in $paths })`,
+    `if (-not $targets.Count) { exit 0 }`,
     `$start = Get-Date`,
-    `try { Start-Process -FilePath ${quotedExe} -ArgumentList '--graceful-close' -WindowStyle Hidden } catch {}`,
+    `try { Start-Process -FilePath $targets[0].Path -ArgumentList '--graceful-close' -WindowStyle Hidden } catch {}`,
     `$closed = $false`,
     `while (((Get-Date) - $start).TotalMilliseconds -lt ${Number(timeoutMs)}) {`,
-    `  $alive = @($ids | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })`,
+    `  $alive = @($targets | Where-Object { -not $_.HasExited })`,
     `  if (-not $alive.Count) { exit 0 }`,
     `  if (-not $closed -and ((Get-Date) - $start).TotalMilliseconds -ge ${Number(closeMainWindowAfterMs)}) {`,
-    `    foreach ($id in $alive) { try { $null = (Get-Process -Id $id -ErrorAction Stop).CloseMainWindow() } catch {} }`,
+    `    foreach ($process in $alive) { try { $null = $process.CloseMainWindow() } catch {} }`,
     `    $closed = $true`,
     `  }`,
     `  Start-Sleep -Milliseconds 250`,
@@ -220,7 +225,7 @@ export async function closeRunningProcessesGracefully(targetDir, exeSource, opti
   const initial = await inspectProcesses(targetDir);
   if (!initial.matchedPids.length && !initial.elevatedPids.length) return false;
 
-  await requestGracefulClose(exeSource);
+  if (initial.matchedPids.length) await requestGracefulClose(exeSource);
   for (const pid of initial.matchedPids) {
     await requestCloseMainWindow(pid);
   }
@@ -239,7 +244,7 @@ export async function closeRunningProcessesGracefully(targetDir, exeSource, opti
     if (Date.now() >= deadline) {
       if (latest.elevatedPids.length && !elevatedRequested) {
         elevatedRequested = true;
-        const outcome = await requestElevatedClose(latest.elevatedPids, exeSource, timeoutMs);
+        const outcome = await requestElevatedClose(latest.elevatedPids, join(targetDir, TARGET_EXE_NAMES[0]), timeoutMs);
         if (outcome === 'declined') {
           throw new Error(
             `Running elevated Markdown BBCode instance (PID ${latest.elevatedPids.join(', ')}) is locking "${targetDir}". Closing it needs administrator approval, which was declined, so it was left running and nothing was replaced. Close Markdown BBCode manually and retry.`,
@@ -289,6 +294,18 @@ export async function swapStagedExecutable(targetDir, { attempts = 30, delayMs =
   }
 }
 
+async function renameForPublish(source, destination) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await rename(source, destination);
+      return;
+    } catch (error) {
+      if (attempt >= 30 || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error;
+      await new Promise(resolveWait => setTimeout(resolveWait, 500));
+    }
+  }
+}
+
 async function createZipFromStaging(stagingDir, outputZipPath) {
   const absOut = resolve(outputZipPath);
   await mkdir(dirname(absOut), { recursive: true });
@@ -317,28 +334,56 @@ export async function runPackage(argv = process.argv.slice(2)) {
     return;
   }
 
-  const targetDir = process.env.PORTABLE_TARGET_DIR || 'D:\\Apps\\Markdown BBCode';
+  const targetDir = process.env.PORTABLE_TARGET_DIR || 'D:\\Apps\\Fuzen\\Markdown BBCode';
   const relaunch = !argv.includes('--no-relaunch');
   const destExe = join(targetDir, 'Markdown BBCode.exe');
-  await stageNewExecutable(targetDir, exeSource);
-  let wasRunning;
+  await mkdir(targetDir, { recursive: true });
+  const lockPath = join(targetDir, '.portable-publish.lock');
+  const lock = await open(lockPath, 'wx');
+  let stagingDir;
+  let keepRecovery = false;
   try {
-    wasRunning = await closeRunningProcessesGracefully(targetDir, exeSource);
-  } catch (error) {
-    // Nothing was closed or replaced: drop the staged copy and leave the running app alone.
-    await rm(join(targetDir, 'Markdown BBCode.exe.new'), { force: true }).catch(() => {});
-    throw error;
+    stagingDir = await mkdtemp(join(targetDir, '.portable-stage-'));
+    await stagePortableFiles({ destinationDir: stagingDir, exeSource });
+    const backup = join(stagingDir, 'previous');
+    await mkdir(backup);
+    const saved = [];
+    const installed = [];
+    const wasRunning = await closeRunningProcessesGracefully(targetDir, exeSource);
+    try {
+      for (const name of ['licenses', 'README.md', 'Portable.txt', 'BBCode Editor.exe', 'Markdown BBCode.exe']) {
+        const live = join(targetDir, name);
+        try {
+          await renameForPublish(live, join(backup, name));
+          saved.push(name);
+        } catch (error) {
+          if (error.code !== 'ENOENT') throw error;
+        }
+        if (name !== 'BBCode Editor.exe') {
+          await renameForPublish(join(stagingDir, name), live);
+          installed.push(name);
+        }
+      }
+    } catch (error) {
+      keepRecovery = true;
+      for (const name of installed.reverse()) await renameForPublish(join(targetDir, name), join(stagingDir, name));
+      for (const name of saved.reverse()) await renameForPublish(join(backup, name), join(targetDir, name));
+      keepRecovery = false;
+      if (wasRunning && relaunch) await launchDetached(destExe);
+      throw error;
+    }
+  } finally {
+    try {
+      if (keepRecovery) console.error(`Recovery files remain in ${stagingDir}`);
+      else if (stagingDir) await rm(stagingDir, { recursive: true, force: true });
+    } finally {
+      await lock.close();
+      await rm(lockPath, { force: true });
+    }
   }
-  try {
-    await swapStagedExecutable(targetDir);
-  } catch (error) {
-    if (wasRunning && relaunch) launchDetached(destExe);
-    throw error;
-  }
-  await stagePortableFiles({ destinationDir: targetDir, exeSource, exeAlreadySwapped: true });
-  if (wasRunning && relaunch) {
-    launchDetached(destExe);
-    console.log(`Portable app updated and relaunched: ${destExe}`);
+  if (relaunch) {
+    await launchDetached(destExe);
+    console.log(`Portable app published and launched: ${destExe}`);
   } else {
     console.log(`Portable app ready: ${destExe}`);
   }
@@ -347,9 +392,12 @@ export async function runPackage(argv = process.argv.slice(2)) {
 // Started from this (non-elevated) script, so the relaunched app runs non-elevated.
 function launchDetached(exePath) {
   const child = spawn(exePath, [], { cwd: dirname(exePath), detached: true, stdio: 'ignore', windowsHide: false });
-  child.unref();
+  return new Promise((resolveLaunch, reject) => {
+    child.once('error', reject);
+    child.once('spawn', () => { child.unref(); resolveLaunch(); });
+  });
 }
 
-if (import.meta.url === new URL(`file:///${process.argv[1]?.replaceAll('\\', '/')}`).href) {
+if (import.meta.url === (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href)) {
   await runPackage();
 }

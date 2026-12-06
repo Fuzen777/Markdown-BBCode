@@ -4,6 +4,10 @@
 // happens, then re-serializes through the YAML Document API so comments, key order, quoting and
 // untouched collection styles survive while edited values come out in one clean block style.
 import { parseDocument, isMap, isSeq, isScalar, isAlias } from 'yaml';
+import { LINT_DISABLE_KEY, normalizeLintDisableList } from '../document-format.js';
+
+export const BBCODE_FORMAT_KEY = 'bbcodeFormat';
+export { LINT_DISABLE_KEY };
 
 export const PROPERTY_TYPES = [
   { id: 'text', label: 'Text', icon: 'notes' },
@@ -187,6 +191,60 @@ export class FrontMatter {
     items.splice(Math.max(0, Math.min(toIndex, items.length)), 0, pair);
     this.touch();
     return true;
+  }
+
+  bbcodeFormatState(isMdbbcode = false) {
+    const pair = this.pair([BBCODE_FORMAT_KEY]);
+    const isLegacyDoc = isMdbbcode || this.pair(['format'])?.value?.value === 'mdbbcode';
+    const targetPair = !pair && isLegacyDoc ? this.pair(['target']) : null;
+    const activePair = pair || targetPair;
+    if (!activePair) return { value: null, unsupported: null, sourceKey: null };
+    const sourceKey = pair ? BBCODE_FORMAT_KEY : 'target';
+    const raw = activePair.value?.toJSON?.();
+    if (typeof raw === 'string') {
+      const normalized = raw.trim().toLowerCase();
+      if (normalized === 'nexus' || normalized === 'steam') return { value: normalized, unsupported: null, sourceKey };
+      if (normalized) return { value: null, unsupported: raw.trim(), sourceKey };
+    }
+    return { value: null, unsupported: raw == null ? 'Empty' : String(raw), sourceKey };
+  }
+
+  setBBCodeFormat(value, { isMdbbcode = false } = {}) {
+    const normalized = value === 'nexus' || value === 'steam' ? value : null;
+    const isLegacyDoc = isMdbbcode || this.pair(['format'])?.value?.value === 'mdbbcode';
+    if (normalized === null) {
+      this.remove([BBCODE_FORMAT_KEY]);
+      if (isLegacyDoc) this.remove(['target']);
+      return;
+    }
+    if (isLegacyDoc) this.remove(['target']);
+    if (this.hasKey([BBCODE_FORMAT_KEY])) {
+      this.setValue([BBCODE_FORMAT_KEY], normalized);
+    } else {
+      this.map([]).items.unshift(this.doc.createPair(BBCODE_FORMAT_KEY, normalized));
+      this.touch();
+    }
+  }
+
+  lintDisableRules() {
+    const pair = this.pair([LINT_DISABLE_KEY]);
+    return pair ? normalizeLintDisableList(pair.value?.toJSON?.()) : [];
+  }
+
+  setLintDisableRules(codes) {
+    const next = normalizeLintDisableList(codes);
+    if (!next.length) {
+      this.remove([LINT_DISABLE_KEY]);
+      return;
+    }
+    const listNode = this.doc.createNode(next);
+    listNode.flow = true;
+    if (this.hasKey([LINT_DISABLE_KEY])) {
+      this.pair([LINT_DISABLE_KEY]).value = listNode;
+    } else {
+      this.map([]).items.push(this.doc.createPair(LINT_DISABLE_KEY, listNode));
+    }
+    this.touch();
   }
 
   toYaml() { return this.doc.toString(STRING_OPTIONS); }

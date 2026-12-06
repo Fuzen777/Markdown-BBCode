@@ -6,7 +6,7 @@ import { Decoration as CodeDecoration, EditorView } from '@codemirror/view';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { segmentMarkdown } from '../markdown.js';
-import { locateProblems, hybridBlockSeverities, visualBlockSeverities, rangesInBlock, railPositions } from './lint-marker-model.js';
+import { locateProblems, hybridMarkerTargets, visualMarkerTargets, rangesInBlock, railPositions } from './lint-marker-model.js';
 
 const setLintRanges = StateEffect.define();
 const lintRangeField = StateField.define({
@@ -100,9 +100,27 @@ export class LintMarkers {
   renderHybrid(editor, located) {
     const view = editor?.mode === 'hybrid' ? editor.hybridView : null;
     for (const shell of this.elements['hybrid-editor'].querySelectorAll('.hybrid-block.lint-warning, .hybrid-block.lint-error')) shell.classList.remove('lint-warning', 'lint-error');
+    for (const element of this.elements['hybrid-editor'].querySelectorAll('.hybrid-preview .lint-block')) {
+      element.classList.remove('lint-block', 'lint-block-warning', 'lint-block-error');
+    }
     if (!view) return;
-    const marks = hybridBlockSeverities(view.blocks, located);
-    for (const [index, severity] of marks) view.host.children[index]?.classList.add(`lint-${severity}`);
+    const { blockMarks, itemMarks } = hybridMarkerTargets(view.blocks, located);
+    for (const [index, severity] of blockMarks) view.host.children[index]?.classList.add(`lint-${severity}`);
+    for (const [index, items] of itemMarks) {
+      const shell = view.host.children[index];
+      const listItems = shell?.querySelectorAll('.hybrid-preview li');
+      if (!listItems?.length) continue;
+      for (const [itemIndex, severity] of items) {
+        const li = listItems[itemIndex];
+        if (!li) continue;
+        let target = li;
+        if (li.querySelector('ul, ol')) {
+          const container = li.querySelector(':scope > div') || li;
+          target = [...container.children].find(child => !child.matches('ul, ol, label')) || li;
+        }
+        target.classList.add('lint-block', `lint-block-${severity}`);
+      }
+    }
     const code = view.code;
     if (!code) return;
     if (!this.attachedViews.has(code)) {
@@ -171,13 +189,43 @@ export class LintMarkers {
       this.attachedEditors.add(tiptap);
     }
     const doc = tiptap.state.doc;
-    const marks = located.length ? visualBlockSeverities(segmentMarkdown(body), located) : new Map();
+    const { blockMarks, itemMarks } = located.length
+      ? visualMarkerTargets(segmentMarkdown(body), located)
+      : { blockMarks: new Map(), itemMarks: new Map() };
     const decorations = [];
     let position = 0;
     for (let index = 0; index < doc.childCount; index++) {
       const node = doc.child(index);
-      const severity = marks.get(index);
-      if (severity) decorations.push(Decoration.node(position, position + node.nodeSize, { class: `lint-block lint-block-${severity}` }));
+      const blockSeverity = blockMarks.get(index);
+      if (blockSeverity) decorations.push(Decoration.node(position, position + node.nodeSize, { class: `lint-block lint-block-${blockSeverity}` }));
+      const items = itemMarks.get(index);
+      if (items?.size) {
+        let itemIndex = 0;
+        node.descendants((child, relPos) => {
+          if (child.type.name !== 'listItem' && child.type.name !== 'taskItem') return true;
+          const severity = items.get(itemIndex++);
+          if (severity) {
+            const childPos = position + 1 + relPos;
+            let hasNestedList = false;
+            let firstContentPos = null;
+            let firstContentSize = 0;
+            let innerOffset = 0;
+            for (let i = 0; i < child.childCount; i++) {
+              const grand = child.child(i);
+              if (['bulletList', 'orderedList', 'taskList'].includes(grand.type.name)) hasNestedList = true;
+              else if (firstContentPos === null && grand.isBlock) {
+                firstContentPos = childPos + 1 + innerOffset;
+                firstContentSize = grand.nodeSize;
+              }
+              innerOffset += grand.nodeSize;
+            }
+            const from = hasNestedList && firstContentPos !== null ? firstContentPos : childPos;
+            const to = hasNestedList && firstContentPos !== null ? firstContentPos + firstContentSize : childPos + child.nodeSize;
+            decorations.push(Decoration.node(from, to, { class: `lint-block lint-block-${severity}` }));
+          }
+          return true;
+        });
+      }
       position += node.nodeSize;
     }
     const transaction = tiptap.state.tr.setMeta(visualKey, DecorationSet.create(doc, decorations)).setMeta('addToHistory', false);

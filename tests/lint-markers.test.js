@@ -6,7 +6,7 @@ import { applyFixes } from 'markdownlint';
 import { APP_LINT_CONFIG, normalizeLintSettings } from '../src/lint/lint-config.js';
 import { runLint, fixEditFor, applyEdit, diffEdit, fixAllText } from '../src/lint/lint-engine.js';
 import { segmentMarkdown } from '../src/markdown.js';
-import { locateProblems, hybridBlockSeverities, visualBlockSeverities, rangesInBlock, railPositions } from '../src/lint/lint-marker-model.js';
+import { locateProblems, hybridBlockSeverities, visualBlockSeverities, hybridMarkerTargets, visualMarkerTargets, rangesInBlock, railPositions } from '../src/lint/lint-marker-model.js';
 
 const problem = (line, severity = 'warning', extra = {}) => ({ line, column: 1, length: 0, severity, code: 'MD000', ...extra });
 
@@ -31,6 +31,42 @@ test('problems map through the frontmatter prefix onto Hybrid blocks and Visual 
   assert.ok([...hybrid.keys()].every(index => blocks[index].type !== 'space'));
   const visual = visualBlockSeverities(blocks, located);
   assert.deepEqual([...visual.entries()].sort(), [[0, 'warning'], [1, 'error'], [2, 'warning'], [3, 'warning']]);
+});
+
+test('marker targets highlight only the offending list item (including nested and task lists)', () => {
+  const body = '# Title\n\n- Parent ok\n  - Nested bad\n- [ ] Task ok\n- [x] Task error\n\n> Quote intro\n>\n> - Quoted item\n';
+  const blocks = segmentMarkdown(body);
+  const located = locateProblems(body, 0, [
+    problem(4, 'warning'),
+    problem(6, 'error'),
+    problem(8, 'warning'),
+    problem(10, 'error'),
+  ]);
+  const hybrid = hybridMarkerTargets(blocks, located);
+  const listIndex = blocks.findIndex(block => block.raw.startsWith('- Parent'));
+  const quoteIndex = blocks.findIndex(block => block.raw.startsWith('> Quote'));
+  assert.equal(hybrid.blockMarks.has(listIndex), false, 'whole list block stays unmarked');
+  assert.equal(hybrid.itemMarks.get(listIndex).get(0), undefined);
+  assert.equal(hybrid.itemMarks.get(listIndex).get(1), 'warning');
+  assert.equal(hybrid.itemMarks.get(listIndex).get(2), undefined);
+  assert.equal(hybrid.itemMarks.get(listIndex).get(3), 'error');
+  assert.equal(hybrid.blockMarks.get(quoteIndex), 'warning', 'non-list line in quote marks outer block');
+  assert.equal(hybrid.itemMarks.get(quoteIndex).get(0), 'error', 'quoted list item marks item');
+
+  const visual = visualMarkerTargets(blocks, located);
+  assert.equal(visual.blockMarks.has(1), false);
+  assert.equal(visual.itemMarks.get(1).get(1), 'warning');
+  assert.equal(visual.itemMarks.get(2).get(1), 'error');
+  assert.equal(visual.blockMarks.get(3), 'warning');
+  assert.equal(visual.itemMarks.get(3).get(0), 'error');
+
+  const mixedBody = '- Parent ok\n  - Nested bad   \n- Sibling\n\n- [ ] Task ok\n- [x] Task bad   \n\n## After\n';
+  const mixedBlocks = segmentMarkdown(mixedBody);
+  const mixedLoc = locateProblems(mixedBody, 0, [problem(2), problem(6), problem(8)]);
+  const mixedVisual = visualMarkerTargets(mixedBlocks, mixedLoc);
+  assert.equal(mixedVisual.itemMarks.get(0).get(1), 'warning');
+  assert.equal(mixedVisual.itemMarks.get(1).get(1), 'warning');
+  assert.equal(mixedVisual.blockMarks.get(2), 'warning');
 });
 
 test('underline ranges stay inside the active block and default to the rest of the line', () => {

@@ -27,6 +27,7 @@
       <button id="update-app" class="update-pill" hidden>Update Available</button>
       <button id="export">Export BBCode…</button>
       <button id="copy" class="primary" title="Copy BBCode (Ctrl+Shift+C)">Copy BBCode</button>
+      <button id="shortcuts-help" type="button" aria-label="Keyboard Shortcuts" title="Keyboard Shortcuts">Keyboard Shortcuts</button>
       <button id="settings-open" title="Settings (Ctrl+,)">Settings</button>
     </header>
     <div id="tabs" role="tablist" aria-label="Documents"></div>
@@ -47,17 +48,12 @@
         <div class="mode-switch" aria-label="Editor Mode"><button id="visual" aria-pressed="true">Visual</button><button id="hybrid" aria-pressed="false">Hybrid</button><button id="source" aria-pressed="false">Source</button></div>
       </div>
       <div id="notice" role="status" hidden><span id="notice-text"></span><button id="view-sync-diff" hidden>View Diff</button><button id="dismiss-sync" hidden>Dismiss</button><button id="resolve" hidden>Resolve Conflict</button><button id="close-missing" hidden>Close Tab</button><button id="retry" hidden>Retry Save</button></div>
-      <section id="document-properties" aria-labelledby="properties-title">
-        <strong id="properties-title">Document Properties</strong>
-        <label for="document-target">Target</label>
-        <select id="document-target" aria-describedby="target-note"><option value="nexus">Nexus Mods</option><option value="steam">Steam</option><option id="unknown-target" value="unknown" disabled hidden>Unsupported Target</option></select>
-        <span id="target-note"></span>
-      </section>
       <div id="editor-host">
         <div id="format-toolbar" role="toolbar" aria-label="Formatting">
           <select id="heading" aria-label="Paragraph Style"><option value="0">Paragraph</option><option value="1">Heading 1</option><option value="2">Heading 2</option><option value="3">Heading 3</option><option value="4">Heading 4</option><option value="5">Heading 5</option><option value="6">Heading 6</option><option value="mixed" disabled>Mixed</option><option value="other" disabled>Other Block</option></select>
           <button data-format="bold" aria-label="Bold" title="Bold (Ctrl+B)"><b>B</b></button>
           <button data-format="italic" aria-label="Italic" title="Italic (Ctrl+I)"><i>I</i></button>
+          <button data-format="underline" aria-label="Underline" title="Underline (Ctrl+U)"><u>U</u></button>
           <button data-format="strike" aria-label="Strikethrough" title="Strikethrough (Ctrl+Shift+X)"><s>S</s></button>
           <span class="toolbar-divider"></span>
           <button data-format="bullet" title="Bullet List">Bullets</button><button data-format="numbered" title="Numbered List">Numbers</button>
@@ -119,8 +115,11 @@
             <div id="find-bar" role="search" aria-label="Find And Replace" hidden>
               <div class="find-row">
                 <input id="find-input" type="text" placeholder="Find…" aria-label="Find Text" spellcheck="false">
+                <span id="find-groups" class="find-groups" hidden></span>
                 <span id="find-count" aria-live="polite"></span>
-                <button id="find-case" type="button" aria-label="Match Case" aria-pressed="false" title="Match Case">Aa</button>
+                <button id="find-case" type="button" aria-label="Match Case" aria-pressed="false" title="Match Case (Alt+C)">Aa</button>
+                <button id="find-regex" type="button" aria-label="Use Regular Expression" aria-pressed="false" title="Use Regular Expression (Alt+R)">.*</button>
+                <button id="find-regex-help" type="button" aria-label="Regex Cheat Sheet" aria-expanded="false" aria-pressed="false" title="Regex Cheat Sheet">?</button>
                 <button id="find-prev" type="button" aria-label="Previous Match" title="Previous Match (Shift+Enter)">Previous</button>
                 <button id="find-next" type="button" aria-label="Next Match" title="Next Match (Enter)">Next</button>
                 <button id="find-replace-toggle" type="button" aria-expanded="false" aria-pressed="false" title="Show Replace">Replace…</button>
@@ -131,10 +130,11 @@
                 <button id="find-replace-one" type="button">Replace</button>
                 <button id="find-replace-all" type="button">Replace All</button>
               </div>
+              <div id="find-regex-sheet" class="find-regex-sheet" role="region" aria-label="Regex Cheat Sheet" hidden></div>
             </div>
             <div id="visual-editor"></div>
             <div id="hybrid-editor" hidden><div id="hybrid-blocks"></div></div>
-            <textarea id="markdown-source" aria-label="Markdown Source" spellcheck="false" hidden></textarea>
+            <div id="source-editor-wrap" hidden><div id="source-search-backdrop" class="source-search-backdrop" aria-hidden="true"></div><textarea id="markdown-source" aria-label="Markdown Source" spellcheck="false" hidden></textarea></div>
             <div id="outline-floating-rail" class="outline-floating-rail" aria-label="Floating Document Outline" hidden>
               <div id="outline-floating-ticks" class="outline-ticks" aria-hidden="true"></div>
               <div id="outline-floating-popover" class="outline-popover" hidden>
@@ -197,6 +197,8 @@
     <footer><span id="save-status" role="status">Starting…</span><span id="document-stats"></span><button id="lint-status" class="footer-lint" type="button" hidden>Lint…</button><button id="app-version" class="footer-version" type="button" title="Check For Updates">v0.2.12</button><span>Autosave · Local Markdown</span></footer>
     <dialog id="choice-dialog" aria-labelledby="dialog-title"><h2 id="dialog-title"></h2><p id="dialog-message"></p><input id="dialog-input" aria-label="Value" hidden><label id="dialog-dismiss" class="dialog-dismiss" hidden><input id="dialog-dismiss-input" type="checkbox">Don't Show This Again</label><div id="dialog-actions"></div></dialog>
     <dialog id="settings-dialog" aria-labelledby="settings-title"></dialog>
+    <dialog id="shortcuts-dialog" aria-labelledby="shortcuts-title"></dialog>
+    <dialog id="command-palette" aria-label="Command Palette"></dialog>
     <dialog id="diff-dialog" aria-labelledby="diff-dialog-title">
       <div class="diff-dialog-shell">
         <div class="diff-dialog-header">

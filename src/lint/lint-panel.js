@@ -1,12 +1,13 @@
 // ==> Section 1 - Outline | Lint Side Panel Tabs And Problem List <==
 import { setButtonIcon } from '../icons.js';
+import { openPopupMenu } from '../popup-menu.js';
 import { segmentMarkdown } from '../markdown.js';
 import { groupLintProblems, countLintProblems } from './lint-engine.js';
-import { lineColumnToOffset, countLines, blockIndexAtOffset, contentBlockOrdinal } from './lint-locate.js';
+import { lineColumnToOffset, countLines, blockIndexAtOffset, contentBlockOrdinal, listItemIndexInBlock, splitMixedTaskListBlocks } from './lint-locate.js';
 
 export class LintPanel {
-  constructor(elements, { getEditor, onEnabledChange, onTabChange, onShowPanel, onOpenUrl, onRefresh, onFix = () => {}, onFixAll = () => {}, onFolderAudit = () => {}, onBBCodeFileToggle = () => {} }) {
-    Object.assign(this, { elements, getEditor, onEnabledChange, onTabChange, onShowPanel, onOpenUrl, onRefresh, onFix, onFixAll, onFolderAudit, onBBCodeFileToggle });
+  constructor(elements, { getEditor, onEnabledChange, onTabChange, onShowPanel, onOpenUrl, onRefresh, onFix = () => {}, onFixAll = () => {}, onFolderAudit = () => {}, onBBCodeFileToggle = () => {}, onDisableRule = null }) {
+    Object.assign(this, { elements, getEditor, onEnabledChange, onTabChange, onShowPanel, onOpenUrl, onRefresh, onFix, onFixAll, onFolderAudit, onBBCodeFileToggle, onDisableRule });
     elements['lint-bbcode-file-input'].onchange = () => this.onBBCodeFileToggle(elements['lint-bbcode-file-input'].checked);
     this.scope = 'document';
     elements['lint-scope-document'].onclick = () => this.setScope('document');
@@ -247,6 +248,15 @@ export class LintPanel {
       }
       wrapper.append(children);
     }
+    if (this.onDisableRule && /^MD\d{3}$/.test(group.code)) {
+      wrapper.addEventListener('contextmenu', event => {
+        event.preventDefault();
+        event.stopPropagation();
+        openPopupMenu(event.clientX, event.clientY, [
+          { icon: 'visibility_off', label: `Disable ${group.code} For This File`, action: () => this.onDisableRule(group.code) },
+        ]);
+      });
+    }
     return wrapper;
   }
 
@@ -306,15 +316,33 @@ export class LintPanel {
       return;
     }
     if (editor.mode === 'visual' && editor.editor && !editor.editor.isDestroyed) {
-      const blocks = segmentMarkdown(source.slice(prefix));
-      const ordinal = contentBlockOrdinal(blocks, blockIndexAtOffset(blocks, bodyOffset));
+      const blocks = splitMixedTaskListBlocks(segmentMarkdown(source.slice(prefix)));
+      const blockIndex = blockIndexAtOffset(blocks, bodyOffset);
+      const block = blocks[blockIndex];
+      const ordinal = contentBlockOrdinal(blocks, blockIndex);
       const doc = editor.editor.state.doc;
       if (!doc.childCount) return;
       const target = Math.min(ordinal, doc.childCount - 1);
       let position = 0;
       for (let index = 0; index < target; index++) position += doc.child(index).nodeSize;
-      editor.editor.view.nodeDOM(position)?.scrollIntoView?.({ block: 'center' });
-      editor.editor.chain().focus().setTextSelection(Math.min(position + 1, doc.content.size)).run();
+      const itemIndex = listItemIndexInBlock(block, bodyOffset - (block?.start || 0));
+      let jumpPos = position;
+      if (itemIndex >= 0) {
+        let seen = -1;
+        doc.child(target).descendants((child, relPos) => {
+          if (seen === itemIndex) return false;
+          if (child.type.name === 'listItem' || child.type.name === 'taskItem') {
+            seen++;
+            if (seen === itemIndex) {
+              jumpPos = position + 1 + relPos;
+              return false;
+            }
+          }
+          return true;
+        });
+      }
+      editor.editor.view.nodeDOM(jumpPos)?.scrollIntoView?.({ block: 'center' });
+      editor.editor.chain().focus().setTextSelection(Math.min(jumpPos + 1, doc.content.size)).run();
     }
   }
 }

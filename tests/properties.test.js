@@ -1,7 +1,7 @@
 // ==> Section 1 - Properties Panel Model <==
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readDocumentSource } from '../src/document-format.js';
+import { readDocumentSource, readLintDisableProperty, withLintDisableProperty } from '../src/document-format.js';
 import { FrontMatter, canConvert, convertValue, splitFrontMatter } from '../src/properties/properties-model.js';
 import { normalizePropertiesPanel, propertiesPanelCollapsed } from '../src/documents.js';
 
@@ -132,4 +132,43 @@ test('panel behaviour settings normalize and resolve the collapsed state', () =>
   assert.equal(propertiesPanelCollapsed({ behavior: 'remember', collapsed: true }), true);
   assert.equal(propertiesPanelCollapsed({ behavior: 'expanded', collapsed: true }), false);
   assert.equal(propertiesPanelCollapsed({ behavior: 'collapsed', collapsed: false }), true);
+});
+
+test('bbcodeFormatState and setBBCodeFormat handle Nexus, Steam, Off and legacy headers cleanly', () => {
+  const fresh = new FrontMatter('', { body: '# Guide\n' });
+  assert.deepEqual(fresh.bbcodeFormatState(true), { value: null, unsupported: null, sourceKey: null });
+  fresh.setBBCodeFormat('steam', { isMdbbcode: true });
+  assert.equal(fresh.toPrefix(), '---\nbbcodeFormat: steam\n---\n');
+  assert.deepEqual(fresh.bbcodeFormatState(true), { value: 'steam', unsupported: null, sourceKey: 'bbcodeFormat' });
+  fresh.setBBCodeFormat('nexus', { isMdbbcode: true });
+  assert.equal(fresh.toPrefix(), '---\nbbcodeFormat: nexus\n---\n');
+  fresh.setBBCodeFormat(null, { isMdbbcode: true });
+  assert.equal(fresh.toPrefix(), '');
+
+  const legacy = model('---\nformat: mdbbcode\nversion: 1\ntarget: steam\nauthor: Alex\n---\n\nBody\n').frontMatter;
+  assert.deepEqual(legacy.bbcodeFormatState(true), { value: 'steam', unsupported: null, sourceKey: 'target' });
+  legacy.setBBCodeFormat('nexus', { isMdbbcode: true });
+  assert.match(legacy.toPrefix(), /bbcodeFormat: nexus/);
+  assert.doesNotMatch(legacy.toPrefix(), /^target:/m);
+  assert.match(legacy.toPrefix(), /author: Alex/);
+  legacy.setBBCodeFormat(null, { isMdbbcode: true });
+  assert.doesNotMatch(legacy.toPrefix(), /bbcodeFormat|target/);
+  assert.match(legacy.toPrefix(), /author: Alex/);
+});
+
+test('lintDisable property helpers and FrontMatter add, deduplicate, and remove disabled rule lists', () => {
+  const plain = '# Title\n\nBody\n';
+  assert.deepEqual(readLintDisableProperty(plain), []);
+  const added = withLintDisableProperty(plain, ['md009', 'MD013', 'md009']);
+  assert.deepEqual(readLintDisableProperty(added), ['MD009', 'MD013']);
+  assert.equal(withLintDisableProperty(added, []), plain);
+
+  const { frontMatter } = model('---\ntitle: Test\nlintDisable: [MD009]\n---\n\nBody\n');
+  assert.deepEqual(frontMatter.lintDisableRules(), ['MD009']);
+  frontMatter.setLintDisableRules(['MD009', 'md033']);
+  assert.deepEqual(frontMatter.lintDisableRules(), ['MD009', 'MD033']);
+  frontMatter.setLintDisableRules([]);
+  assert.deepEqual(frontMatter.lintDisableRules(), []);
+  assert.doesNotMatch(frontMatter.toPrefix(), /lintDisable/);
+  assert.match(frontMatter.toPrefix(), /title: Test/);
 });

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-026",
+  "aliases": [],
+  "title": "Keep tab drags active when held in place",
+  "description": "BUG - Drag and drop in the tabs bar will cancel if the current item is held for too long.",
+  "type": "bug",
+  "status": "pending",
+  "priority": 5,
+  "labels": [
+    "quick-win"
+  ],
+  "order": 15000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [],
+  "created_at": "2026-11-29T02:01:37Z",
+  "updated_at": "2026-11-29T02:01:37Z",
+  "closed_at": null
+}

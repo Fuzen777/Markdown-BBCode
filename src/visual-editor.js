@@ -1,17 +1,24 @@
 // ==> Section 1 - Visual And Source Editor Adapter <==
-import { readDocumentSource, isMdbbcode, withDocumentMetadata } from './document-format.js';
+import { readDocumentSource, isMdbbcode, withBBCodeFormatProperty } from './document-format.js';
 import { HybridEditor } from './hybrid-editor.js';
 import { BlockControls } from './block-controls.js';
 import { TableEdgeControls } from './table-controls.js';
 import { BubbleMenu } from './bubble-menu.js';
 import { InlineOverlays } from './inline-overlays.js';
 import { Editor } from '@tiptap/core';
-import { Selection } from '@tiptap/pm/state';
-import { editorExtensions, parseMarkdown, serializeMarkdown, isHttpUrl } from './markdown.js';
-import { formatMarkdownSelection, inspectMarkdownFormatting, moveSourceLines } from './source-formatting.js';
+import { Slice, Fragment } from '@tiptap/pm/model';
+import { Selection, TextSelection } from '@tiptap/pm/state';
+import { closeHistory } from '@tiptap/pm/history';
+import { sourceToggleTarget } from './toggle-block.js';
+import { editorExtensions, parseMarkdown, serializeMarkdown, isHttpUrl, isImageUrl, stripMarkdownFormatting } from './markdown.js';
+import { formatMarkdownSelection, inspectMarkdownFormatting, moveSourceLines, deleteSourceLines, duplicateSourceLines } from './source-formatting.js';
+import { FileLinkPicker, detectFileLinkTrigger, getTextareaCaretRect } from './file-link-picker.js';
+import { linkTitleFromFile, relativeMarkdownHref, formatWikiTarget } from './file-link-index.js';
 import { shortcutKey, isMismatchedCtrlLetter } from './shortcuts.js';
 import { describeEditorFallback } from './editor-errors.js';
 import { planVisualPatch } from './doc-patch.js';
+import { buildSearchHighlightSegments } from './find-replace.js';
+import { ligaturesPluginKey, normalizeLigaturesMode, matchLigatureAtEnd, isMarkdownLigatureExcludedAt } from './ligatures.js';
 
 let propertiesModule = null;
 let propertiesLoading = null;
@@ -20,21 +27,69 @@ export class MarkdownEditor {
   constructor(visualElement, sourceElement, onChange, onSelectionChange = () => {}, onBubbleCommand = () => {}, overlayCallbacks = {}) {
     this.visualElement = visualElement;
     this.sourceElement = sourceElement;
+    this.sourceWrap = document.getElementById('source-editor-wrap');
+    this.sourceBackdrop = document.getElementById('source-search-backdrop');
     this.hybridElement = document.getElementById('hybrid-editor');
     this.hybridBlocks = document.getElementById('hybrid-blocks');
     this.properties = null;
+    this.linkPicker = new FileLinkPicker();
     this.loadToken = 0;
+    this.sourceSearchState = { matches: [], activeIndex: -1 };
+    this.ligaturesMode = 'aesthetic';
+    this.sourceLigatureUndo = null;
+    this.applyingSourceLigature = false;
     this.onChange = onChange;
     this.onSelectionChange = onSelectionChange;
     this.onBubbleCommand = onBubbleCommand;
     this.overlayCallbacks = overlayCallbacks;
     this.mode = 'source';
     this.readonly = false;
-    sourceElement.addEventListener('input', () => onChange());
-    sourceElement.addEventListener('keyup', () => onSelectionChange());
-    sourceElement.addEventListener('mouseup', () => onSelectionChange());
+    sourceElement.addEventListener('scroll', () => this.syncSourceBackdropScroll());
+    if (typeof ResizeObserver === 'function' && this.sourceBackdrop) {
+      this.sourceResizeObserver = new ResizeObserver(() => this.syncSourceBackdropLayout());
+      this.sourceResizeObserver.observe(sourceElement);
+    }
+    sourceElement.addEventListener('input', event => {
+      if (this.applyingSourceLigature) return;
+      if (!this.applySourceInputLigature(event)) {
+        this.sourceLigatureUndo = null;
+      }
+      onChange();
+      this.updateSourceLinkPicker();
+    });
+    sourceElement.addEventListener('keyup', event => {
+      if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) {
+        this.sourceLigatureUndo = null;
+      }
+      if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) this.updateSourceLinkPicker();
+      onSelectionChange();
+    });
+    sourceElement.addEventListener('mouseup', () => { this.sourceLigatureUndo = null; this.linkPicker.close(); onSelectionChange(); });
+    sourceElement.addEventListener('blur', () => {
+      this.sourceLigatureUndo = null;
+      const token = this.loadToken;
+      setTimeout(() => { if (this.loadToken === token && this.sourceMode() && document.activeElement !== sourceElement) this.linkPicker.close(); }, 120);
+    });
     sourceElement.addEventListener('select', () => onSelectionChange());
     sourceElement.addEventListener('keydown', event => {
+      if (this.linkPicker.handleKeyDown(event)) return;
+      if (
+        this.sourceMode()
+        && !this.readonly
+        && this.ligaturesMode === 'replace'
+        && event.key === 'Backspace'
+        && !event.ctrlKey
+        && !event.altKey
+        && !event.metaKey
+        && !event.shiftKey
+        && this.revertSourceLigature()
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.onChange();
+        this.onSelectionChange();
+        return;
+      }
       if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
         if (this.moveCurrent(event.key === 'ArrowUp' ? -1 : 1)) {
           event.preventDefault();
@@ -44,13 +99,37 @@ export class MarkdownEditor {
         }
         return;
       }
+      if (event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && event.key === 'Delete') {
+        if (this.deleteCurrent()) {
+          event.preventDefault();
+          event.stopPropagation();
+          this.onChange();
+          this.onSelectionChange();
+        }
+        return;
+      }
       if (!event.ctrlKey || event.altKey || event.shiftKey) return;
       const key = shortcutKey(event);
-      if (key === 'b' || key === 'i') { event.preventDefault(); this.format(key === 'b' ? 'bold' : 'italic'); }
-    });
+      if (key === 'b' || key === 'i' || key === 'u') { event.preventDefault(); this.format(key === 'b' ? 'bold' : key === 'i' ? 'italic' : 'underline'); }
+    }, true);
     sourceElement.addEventListener('paste', event => {
-      if (this.readonly || sourceElement.selectionStart === sourceElement.selectionEnd) return;
+      if (this.readonly) return;
       const pasted = event.clipboardData?.getData('text/plain')?.trim();
+      const start = sourceElement.selectionStart;
+      const end = sourceElement.selectionEnd;
+      if (start === end) {
+        if (!isImageUrl(pasted)) return;
+        event.preventDefault();
+        const markdownImg = `![](${pasted})`;
+        const expected = sourceElement.value.slice(0, start) + markdownImg + sourceElement.value.slice(end);
+        let applied = false;
+        try { applied = document.execCommand('insertText', false, markdownImg); } catch { applied = false; }
+        if (!applied || sourceElement.value !== expected) sourceElement.setRangeText(markdownImg, start, end, 'end');
+        else sourceElement.setSelectionRange(start + markdownImg.length, start + markdownImg.length);
+        this.onChange();
+        this.onSelectionChange();
+        return;
+      }
       if (!isHttpUrl(pasted)) return;
       event.preventDefault();
       this.formatSource('link', pasted);
@@ -73,10 +152,14 @@ export class MarkdownEditor {
 
   load(source, mode, path) {
     this.loadToken++;
+    this.sourceLigatureUndo = null;
+    this.linkPicker?.close();
     this.properties?.detach();
     this.path = path;
     this.fallbackError = null;
     this.visualChanged = false;
+    this.visualEol = '\n';
+    this.visualTrailingNewline = false;
     this.visualSnapshots = [];
     this.sourceUndo = [];
     this.sourceRedo = [];
@@ -100,7 +183,12 @@ export class MarkdownEditor {
       try {
         this.documentSource = readDocumentSource(source, isMdbbcode(path));
         this.hybridView = new HybridEditor(this.hybridBlocks, this.documentSource.body, this.onChange, this.onSelectionChange, {
-          ...this.overlayCallbacks, scroller: this.hybridElement, onAddProperties: () => this.showProperties({ add: true }),
+          ...this.overlayCallbacks,
+          linkPicker: this.linkPicker,
+          path: this.path,
+          scroller: this.hybridElement,
+          onAddProperties: () => this.showProperties({ add: true }),
+          getLigaturesMode: () => this.ligaturesMode,
         });
         this.bubbleMenu = new BubbleMenu(this.hybridView.createBubbleAdapter(), this.hybridElement, (command, value) => this.onBubbleCommand(command, value));
       } catch (error) { warning = this.fallBackToSource(error, 'hybrid', source); }
@@ -108,20 +196,56 @@ export class MarkdownEditor {
     if (mode === 'visual') {
       try {
         this.documentSource = readDocumentSource(source, isMdbbcode(path));
+        this.visualEol = this.documentSource.body.includes('\r\n') || (!this.documentSource.body.includes('\n') && this.documentSource.prefix.includes('\r\n')) ? '\r\n' : '\n';
+        this.visualTrailingNewline = /\r?\n$/.test(this.documentSource.body);
         const content = parseMarkdown(this.documentSource.body);
         this.editor = new Editor({
           element: this.visualElement, extensions: editorExtensions, content,
           editable: !this.readonly,
           editorProps: {
             attributes: { 'aria-label': 'Visual Markdown Editor', role: 'textbox', spellcheck: 'true' },
-            handleClick: (view, position, event) => Boolean(event.target.closest('a')),
-            handleDOMEvents: { keydown: (view, event) => isMismatchedCtrlLetter(event) },
+            handleClick: (view, position, event) => {
+              const anchor = event.target.closest('a');
+              const wiki = event.target.closest('span.wiki-link[data-wiki-target]');
+              if (event.ctrlKey || event.metaKey) {
+                if (anchor) {
+                  const href = anchor.getAttribute('href');
+                  if (href) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    this.overlayCallbacks.onOpenUrl?.(href);
+                    return true;
+                  }
+                }
+                if (wiki) {
+                  const target = wiki.getAttribute('data-wiki-target');
+                  if (target) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    this.overlayCallbacks.onOpenLocalLink?.(target, { isWiki: true });
+                    return true;
+                  }
+                }
+              }
+              return Boolean(anchor);
+            },
+            handleDOMEvents: {
+              keydown: (view, event) => Boolean(this.linkPicker.handleKeyDown(event) || isMismatchedCtrlLetter(event)),
+              blur: () => {
+                const token = this.loadToken;
+                setTimeout(() => { if (this.loadToken === token && this.mode === 'visual' && this.editor && !this.editor.isDestroyed && !this.editor.view?.hasFocus?.()) this.linkPicker.close(); }, 120);
+                return false;
+              },
+            },
           },
-          onUpdate: () => { this.visualChanged = true; this.onChange(); },
-          onSelectionUpdate: () => this.onSelectionChange(),
+          onUpdate: () => { this.visualChanged = true; this.onChange(); this.updateVisualLinkPicker(); },
+          onSelectionUpdate: () => this.updateVisualLinkPicker(),
           onTransaction: () => this.onSelectionChange(),
         });
         this.visualSnapshots = [{ doc: this.editor.state.doc, body: this.documentSource.body }];
+        if (this.ligaturesMode !== 'aesthetic') {
+          this.editor.view.dispatch(this.editor.state.tr.setMeta(ligaturesPluginKey, { mode: this.ligaturesMode }));
+        }
         this.blockControls = new BlockControls(this.editor, this.visualElement, {
           onInsertImage: () => this.overlayCallbacks.onInsertImage?.(),
           onAddProperties: () => this.showProperties({ add: true }),
@@ -133,10 +257,95 @@ export class MarkdownEditor {
     }
     this.hybridElement.hidden = this.mode !== 'hybrid';
     this.visualElement.hidden = this.mode !== 'visual';
+    if (this.sourceWrap) this.sourceWrap.hidden = this.mode !== 'source';
     this.sourceElement.hidden = this.mode !== 'source';
+    if (this.mode !== 'source') this.clearSourceSearchHighlights();
     this.sourceElement.readOnly = this.readonly;
-    if (this.documentSource?.prefix) this.showProperties();
+    if (this.documentSource && (this.documentSource.prefix || isMdbbcode(path))) this.showProperties();
     return warning;
+  }
+
+  updateSourceLinkPicker() {
+    if (this.readonly || !this.sourceMode() || typeof this.overlayCallbacks.searchLinkFiles !== 'function') {
+      this.linkPicker.close();
+      return;
+    }
+    const field = this.sourceElement;
+    if (field.selectionStart !== field.selectionEnd) { this.linkPicker.close(); return; }
+    const pos = field.selectionStart;
+    const value = field.value;
+    const lineStart = value.lastIndexOf('\n', Math.max(0, pos - 1)) + 1;
+    const lineEndIdx = value.indexOf('\n', pos);
+    const lineEnd = lineEndIdx < 0 ? value.length : lineEndIdx;
+    const trigger = detectFileLinkTrigger(value.slice(lineStart, pos), value.slice(pos, lineEnd));
+    if (!trigger) { this.linkPicker.close(); return; }
+    void this.linkPicker.openOrUpdate({
+      trigger,
+      anchorRect: getTextareaCaretRect(field, pos),
+      searchFiles: this.overlayCallbacks.searchLinkFiles,
+      onChoose: (entry, activeTrigger, snapshot) => {
+        const currentPos = field.selectionStart;
+        const replaceFrom = Math.max(0, currentPos - activeTrigger.triggerLength);
+        const replaceTo = Math.min(field.value.length, currentPos + activeTrigger.consumeAfter);
+        const inserted = activeTrigger.kind === 'wiki'
+          ? `[[${formatWikiTarget(entry, snapshot, this.path, this.overlayCallbacks.getFolderRoot?.())}]]`
+          : `[${linkTitleFromFile(entry)}](${relativeMarkdownHref(this.path, entry.path, { isDir: Boolean(entry.isDir) })})`;
+        field.focus();
+        field.setSelectionRange(replaceFrom, replaceTo);
+        let applied = false;
+        try { applied = document.execCommand('insertText', false, inserted); } catch { applied = false; }
+        if (!applied) field.setRangeText(inserted, replaceFrom, replaceTo, 'end');
+        else field.setSelectionRange(replaceFrom + inserted.length, replaceFrom + inserted.length);
+        this.onChange();
+        this.onSelectionChange();
+      },
+    });
+  }
+
+  updateVisualLinkPicker() {
+    if (this.readonly || this.mode !== 'visual' || !this.editor || !this.editor.view.hasFocus() || typeof this.overlayCallbacks.searchLinkFiles !== 'function') {
+      this.linkPicker.close();
+      return;
+    }
+    const { state } = this.editor;
+    const { selection, schema } = state;
+    if (!selection.empty || !selection.$from.parent.isTextblock || selection.$from.parent.type.spec.code || this.editor.isActive('code')) {
+      this.linkPicker.close();
+      return;
+    }
+    const { $from } = selection;
+    const before = $from.parent.textBetween(0, $from.parentOffset);
+    const after = $from.parent.textBetween($from.parentOffset, $from.parent.content.size);
+    const trigger = detectFileLinkTrigger(before, after);
+    if (!trigger) { this.linkPicker.close(); return; }
+    const coords = this.editor.view.coordsAtPos(selection.from);
+    void this.linkPicker.openOrUpdate({
+      trigger,
+      anchorRect: { left: coords.left, top: coords.top, bottom: coords.bottom },
+      searchFiles: this.overlayCallbacks.searchLinkFiles,
+      onChoose: (entry, activeTrigger, snapshot) => {
+        if (!this.editor || this.editor.isDestroyed) return;
+        const curState = this.editor.state;
+        const { from } = curState.selection;
+        const replaceFrom = Math.max(curState.selection.$from.start(), from - activeTrigger.triggerLength);
+        const replaceTo = Math.min(curState.selection.$from.end(), from + activeTrigger.consumeAfter);
+        const existingMarks = curState.selection.$from.marks().filter(mark => mark.type.name !== 'link' && mark.type.name !== 'wikiLink');
+        let node;
+        if (activeTrigger.kind === 'wiki') {
+          const target = formatWikiTarget(entry, snapshot, this.path, this.overlayCallbacks.getFolderRoot?.());
+          const wikiMark = schema.marks.wikiLink?.create({ target, hasAlias: false });
+          node = schema.text(target, wikiMark ? [...existingMarks, wikiMark] : existingMarks);
+        } else {
+          const label = linkTitleFromFile(entry);
+          const href = relativeMarkdownHref(this.path, entry.path, { isDir: Boolean(entry.isDir) });
+          const linkMark = schema.marks.link?.create({ href });
+          node = schema.text(label, linkMark ? [...existingMarks, linkMark] : existingMarks);
+        }
+        const tr = curState.tr.replaceWith(replaceFrom, replaceTo, node).setStoredMarks(existingMarks);
+        this.editor.view.dispatch(tr.scrollIntoView());
+        this.editor.commands.focus();
+      },
+    });
   }
 
   // ==> Section 1B - Properties Panel (lazy chunk) <==
@@ -153,6 +362,9 @@ export class MarkdownEditor {
         getCollapsed: () => this.overlayCallbacks.getPropertiesCollapsed?.() ?? false,
         setCollapsed: collapsed => this.overlayCallbacks.setPropertiesCollapsed?.(collapsed),
         copyText: text => this.overlayCallbacks.onCopyText?.(text),
+        isMdbbcode: () => isMdbbcode(this.path),
+        getGlobalBBCodeTarget: () => this.overlayCallbacks.getGlobalBBCodeTarget?.() ?? 'nexus',
+        isLintEnabled: () => Boolean(this.overlayCallbacks.isLintEnabled?.()),
       });
       if (this.properties.element.parentElement !== host) {
         host.prepend(this.properties.element);
@@ -180,7 +392,12 @@ export class MarkdownEditor {
     const parsed = readDocumentSource(prefix + body, isMdbbcode(this.path));
     if (parsed.body !== body || parsed.prefix !== prefix) throw new Error('Could not update the front matter here. Switch to Source to edit it.');
     Object.assign(this.documentSource, {
-      prefix: parsed.prefix, yaml: parsed.yaml, target: parsed.target, legacyMetadata: parsed.legacyMetadata, explicitTarget: parsed.explicitTarget,
+      prefix: parsed.prefix,
+      yaml: parsed.yaml,
+      target: parsed.target,
+      legacyMetadata: parsed.legacyMetadata,
+      explicitTarget: parsed.explicitTarget,
+      hasBBCodeFormat: parsed.hasBBCodeFormat,
     });
     if (!fromPanel && this.properties?.element.isConnected) this.properties.load(parsed.prefix, body);
     else if (!fromPanel && parsed.prefix) this.showProperties();
@@ -199,7 +416,10 @@ export class MarkdownEditor {
     for (let index = this.visualSnapshots.length - 1; index >= 0; index--) {
       if (this.visualSnapshots[index].doc.eq(doc)) return this.visualSnapshots[index].body;
     }
-    return serializeMarkdown(this.editor.getJSON());
+    let body = serializeMarkdown(this.editor.getJSON());
+    if (this.visualEol === '\r\n') body = body.replace(/\r?\n/g, '\r\n');
+    if (this.visualTrailingNewline && body && !/\r?\n$/.test(body)) body += this.visualEol;
+    return body;
   }
 
   // Undo/redo of a source-only Visual fix, valid only while the document and its source are still
@@ -210,7 +430,9 @@ export class MarkdownEditor {
     if (!entry || !entry.doc.eq(this.editor.state.doc) || this.visualBody() !== (redo ? entry.before : entry.after)) return false;
     stack.pop();
     (redo ? this.sourceUndo : this.sourceRedo).push(entry);
-    this.rememberVisualSnapshot(entry.doc, redo ? entry.after : entry.before);
+    const targetBody = redo ? entry.after : entry.before;
+    this.visualTrailingNewline = /\r?\n$/.test(targetBody);
+    this.rememberVisualSnapshot(entry.doc, targetBody);
     this.visualChanged = true;
     this.onChange();
     return true;
@@ -223,11 +445,14 @@ export class MarkdownEditor {
 
   // Applies a new Visual body (e.g. a lint fix) as one undoable transaction that replaces only the
   // top-level blocks that differ. Returns false when that is not possible; the caller then falls back.
-  applyVisualBodyChange(nextBody) {
+  applyVisualBodyChange(nextBody, { preserveSelection = false } = {}) {
     if (this.mode !== 'visual' || !this.editor || this.readonly) return false;
     const currentBody = this.visualBody();
     const plan = planVisualPatch({ schema: this.editor.schema, state: this.editor.state, nextBody, parseMarkdown });
     if (!plan.safe) { this.lastPatchFailure = plan.reason; return false; }
+    this.visualTrailingNewline = /\r?\n$/.test(nextBody);
+    if (nextBody.includes('\r\n')) this.visualEol = '\r\n';
+    else if (nextBody.includes('\n')) this.visualEol = '\n';
     this.rememberVisualSnapshot(this.editor.state.doc, currentBody);
     if (!plan.transaction) {
       // Source-only fixes (spacing, blank lines, list indents) parse to the same document. ProseMirror
@@ -239,16 +464,50 @@ export class MarkdownEditor {
       this.onChange();
       return true;
     }
+    if (preserveSelection && this.editor.state.selection instanceof TextSelection) {
+      // A cleaned sibling can share the replaced list node with the caret.
+      // Restore both endpoints in their original textblocks after the patch.
+      const positionInPatch = point => {
+        let node = plan.transaction.doc;
+        let position = 0;
+        for (let depth = 0; depth < point.depth; depth++) {
+          const index = point.index(depth);
+          if (index >= node.childCount) return null;
+          for (let sibling = 0; sibling < index; sibling++) position += node.child(sibling).nodeSize;
+          node = node.child(index);
+          if (node.type !== point.node(depth + 1).type) return null;
+          position++;
+        }
+        return position + Math.min(point.parentOffset, node.content.size);
+      };
+      const { $anchor, $head } = this.editor.state.selection;
+      const anchor = positionInPatch($anchor);
+      const head = positionInPatch($head);
+      if (anchor !== null && head !== null) plan.transaction.setSelection(TextSelection.create(plan.transaction.doc, anchor, head));
+    }
     this.rememberVisualSnapshot(plan.transaction.doc, nextBody);
     this.visualChanged = true;
     this.editor.view.dispatch(plan.transaction.scrollIntoView());
     return true;
   }
   setTarget(target) {
-    if (this.readonly || this.sourceMode() || !['nexus', 'steam'].includes(target)) return;
-    const source = withDocumentMetadata(this.val(), target);
-    this.load(source, this.mode, this.path);
-    this.onChange();
+    if (this.readonly || this.sourceMode() || !['nexus', 'steam'].includes(target) || !this.documentSource) return;
+    if (this.properties?.model) {
+      this.properties.apply(
+        model => model.setBBCodeFormat(target, { isMdbbcode: isMdbbcode(this.path) }),
+        { rebuild: true },
+      );
+      return;
+    }
+    let nextSource = withBBCodeFormatProperty(this.val(), target);
+    const body = this.currentBody();
+    const parsed = readDocumentSource(nextSource, isMdbbcode(this.path));
+    if (parsed.yaml?.has('target') && (parsed.legacyMetadata || isMdbbcode(this.path))) {
+      parsed.yaml.delete('target');
+      const updatedPrefix = parsed.yaml.contents?.items?.length ? `---\n${parsed.yaml.toString()}---\n\n` : '';
+      nextSource = `${updatedPrefix}${body}`;
+    }
+    this.replacePrefix(readDocumentSource(nextSource, isMdbbcode(this.path)).prefix);
   }
   formattingState() {
     if (this.mode === 'hybrid') return this.hybridView?.formattingState() || null;
@@ -259,7 +518,8 @@ export class MarkdownEditor {
     const paragraphStyles = new Set();
     const selection = editor.state.selection;
     const recordStyle = node => {
-      if (node.isTextblock) paragraphStyles.add(node.type.name === 'heading' ? String(node.attrs.level) : node.type.name === 'paragraph' ? '0' : 'other');
+      if (node.type.name === 'toggleSummary') paragraphStyles.add(Number(node.attrs.headingLevel) > 0 ? String(node.attrs.headingLevel) : '0');
+      else if (node.isTextblock) paragraphStyles.add(node.type.name === 'heading' ? String(node.attrs.level) : node.type.name === 'paragraph' ? '0' : 'other');
     };
     if (selection.empty) recordStyle(selection.$from.parent);
     else editor.state.doc.nodesBetween(selection.from, selection.to, recordStyle);
@@ -275,7 +535,7 @@ export class MarkdownEditor {
     }
     return {
       heading: paragraphStyles.size === 1 ? [...paragraphStyles][0] : 'mixed',
-      bold: active('bold'), italic: active('italic'), strike: active('strike'),
+      bold: active('bold'), italic: active('italic'), underline: active('underline'), strike: active('strike'),
       task: active('taskList'), table: active('table'), tableHeader, callout: active('callout'),
       bullet: active('bulletList'), numbered: active('orderedList'), quote: active('blockquote'),
       code: active('codeBlock') || active('code'), link: active('link'), image: active('image'),
@@ -289,6 +549,34 @@ export class MarkdownEditor {
     if (this.readonly) return false;
     if (this.mode === 'visual' && this.blockControls) return this.blockControls.duplicateBlock();
     if (this.mode === 'hybrid' && this.hybridView) return this.hybridView.duplicateActiveBlock();
+    if (this.sourceMode()) {
+      const result = duplicateSourceLines(this.sourceElement.value, this.sourceElement.selectionStart, this.sourceElement.selectionEnd);
+      if (!result) return false;
+      this.sourceElement.value = result.value;
+      this.sourceElement.setSelectionRange(result.start, result.end);
+      this.sourceElement.focus();
+      return true;
+    }
+    return false;
+  }
+  openTurnIntoMenu() {
+    if (this.readonly) return false;
+    if (this.mode === 'visual' && this.blockControls) return this.blockControls.openTurnIntoMenu();
+    if (this.mode === 'hybrid' && this.hybridView) return this.hybridView.openTurnIntoMenu();
+    return false;
+  }
+  deleteCurrent() {
+    if (this.readonly) return false;
+    if (this.mode === 'visual' && this.blockControls) return this.blockControls.deleteBlock();
+    if (this.mode === 'hybrid' && this.hybridView) return this.hybridView.deleteActiveBlock();
+    if (this.sourceMode()) {
+      const result = deleteSourceLines(this.sourceElement.value, this.sourceElement.selectionStart, this.sourceElement.selectionEnd);
+      if (!result) return false;
+      this.sourceElement.value = result.value;
+      this.sourceElement.setSelectionRange(result.start, result.end);
+      this.sourceElement.focus();
+      return true;
+    }
     return false;
   }
   moveCurrent(direction) {
@@ -310,7 +598,17 @@ export class MarkdownEditor {
     if (this.mode === 'hybrid') return Boolean(this.hybridView?.undo(redo));
     if (this.mode === 'visual' && this.editor) {
       if (this.undoSourceOnly(redo)) return true;
-      return Boolean(redo ? this.editor.commands.redo() : this.editor.commands.undo());
+      const ok = Boolean(redo ? this.editor.commands.redo() : this.editor.commands.undo());
+      if (ok) {
+        const doc = this.editor.state.doc;
+        for (let index = this.visualSnapshots.length - 1; index >= 0; index--) {
+          if (this.visualSnapshots[index].doc.eq(doc)) {
+            this.visualTrailingNewline = /\r?\n$/.test(this.visualSnapshots[index].body);
+            break;
+          }
+        }
+      }
+      return ok;
     }
     return false;
   }
@@ -346,31 +644,103 @@ export class MarkdownEditor {
   }
 
   // ==> Section 2 - Formatting Commands <==
+  toggleCurrentBlock(target) {
+    if (this.readonly) return false;
+    if (this.sourceMode()) {
+      const field = this.sourceElement;
+      const offset = field.selectionDirection === 'backward' ? field.selectionStart : field.selectionEnd;
+      const edit = sourceToggleTarget(field.value, offset);
+      if (!edit) return false;
+      const { selectionStart, selectionEnd, selectionDirection } = field;
+      field.setSelectionRange(edit.from, edit.to ?? edit.from + 1);
+      if (!document.execCommand('insertText', false, edit.insert)) field.setRangeText(edit.insert);
+      field.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+      this.onChange();
+      return true;
+    }
+    if (this.mode === 'hybrid') return this.hybridView.toggleCurrentBlock(target);
+    const { state, view } = this.editor;
+    const selected = this.blockControls.selectedTopUnits();
+    if (selected.length && !target?.closest?.('[data-toggle-block], .callout-title')) {
+      const taskUnits = selected.map(({ unit }) => unit).filter(unit => unit.node.type.name === 'taskItem');
+      if (taskUnits.length) {
+        const range = this.blockControls.selectionRangeFromEntries(selected);
+        this.blockControls.closeHistoryBoundary();
+        const tr = state.tr;
+        for (const taskUnit of taskUnits) {
+          tr.setNodeMarkup(taskUnit.position, undefined, { ...taskUnit.node.attrs, checked: !taskUnit.node.attrs.checked });
+        }
+        this.blockControls.preservingSelection(
+          () => view.dispatch(closeHistory(tr)),
+          { isBlockAction: true, beforeRange: range, afterRange: range },
+        );
+        return true;
+      }
+    }
+    if (selected.length > 1) return false;
+    const unit = selected[0]?.unit;
+    const point = unit ? state.doc.resolve(unit.position + 1) : state.selection.$head;
+    const toggleWrap = target?.closest?.('[data-toggle-block]');
+    const summary = target?.closest?.('.callout-title');
+    let callout = summary?.parentElement;
+    let toggleNode = toggleWrap || null;
+    if (!summary && !toggleNode) {
+      let inListItem = false;
+      for (let depth = point.depth; depth > 0; depth--) {
+        const node = point.node(depth);
+        if (!inListItem && node.type.name === 'taskItem') {
+          view.dispatch(state.tr.setNodeMarkup(point.before(depth), undefined, { ...node.attrs, checked: !node.attrs.checked }));
+          return true;
+        }
+        if (node.type.name === 'listItem') inListItem = true;
+        if (!callout && node.type.name === 'callout' && node.attrs.fold) callout = view.nodeDOM(point.before(depth));
+        if (!toggleNode && node.type.name === 'toggleBlock') toggleNode = view.nodeDOM(point.before(depth));
+      }
+    }
+    const button = toggleNode?.querySelector(':scope > .toggle-chevron') || callout?.querySelector(':scope > .callout-title > button:not([hidden])');
+    if (!button) return false;
+    const range = selected.length ? this.blockControls.selectionRangeFromEntries(selected) : null;
+    if (selected.length) this.blockControls.closeHistoryBoundary();
+    this.blockControls.preservingSelection(
+      () => button.click(),
+      range ? { isBlockAction: true, beforeRange: range, afterRange: range } : null,
+    );
+    if (!selected.length) button.focus();
+    return true;
+  }
+
   format(command, value) {
     if (this.readonly) return false;
     if (this.mode === 'hybrid') return this.hybridView.format(command, value);
     if (this.sourceMode()) return this.formatSource(command, value);
     const chain = this.editor.chain().focus();
     const actions = {
-      bold: () => chain.toggleBold(), italic: () => chain.toggleItalic(), strike: () => chain.toggleStrike(),
-      bullet: () => chain.toggleBulletList(), numbered: () => chain.toggleOrderedList(), quote: () => chain.toggleBlockquote(),
-      task: () => chain.toggleTaskList(),
+      bold: () => chain.toggleBold(), italic: () => chain.toggleItalic(), underline: () => chain.toggleUnderline(), strike: () => chain.toggleStrike(),
+      bullet: () => chain.formatListItem('bulletList', true), numbered: () => chain.formatListItem('orderedList', true), quote: () => chain.toggleBlockquote(),
+      task: () => chain.formatListItem('taskList', true),
       table: () => {
         const { rows = 3, cols = 2, withHeaderRow = true } = value && typeof value === 'object' ? value : {};
         return chain.insertTable({ rows, cols, withHeaderRow });
       },
       callout: () => chain.toggleWrap('callout', { type: 'note', title: '', fold: null }),
-      toggle: () => chain.toggleWrap('callout', { type: 'note', title: '', fold: '-' }),
+      toggle: () => chain.setToggleBlock(),
       divider: () => chain.setHorizontalRule(),
       turnInto: () => {
-        if (value === 'paragraph') return chain.setParagraph();
+        if (value === 'paragraph') {
+          if (this.editor.state.selection.$from.parent.type.name === 'toggleSummary') {
+            return chain.command(({ tr }) => {
+              tr.setNodeMarkup(tr.selection.$from.before(), undefined, { ...tr.selection.$from.parent.attrs, headingLevel: 0 });
+              return true;
+            });
+          }
+          return chain.setParagraph();
+        }
         if (value?.startsWith('heading')) return chain.setHeading({ level: Number(value.at(-1)) });
-        if (value === 'bulletList') return chain.toggleBulletList();
-        if (value === 'orderedList') return chain.toggleOrderedList();
-        if (value === 'taskList') return chain.toggleTaskList();
+        if (['bulletList', 'orderedList', 'taskList'].includes(value)) return chain.formatListItem(value);
         if (value === 'blockquote') return chain.toggleBlockquote();
         if (value === 'codeBlock') return chain.toggleCodeBlock();
         if (value === 'callout') return chain.toggleWrap('callout', { type: 'note', title: '', fold: null });
+        if (value === 'toggle' || value === 'toggleBlock') return chain.setToggleBlock();
         if (value === 'spoilerBlock') return this.editor.isActive('spoilerBlock') ? chain.lift('spoilerBlock') : chain.wrapIn('spoilerBlock');
         if (value === 'centerBlock') return chain.toggleCenter();
         return null;
@@ -380,7 +750,16 @@ export class MarkdownEditor {
       toggleHeaderRow: () => chain.toggleHeaderRow(), deleteTable: () => chain.deleteTable(),
       code: () => chain.toggleCodeBlock(), inlineCode: () => chain.toggleCode(), center: () => chain.toggleCenter(),
       color: () => chain.setMark('textColor', { color: value }), clearColor: () => chain.unsetMark('textColor'), clear: () => chain.unsetAllMarks(),
-      heading: () => Number(value) ? chain.setHeading({ level: Number(value) }) : chain.setParagraph(),
+      heading: () => {
+        if (Number(value)) return chain.setHeading({ level: Number(value) });
+        if (this.editor.state.selection.$from.parent.type.name === 'toggleSummary') {
+          return chain.command(({ tr }) => {
+            tr.setNodeMarkup(tr.selection.$from.before(), undefined, { ...tr.selection.$from.parent.attrs, headingLevel: 0 });
+            return true;
+          });
+        }
+        return chain.setParagraph();
+      },
       link: () => chain.extendMarkRange('link').setLink({ href: value }), unlink: () => chain.extendMarkRange('link').unsetLink(),
       image: () => chain.setImage(typeof value === 'object' ? value : { src: value }),
       spoiler: () => {
@@ -391,6 +770,190 @@ export class MarkdownEditor {
     };
     return actions[command]?.().run();
   }
+  pastePlainText(rawText) {
+    if (this.readonly || typeof rawText !== 'string' || !rawText) return false;
+    if (this.sourceMode()) {
+      const field = this.sourceElement;
+      const useCrLf = field.value.includes('\r\n') || this.visualEol === '\r\n';
+      let plain = stripMarkdownFormatting(rawText);
+      if (useCrLf) plain = plain.replace(/\r?\n/g, '\r\n');
+      field.focus();
+      const start = field.selectionStart;
+      const end = field.selectionEnd;
+      const expected = field.value.slice(0, start) + plain + field.value.slice(end);
+      let applied = false;
+      try { applied = document.execCommand('insertText', false, plain); } catch { applied = false; }
+      if (!applied || field.value !== expected) field.setRangeText(plain, start, end, 'end');
+      else field.setSelectionRange(start + plain.length, start + plain.length);
+      this.onChange();
+      this.onSelectionChange();
+      return true;
+    }
+    if (this.mode === 'hybrid' && this.hybridView) {
+      return this.hybridView.pastePlainText(rawText, stripMarkdownFormatting);
+    }
+    if (this.mode !== 'visual' || !this.editor) return false;
+    if (this.blockControls?.selectedIndices.size) {
+      const plain = stripMarkdownFormatting(rawText);
+      const schema = this.editor.schema;
+      const paragraph = schema.nodes.paragraph;
+      const fragment = Fragment.from(plain.split(/\r?\n/).map(line => paragraph.create(null, line ? schema.text(line) : null)));
+      this.blockControls.deleteUnits(this.blockControls.selectedTopUnits(), fragment);
+      this.editor.commands.focus();
+      return true;
+    }
+    const { state, view } = this.editor;
+    const { selection, schema } = state;
+    let inCodeBlock = selection.$from.parent.type.name === 'codeBlock' || selection.$to.parent.type.name === 'codeBlock';
+    if (!inCodeBlock) {
+      state.doc.nodesBetween(selection.from, selection.to, node => {
+        if (node.type.name === 'codeBlock') inCodeBlock = true;
+      });
+    }
+    const text = inCodeBlock
+      ? rawText.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
+      : stripMarkdownFormatting(rawText);
+    if (!text) return false;
+    let tr = state.tr;
+    if (inCodeBlock || !text.includes('\n')) {
+      tr = tr.replaceSelectionWith(schema.text(text), false).setStoredMarks([]);
+    } else {
+      const paragraph = schema.nodes.paragraph;
+      const fragment = Fragment.from(text.split('\n').map(line => paragraph.create(null, line ? schema.text(line) : null)));
+      tr = tr.replaceSelection(new Slice(fragment, 1, 1)).setStoredMarks([]);
+    }
+    view.dispatch(tr.scrollIntoView());
+    this.editor.commands.focus();
+    return true;
+  }
+  setLigaturesMode(mode) {
+    this.ligaturesMode = normalizeLigaturesMode(mode);
+    this.sourceLigatureUndo = null;
+    if (this.mode === 'visual' && this.editor && !this.editor.isDestroyed) {
+      this.editor.view.dispatch(this.editor.state.tr.setMeta(ligaturesPluginKey, { mode: this.ligaturesMode }));
+    }
+    this.hybridView?.setLigaturesMode?.(this.ligaturesMode);
+  }
+
+  replaceSourceSpan(from, to, text) {
+    const field = this.sourceElement;
+    const expected = field.value.slice(0, from) + text + field.value.slice(to);
+    this.applyingSourceLigature = true;
+    try {
+      field.setSelectionRange(from, to);
+      let applied = false;
+      try { applied = document.execCommand('insertText', false, text); } catch { applied = false; }
+      if (!applied || field.value !== expected) field.setRangeText(text, from, to, 'end');
+      else field.setSelectionRange(from + text.length, from + text.length);
+    } finally {
+      this.applyingSourceLigature = false;
+    }
+  }
+
+  applySourceInputLigature(event) {
+    if (!this.sourceMode() || this.readonly || this.ligaturesMode !== 'replace') return false;
+    if (event?.inputType !== 'insertText' || event?.data?.length !== 1) return false;
+    const field = this.sourceElement;
+    if (field.selectionStart !== field.selectionEnd) return false;
+    const pos = field.selectionStart;
+    if (pos < 2) return false;
+    const value = field.value;
+    if (isMarkdownLigatureExcludedAt(value, pos - 1)) return false;
+    const lineStart = value.lastIndexOf('\n', pos - 1) + 1;
+    const rule = matchLigatureAtEnd(value.slice(lineStart, pos));
+    if (!rule) return false;
+    const from = pos - rule.match.length;
+    if (from < lineStart) return false;
+    this.replaceSourceSpan(from, pos, rule.out);
+    this.sourceLigatureUndo = { from, out: rule.out, orig: rule.orig };
+    return true;
+  }
+
+  revertSourceLigature() {
+    const undo = this.sourceLigatureUndo;
+    if (!undo || this.readonly || this.ligaturesMode !== 'replace') return false;
+    const field = this.sourceElement;
+    if (field.selectionStart !== field.selectionEnd) return false;
+    const end = field.selectionStart;
+    if (end !== undo.from + undo.out.length) return false;
+    if (field.value.slice(undo.from, end) !== undo.out) return false;
+    this.sourceLigatureUndo = null;
+    this.replaceSourceSpan(undo.from, end, undo.orig);
+    return true;
+  }
+
+  syncSourceBackdropScroll() {
+    if (!this.sourceBackdrop || !this.sourceSearchState.matches.length) return;
+    this.sourceBackdrop.scrollTop = this.sourceElement.scrollTop;
+    this.sourceBackdrop.scrollLeft = this.sourceElement.scrollLeft;
+  }
+
+  syncSourceBackdropLayout() {
+    if (!this.sourceBackdrop || !this.sourceSearchState.matches.length) return;
+    this.sourceBackdrop.style.width = `${this.sourceElement.clientWidth}px`;
+    this.syncSourceBackdropScroll();
+  }
+
+  clearSourceSearchHighlights() {
+    this.sourceSearchState = { matches: [], activeIndex: -1 };
+    this.sourceElement.classList.remove('source-search-active');
+    if (this.sourceBackdrop) {
+      this.sourceBackdrop.replaceChildren();
+      this.sourceBackdrop.style.width = '';
+    }
+  }
+
+  setSourceSearchHighlights(matches = [], activeIndex = -1, { navigate = false } = {}) {
+    if (!this.sourceMode() || !matches?.length) {
+      this.clearSourceSearchHighlights();
+      return;
+    }
+    this.sourceSearchState = { matches, activeIndex };
+    if (this.sourceBackdrop) {
+      const value = this.sourceElement.value;
+      const segments = buildSearchHighlightSegments(value, matches, activeIndex);
+      const fragment = document.createDocumentFragment();
+      for (const seg of segments) {
+        if (seg.type === 'plain') {
+          fragment.append(document.createTextNode(seg.text));
+          continue;
+        }
+        const mark = document.createElement('mark');
+        mark.className = [
+          'search-match',
+          seg.active ? 'search-match-active' : '',
+          seg.hasGroups ? 'search-match-has-groups' : '',
+        ].filter(Boolean).join(' ');
+        for (const part of seg.parts) {
+          if (!part.group) {
+            mark.append(document.createTextNode(part.text));
+          } else {
+            const span = document.createElement('span');
+            span.className = `search-group search-group-${part.group}${seg.active ? ' search-group-active' : ''}`;
+            span.textContent = part.text;
+            mark.append(span);
+          }
+        }
+        fragment.append(mark);
+      }
+      if (value.endsWith('\n')) fragment.append(document.createTextNode(' '));
+      this.sourceBackdrop.replaceChildren(fragment);
+      this.sourceElement.classList.add('source-search-active');
+      this.syncSourceBackdropLayout();
+      if (navigate && activeIndex >= 0) {
+        const activeMark = this.sourceBackdrop.querySelector('.search-match-active');
+        if (activeMark) {
+          const targetTop = Math.max(0, activeMark.offsetTop - this.sourceElement.clientHeight / 2 + activeMark.offsetHeight / 2);
+          this.sourceElement.scrollTop = targetTop;
+          this.syncSourceBackdropScroll();
+        }
+      }
+    }
+    if (navigate && activeIndex >= 0 && matches[activeIndex]) {
+      this.sourceElement.setSelectionRange(matches[activeIndex].from, matches[activeIndex].to);
+    }
+  }
+
   formatSource(command, value) {
     const textarea = this.sourceElement;
     const change = formatMarkdownSelection(textarea.value, textarea.selectionStart, textarea.selectionEnd, command, value);

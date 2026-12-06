@@ -1,9 +1,14 @@
 // ==> Section 1 - Offset Mapping And Pure Markdown Line Helpers <==
 import { syntaxTree, HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
+import { StateEffect } from '@codemirror/state';
 import { EditorView, Decoration, ViewPlugin, WidgetType } from '@codemirror/view';
 import { isHttpUrl } from './markdown.js';
+import { localLinkKind, wikiLinkKind } from './file-link-index.js';
 import { matchOpeningFence, isClosingFence } from './code-fence.js';
+import { findLigatureMatchesInMarkdown } from './ligatures.js';
+
+export const refreshLivePreviewEffect = StateEffect.define();
 
 const blockPrefixPatterns = [
   /^ {0,3}>[ \t]?\[![\w-]+\][+-]?(?:[ \t]+|$)/,
@@ -33,9 +38,20 @@ function advanceInlinePlain(line, startIndex, remainingPlain) {
   let openSpoiler = false;
   let openItalic = false;
   let openCode = false;
+  let openUnderline = false;
 
   while (rawPos < line.length && plainSeen < remainingPlain) {
     const rest = line.slice(rawPos);
+    if (/^<u>/i.test(rest) && /<\/u>/i.test(rest.slice(3))) {
+      openUnderline = true;
+      rawPos += 3;
+      continue;
+    }
+    if (openUnderline && /^<\/u>/i.test(rest)) {
+      openUnderline = false;
+      rawPos += 4;
+      continue;
+    }
     const colorOpen = rest.match(/^<span\s+style=(['"])\s*color:[^'"]+\1\s*>/i);
     if (colorOpen) {
       rawPos += colorOpen[0].length;
@@ -70,6 +86,17 @@ function advanceInlinePlain(line, startIndex, remainingPlain) {
     if (rest.startsWith('`') && (openCode || line.indexOf('`', rawPos + 1) > rawPos + 1)) {
       openCode = !openCode;
       rawPos += 1;
+      continue;
+    }
+    const wikiMatch = rest.match(/^\[\[([^[\]\r\n|]+?)(?:\|([^[\]\r\n]+?))?\]\]/);
+    if (wikiMatch && wikiMatch[1].trim()) {
+      const label = wikiMatch[2] ?? wikiMatch[1];
+      const prefixLen = wikiMatch[2] !== undefined ? 2 + wikiMatch[1].length + 1 : 2;
+      if (plainSeen + label.length >= remainingPlain) {
+        return rawPos + prefixLen + (remainingPlain - plainSeen);
+      }
+      plainSeen += label.length;
+      rawPos += wikiMatch[0].length;
       continue;
     }
     const linkMatch = rest.match(/^(!?)\[([^\]]*)\]\(([^)]+)\)/);
@@ -132,6 +159,8 @@ export function mapRenderedOffsetToRaw(raw, plainOffset) {
     const visibleSlice = line.slice(prefixLen)
       .replace(/<span\s+style=(['"])\s*color:[^'"]+\1\s*>/gi, '')
       .replace(/<\/span>/gi, '')
+      .replace(/<u>([^\n]+?)<\/u>/gi, '$1')
+      .replace(/\[\[([^[\]\r\n|]+?)(?:\|([^[\]\r\n]+?))?\]\]/g, (_, target, alias) => alias ?? target)
       .replace(/!?\[([^\]]*)\]\([^)]+\)/g, '$1')
       .replace(/\*\*|~~|\|\||[`*]/g, '');
     if (plainRemaining <= visibleSlice.length || i === lines.length - 1) {
@@ -324,15 +353,32 @@ class DividerWidget extends WidgetType {
   ignoreEvent() { return false; }
 }
 
+class LigatureWidget extends WidgetType {
+  constructor(out) {
+    super();
+    this.out = out;
+  }
+  eq(other) { return other.out === this.out; }
+  toDOM() {
+    const span = document.createElement('span');
+    span.className = 'ligature-glyph';
+    span.dataset.ligature = this.out;
+    span.setAttribute('aria-hidden', 'true');
+    return span;
+  }
+  ignoreEvent() { return false; }
+}
+
 const inlineRules = [
   { regex: /(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)/g, dynamicFence: true, cls: 'hybrid-live-code' },
   { regex: /\*\*([^*\n]+?)\*\*/g, openLen: 2, closeLen: 2, cls: 'hybrid-live-bold' },
   { regex: /~~([^~\n]+?)~~/g, openLen: 2, closeLen: 2, cls: 'hybrid-live-strike' },
+  { regex: /<u>([^\n]+?)<\/u>/gi, openLen: 3, closeLen: 4, cls: 'hybrid-live-underline' },
   { regex: /\|\|([^|\n]+?)\|\|/g, openLen: 2, closeLen: 2, cls: 'hybrid-live-spoiler' },
   { regex: /(?<!\*)\*(?!\*)([^*\n]+?)(?<!\*)\*(?!\*)/g, openLen: 1, closeLen: 1, cls: 'hybrid-live-italic' },
 ];
 
-function collectInlineDecorations(lineText, lineFrom, isActive, addMark, addReplace) {
+function collectInlineDecorations(lineText, lineFrom, isActive, addMark, addReplace, lineLigatures = null, prefixOffset = 0) {
   const hiddenSpans = [];
   const canHide = (from, to) => from < to && !hiddenSpans.some(([s, e]) => from < e && to > s);
   const reserveHidden = (from, to, widget = null) => {
@@ -341,6 +387,12 @@ function collectInlineDecorations(lineText, lineFrom, isActive, addMark, addRepl
     addReplace(from, to, widget);
     return true;
   };
+
+  const codeSpans = [];
+  for (const match of lineText.matchAll(/(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)/g)) {
+    codeSpans.push([lineFrom + match.index, lineFrom + match.index + match[0].length]);
+  }
+  const inCodeSpan = (from, to) => codeSpans.some(([s, e]) => from < e && to > s);
 
   for (const match of lineText.matchAll(/<span\s+style=(['"])\s*color:\s*(#[\da-f]{3}(?:[\da-f]{3})?|[a-z]+)\s*;?\s*\1\s*>([\s\S]*?)<\/span>/gi)) {
     const start = lineFrom + match.index;
@@ -359,6 +411,27 @@ function collectInlineDecorations(lineText, lineFrom, isActive, addMark, addRepl
     }
   }
 
+  for (const match of lineText.matchAll(/\[\[([^[\]\r\n|]+?)(?:\|([^[\]\r\n]+?))?\]\]/g)) {
+    if (!match[1].trim()) continue;
+    const start = lineFrom + match.index;
+    const end = start + match[0].length;
+    if (inCodeSpan(start, end)) continue;
+    const target = match[1];
+    const alias = match[2];
+    const labelStart = alias !== undefined ? start + 2 + target.length + 1 : start + 2;
+    const labelEnd = end - 2;
+    if (isActive) {
+      addMark(start, labelStart, 'hybrid-marker');
+      addMark(labelEnd, end, 'hybrid-marker');
+    } else {
+      reserveHidden(start, labelStart);
+      reserveHidden(labelEnd, end);
+    }
+    if (labelStart < labelEnd) {
+      addMark(labelStart, labelEnd, 'hybrid-live-wiki-link', { 'data-wiki-target': target, 'data-local-link': wikiLinkKind(target), title: target });
+    }
+  }
+
   for (const match of lineText.matchAll(/(?<!!)\[([^\]]+)\]\(([^)\s]+)\)/g)) {
     const start = lineFrom + match.index;
     const labelStart = start + 1;
@@ -372,7 +445,12 @@ function collectInlineDecorations(lineText, lineFrom, isActive, addMark, addRepl
       reserveHidden(labelEnd, end);
     }
     if (labelStart < labelEnd) {
-      addMark(labelStart, labelEnd, 'hybrid-live-link', { 'data-href': match[2], title: `Ctrl+Click to open ${match[2]}` });
+      const localKind = localLinkKind(match[2]);
+      addMark(labelStart, labelEnd, 'hybrid-live-link', {
+        'data-href': match[2],
+        ...(localKind ? { 'data-local-link': localKind } : {}),
+        title: `Ctrl+Click to open ${match[2]}`,
+      });
     }
   }
 
@@ -386,7 +464,7 @@ function collectInlineDecorations(lineText, lineFrom, isActive, addMark, addRepl
       const innerStart = start + markerOpenLen;
       const innerEnd = start + match[0].length - markerCloseLen;
       const end = start + match[0].length;
-      if (innerStart >= innerEnd) continue;
+      if (innerStart >= innerEnd || (!rule.dynamicFence && inCodeSpan(start, end))) continue;
       if (isActive) {
         addMark(start, innerStart, 'hybrid-marker');
         addMark(innerEnd, end, 'hybrid-marker');
@@ -398,9 +476,117 @@ function collectInlineDecorations(lineText, lineFrom, isActive, addMark, addRepl
       addMark(innerStart, innerEnd, rule.cls);
     }
   }
+
+  if (lineLigatures?.length) {
+    const contentFrom = lineFrom + prefixOffset;
+    for (const m of lineLigatures) {
+      if (m.from < contentFrom) continue;
+      if (inCodeSpan(m.from, m.to)) continue;
+      if (hiddenSpans.some(([s, e]) => m.from < e && m.to > s)) continue;
+      hiddenSpans.push([m.from, m.to]);
+      addReplace(m.from, m.to, new LigatureWidget(m.out));
+    }
+  }
 }
 
-function buildLiveDecorations(view, isReadOnly) {
+const listItemLinePattern = /^([ \t]*)((?:[-*+]|\d+[.)])[ \t]+\[[ xX]\](?:[ \t]+|$)|[-*+][ \t]+|\d+[.)][ \t]+)/;
+
+/**
+ * Returns true when the raw Markdown block begins with a bullet, numbered, or task list item.
+ */
+export function isListBlockMarkdown(raw) {
+  for (const line of String(raw || '').split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    return listItemLinePattern.test(line);
+  }
+  return false;
+}
+
+/**
+ * Splits a raw Markdown list block into depth-first item spans matching the rendered `<li>` order.
+ */
+export function parseMarkdownListItems(raw) {
+  if (!raw) return [];
+  const lines = [];
+  let offset = 0;
+  for (const match of raw.matchAll(/[^\r\n]*(?:\r?\n|$)/g)) {
+    const lineRaw = match[0];
+    if (!lineRaw) break;
+    const text = lineRaw.replace(/\r?\n$/, '');
+    lines.push({ start: offset, end: offset + lineRaw.length, text });
+    offset += lineRaw.length;
+  }
+  const expandedIndent = value => value.replace(/\t/g, '    ').length;
+  const items = [];
+  const stack = [];
+  let inCode = false;
+  let fenceChar = '';
+  let fenceLength = 0;
+
+  const finalizeOwn = (entry, endLine) => {
+    if (entry.ownEndOffset !== null) return;
+    let lastLine = endLine;
+    while (lastLine > entry.startLine && !lines[lastLine].text.trim()) lastLine--;
+    entry.ownEndLine = lastLine;
+    entry.ownEndOffset = lines[lastLine].end;
+  };
+
+  const popEntry = (entry, endLine) => {
+    let lastLine = endLine;
+    while (lastLine > entry.startLine && !lines[lastLine].text.trim()) lastLine--;
+    entry.endLine = lastLine;
+    entry.endOffset = lines[lastLine].end;
+    finalizeOwn(entry, endLine);
+  };
+
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+    const line = lines[lineIndex];
+    if (!inCode) {
+      const openFence = matchOpeningFence(line.text);
+      if (openFence && stack.length > 0 && expandedIndent(line.text.match(/^[ \t]*/)[0]) >= stack.at(-1).contentIndent) {
+        inCode = true;
+        fenceChar = openFence.char;
+        fenceLength = openFence.length;
+        continue;
+      }
+      const match = line.text.match(listItemLinePattern);
+      if (match) {
+        const indent = expandedIndent(match[1]);
+        const basePrefix = match[2].match(/^(?:[-*+]|\d+[.)])[ \t]+/)?.[0] || match[2];
+        const contentIndent = indent + basePrefix.length;
+        while (stack.length && indent < stack.at(-1).contentIndent) {
+          popEntry(stack.pop(), lineIndex - 1);
+        }
+        if (stack.length) finalizeOwn(stack.at(-1), lineIndex - 1);
+        const item = {
+          index: items.length,
+          startLine: lineIndex,
+          endLine: lineIndex,
+          ownEndLine: lineIndex,
+          startOffset: line.start,
+          endOffset: line.end,
+          ownEndOffset: null,
+          indent,
+          contentIndent,
+          hasTask: /^[-*+]|\d+[.)]/.test(match[2]) && /\[[ xX]\]/.test(match[2]),
+        };
+        items.push(item);
+        stack.push(item);
+      }
+    } else if (isClosingFence(line.text, fenceChar, fenceLength)) {
+      inCode = false;
+      fenceChar = '';
+      fenceLength = 0;
+    }
+  }
+
+  while (stack.length) {
+    popEntry(stack.pop(), lines.length - 1);
+  }
+  return items;
+}
+
+function buildLiveDecorations(view, isReadOnly, getLigaturesMode = () => 'aesthetic', getSearchMatches = () => []) {
   const ranges = [];
   const addLine = (pos, cls, attributes) => ranges.push(Decoration.line({ ...(cls ? { class: cls } : {}), ...(attributes ? { attributes } : {}) }).range(pos));
   const addMark = (from, to, cls, attributes) => {
@@ -411,10 +597,54 @@ function buildLiveDecorations(view, isReadOnly) {
   };
 
   const activeLines = new Set();
-  for (const range of view.state.selection.ranges) {
+  const selections = view.state.selection.ranges;
+  for (const range of selections) {
     const startLine = view.state.doc.lineAt(range.from).number;
     const endLine = view.state.doc.lineAt(range.to).number;
     for (let n = startLine; n <= endLine; n++) activeLines.add(n);
+  }
+
+  const docText = view.state.doc.toString();
+  const searchMatches = getSearchMatches() || [];
+  const docLigatures = getLigaturesMode() === 'aesthetic'
+    ? findLigatureMatchesInMarkdown(docText).filter(m => {
+      for (const sel of selections) {
+        if (sel.from <= m.to && sel.to >= m.from) return false;
+      }
+      if (searchMatches.some(sm => m.from < sm.to && m.to > sm.from)) return false;
+      return true;
+    })
+    : [];
+  const ligaturesForLine = (lineFrom, lineLength) => {
+    if (!docLigatures.length) return null;
+    const lineEnd = lineFrom + lineLength;
+    const hits = docLigatures.filter(m => m.from >= lineFrom && m.to <= lineEnd);
+    return hits.length ? hits : null;
+  };
+  const activeItemRoles = new Map();
+  if (isListBlockMarkdown(docText)) {
+    const items = parseMarkdownListItems(docText);
+    const activeItemIndices = new Set();
+    for (const range of view.state.selection.ranges) {
+      const headLine = view.state.doc.lineAt(range.head).number - 1;
+      const anchorLine = view.state.doc.lineAt(range.anchor).number - 1;
+      const fromLine = Math.min(headLine, anchorLine);
+      const toLine = Math.max(headLine, anchorLine);
+      for (const item of items) {
+        if (toLine >= item.startLine && fromLine <= item.ownEndLine) {
+          activeItemIndices.add(item.index);
+        }
+      }
+    }
+    for (const item of items) {
+      if (!activeItemIndices.has(item.index)) continue;
+      const firstNum = item.startLine + 1;
+      const lastNum = item.ownEndLine + 1;
+      for (let num = firstNum; num <= lastNum; num++) {
+        const role = firstNum === lastNum ? 'single' : num === firstNum ? 'start' : num === lastNum ? 'end' : 'mid';
+        activeItemRoles.set(num, role);
+      }
+    }
   }
 
   // Also tag generic syntaxTree Mark tokens on active lines so nested edge cases get marker styling cleanly.
@@ -435,6 +665,8 @@ function buildLiveDecorations(view, isReadOnly) {
     const clean = line.text.endsWith('\r') ? line.text.slice(0, -1) : line.text;
     const trimmed = clean.trim();
     const isActive = activeLines.has(number);
+    const itemRole = activeItemRoles.get(number);
+    if (itemRole) addLine(line.from, `hybrid-active-item hybrid-active-item-${itemRole}`);
     if (!inCode) {
       const openFence = matchOpeningFence(clean);
       if (openFence) {
@@ -462,7 +694,7 @@ function buildLiveDecorations(view, isReadOnly) {
       addLine(line.from, `hybrid-line-h${level}`);
       if (isActive) addMark(line.from, line.from + heading[1].length, 'hybrid-marker');
       else addReplace(line.from, line.from + heading[1].length);
-      collectInlineDecorations(clean, line.from, isActive, addMark, addReplace);
+      collectInlineDecorations(clean, line.from, isActive, addMark, addReplace, ligaturesForLine(line.from, clean.length), heading[1].length);
       continue;
     }
 
@@ -484,7 +716,7 @@ function buildLiveDecorations(view, isReadOnly) {
       const prefixEnd = line.from + calloutHeader[1].length + calloutHeader[2].length;
       if (isActive) addMark(line.from, prefixEnd, 'hybrid-marker');
       else addReplace(line.from, prefixEnd, new CalloutBadgeWidget(type));
-      collectInlineDecorations(clean, line.from, isActive, addMark, addReplace);
+      collectInlineDecorations(clean, line.from, isActive, addMark, addReplace, ligaturesForLine(line.from, clean.length), calloutHeader[1].length + calloutHeader[2].length);
       continue;
     }
 
@@ -493,7 +725,7 @@ function buildLiveDecorations(view, isReadOnly) {
       addLine(line.from, 'hybrid-line-quote');
       if (isActive) addMark(line.from, line.from + quote[1].length, 'hybrid-marker');
       else addReplace(line.from, line.from + quote[1].length);
-      collectInlineDecorations(clean, line.from, isActive, addMark, addReplace);
+      collectInlineDecorations(clean, line.from, isActive, addMark, addReplace, ligaturesForLine(line.from, clean.length), quote[1].length);
       continue;
     }
 
@@ -509,7 +741,7 @@ function buildLiveDecorations(view, isReadOnly) {
         addReplace(line.from + indentLen, line.from + prefixLen, new CheckboxWidget(checked, charPos, isReadOnly()));
         if (checked && prefixLen < clean.length) addMark(line.from + prefixLen, line.from + clean.length, 'hybrid-live-task-done');
       }
-      collectInlineDecorations(clean, line.from, isActive, addMark, addReplace);
+      collectInlineDecorations(clean, line.from, isActive, addMark, addReplace, ligaturesForLine(line.from, clean.length), prefixLen);
       continue;
     }
 
@@ -519,7 +751,17 @@ function buildLiveDecorations(view, isReadOnly) {
       const markerEnd = indentLen + bullet[2].length;
       if (isActive) addMark(line.from + indentLen, line.from + markerEnd, 'hybrid-marker');
       else addReplace(line.from + indentLen, line.from + markerEnd, new BulletWidget());
-      collectInlineDecorations(clean, line.from, isActive, addMark, addReplace);
+      collectInlineDecorations(clean, line.from, isActive, addMark, addReplace, ligaturesForLine(line.from, clean.length), markerEnd);
+      continue;
+    }
+
+    const ordered = clean.match(/^([ \t]*)(\d+\.[ \t]+)(.*)$/);
+    if (ordered) {
+      const indentLen = ordered[1].length;
+      const markerEnd = indentLen + ordered[2].length;
+      if (isActive) addMark(line.from + indentLen, line.from + markerEnd, 'hybrid-marker');
+      else addMark(line.from + indentLen, line.from + markerEnd, 'hybrid-live-ordered');
+      collectInlineDecorations(clean, line.from, isActive, addMark, addReplace, ligaturesForLine(line.from, clean.length), markerEnd);
       continue;
     }
 
@@ -528,7 +770,7 @@ function buildLiveDecorations(view, isReadOnly) {
       continue;
     }
 
-    collectInlineDecorations(clean, line.from, isActive, addMark, addReplace);
+    collectInlineDecorations(clean, line.from, isActive, addMark, addReplace, ligaturesForLine(line.from, clean.length), 0);
   }
 
   return Decoration.set(ranges, true);
@@ -537,12 +779,17 @@ function buildLiveDecorations(view, isReadOnly) {
 /**
  * Returns CodeMirror 6 extensions providing Obsidian-style line/item-level Live Preview.
  */
-export function createLivePreviewExtension({ onOpenUrl = () => {}, isReadOnly = () => false } = {}) {
+export function createLivePreviewExtension({ onOpenUrl = () => {}, isReadOnly = () => false, getLigaturesMode = () => 'aesthetic', getSearchMatches = () => [] } = {}) {
   const plugin = ViewPlugin.fromClass(class {
-    constructor(view) { this.decorations = buildLiveDecorations(view, isReadOnly); }
+    constructor(view) { this.decorations = buildLiveDecorations(view, isReadOnly, getLigaturesMode, getSearchMatches); }
     update(update) {
-      if (update.docChanged || update.selectionSet || update.viewportChanged) {
-        this.decorations = buildLiveDecorations(update.view, isReadOnly);
+      if (
+        update.docChanged
+        || update.selectionSet
+        || update.viewportChanged
+        || update.transactions.some(tr => tr.effects.some(effect => effect.is(refreshLivePreviewEffect)))
+      ) {
+        this.decorations = buildLiveDecorations(update.view, isReadOnly, getLigaturesMode, getSearchMatches);
       }
     }
   }, { decorations: value => value.decorations });

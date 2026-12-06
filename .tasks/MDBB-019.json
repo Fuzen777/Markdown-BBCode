@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-019",
+  "aliases": [],
+  "title": "Prevent Ctrl+D from duplicating a toggle block twice",
+  "description": "BUG - Ctrl + D on a toggle block will duplicate it twice.",
+  "type": "bug",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "quick-win"
+  ],
+  "order": 1250.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [],
+  "created_at": "2026-11-29T02:01:29Z",
+  "updated_at": "2026-11-29T07:53:18Z",
+  "closed_at": "2026-11-29T07:53:18Z"
+}

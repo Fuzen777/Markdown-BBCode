@@ -142,6 +142,45 @@ async function installFilesystemBridge(page, { dirs = [], files = {}, session = 
           }
           return hits;
         }
+        if (command === 'index_workspace_files') {
+          const roots = Array.isArray(args.roots) ? args.roots : [];
+          const maxDepth = typeof args.maxDepth === 'number' ? args.maxDepth : 5;
+          const maxFiles = typeof args.maxFiles === 'number' ? args.maxFiles : 5000;
+          const seen = new Set();
+          const indexed = [];
+          for (const root of roots) {
+            const cleanRoot = norm(root);
+            const cleanLower = cleanRoot.toLowerCase();
+            const prefix = cleanLower.endsWith('\\') ? cleanLower : cleanLower + '\\';
+            for (const dp of dirSet) {
+              if (indexed.length >= maxFiles) break;
+              const lower = norm(dp).toLowerCase();
+              if (!lower.startsWith(prefix)) continue;
+              const rel = dp.slice(cleanRoot.replace(/[\\/]+$/, '').length + 1);
+              const parts = rel.split(/[\\/]/).filter(Boolean);
+              if (!parts.length || parts.length - 1 > maxDepth) continue;
+              if (parts.some(seg => ignored(seg))) continue;
+              if (seen.has(`dir:${lower}`)) continue;
+              seen.add(`dir:${lower}`);
+              indexed.push({ name: parts.at(-1), path: dp, relPath: rel.replace(/\\/g, '/'), kind: 'folder', isDir: true });
+            }
+            for (const fp of Object.keys(fileMap)) {
+              if (indexed.length >= maxFiles) break;
+              const lower = norm(fp).toLowerCase();
+              if (!lower.startsWith(prefix)) continue;
+              const rel = fp.slice(cleanRoot.replace(/[\\/]+$/, '').length + 1);
+              const parts = rel.split(/[\\/]/).filter(Boolean);
+              if (!parts.length || parts.length - 1 > maxDepth) continue;
+              if (parts.slice(0, -1).some(seg => ignored(seg))) continue;
+              const kind = kindOf(fp, fileMap[fp].kind);
+              if (!kind || seen.has(`file:${lower}`)) continue;
+              seen.add(`file:${lower}`);
+              indexed.push({ name: parts.at(-1), path: fp, relPath: rel.replace(/\\/g, '/'), kind, isDir: false });
+            }
+          }
+          indexed.sort((a, b) => a.relPath.toLowerCase().localeCompare(b.relPath.toLowerCase()));
+          return indexed;
+        }
         if (command === 'create_file') {
           const clean = norm(args.path);
           if (Object.keys(fileMap).some(k => norm(k).toLowerCase() === clean.toLowerCase())) {
@@ -228,6 +267,71 @@ test('Folder Browser opens by default, toggles, resizes, persists and fits narro
   await expect(page.locator('.tiptap')).toBeVisible();
 });
 
+test('navigator mouse buttons replace or add tabs, reuse open tabs, show distinct file icons, hide extensions and place dot beside icon', async ({ page }) => {
+  const root = 'C:\\Project';
+  await installFilesystemBridge(page, { files: {
+    [root + '\\A.md']: 'Alpha',
+    [root + '\\B.md']: 'Beta',
+    [root + '\\Guide.mdbbcode']: '---\nbbcodeFormat: nexus\n---\n\nGamma',
+    [root + '\\Notes.txt']: 'Plain text',
+    [root + '\\Old.bbcode']: '[b]Legacy[/b]',
+    [root + '\\Sub\\C.md']: 'Child',
+  } });
+  await page.evaluate(root => { window.fsMock.pendingPaths.push(root); window.fsMock.emit('open-files'); }, root);
+  const row = name => page.locator('.folder-tree-row', { has: page.getByText(name, { exact: true }) });
+  const tabs = page.locator('#tabs [role="tab"]');
+
+  // Extensions are hidden while distinct icons and full-path tooltips remain intact.
+  await expect(row('A')).toHaveAttribute('data-file-type', 'markdown');
+  await expect(row('Guide')).toHaveAttribute('data-file-type', 'mdbbcode');
+  await expect(row('Notes')).toHaveAttribute('data-file-type', 'txt');
+  await expect(row('Old')).toHaveAttribute('data-file-type', 'bbcode');
+  await expect(row('A').locator('.folder-entry-name')).toHaveAttribute('title', root + '\\A.md');
+  const iconSvgs = await page.evaluate(() => ['A', 'Guide', 'Notes', 'Old'].map(stem => {
+    const r = [...document.querySelectorAll('.folder-tree-row')].find(el => el.querySelector('.folder-entry-name')?.textContent === stem);
+    return r?.querySelector('.folder-type-icon svg')?.innerHTML || '';
+  }));
+  expect(new Set(iconSvgs).size).toBe(4);
+
+  // Opening updates the indicator dot placed right beside the file icon (inside .folder-chevron, before the icon).
+  await row('A').click();
+  await expect(tabs).toHaveCount(1);
+  const dotOrder = await row('A').evaluate(el => {
+    const children = [...el.children];
+    const chevronIdx = children.findIndex(c => c.classList.contains('folder-chevron'));
+    const iconIdx = children.findIndex(c => c.classList.contains('material-icon'));
+    const labelIdx = children.findIndex(c => c.classList.contains('folder-entry-name'));
+    return { hasDot: Boolean(el.querySelector('.folder-chevron .folder-open-dot')), chevronIdx, iconIdx, labelIdx };
+  });
+  expect(dotOrder).toEqual({ hasDot: true, chevronIdx: 0, iconIdx: 1, labelIdx: 2 });
+  await page.screenshot({ path: 'test-results/folder-browser-icons-dot.png' });
+
+  await row('B').click({ button: 'middle' });
+  await expect(tabs).toHaveCount(2);
+  await expect(tabs.last()).toHaveAttribute('aria-selected', 'true');
+
+  // Re-opening an already-open file via left-click, middle-click or context menu activates its existing tab without duplicating.
+  await row('A').click();
+  await expect(tabs).toHaveCount(2);
+  await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
+  await row('B').click({ button: 'middle' });
+  await expect(tabs).toHaveCount(2);
+  await expect(tabs.last()).toHaveAttribute('aria-selected', 'true');
+  await row('A').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Open', exact: true }).click();
+  await expect(tabs).toHaveCount(2);
+  await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
+
+  // Dragging reorders siblings and moves items into folders cleanly.
+  await row('A').dragTo(row('Sub'), { targetPosition: { x: 22, y: 1 } });
+  await expect(page.locator('.folder-tree-row').first()).toContainText('A');
+  await row('A').dragTo(row('Sub'));
+  await expect(page.locator('.folder-tree-row[data-path]').filter({ hasText: 'A' })).toHaveAttribute('data-path', root + '\\Sub\\A.md');
+  await expect.poll(() => page.evaluate(() => window.fsMock.session.documents.find(doc => doc.path?.endsWith('A.md'))?.path)).toBe(root + '\\Sub\\A.md');
+});
+
+const rowByPath = (page, entryPath) => page.locator(`#folder-tree .folder-tree-row[data-path="${entryPath.replace(/[\\"]/g, '\\$&')}"]`);
+
 test('auto-follows active file, climbs breadcrumbs to monorepo, pins folders, filters assets and locks root', async ({ page }) => {
   await installFilesystemBridge(page, {
     dirs: [
@@ -256,7 +360,8 @@ test('auto-follows active file, climbs breadcrumbs to monorepo, pins folders, fi
     window.fsMock.emit('open-files');
   });
   await expect(page.locator('#folder-root-name')).toHaveText('ModA');
-  await expect(page.locator('.folder-tree-row.active')).toContainText('overview.md');
+  await expect(page.locator('.folder-tree-row.active')).toContainText('overview');
+  await expect(page.locator('.folder-tree-row.active .folder-entry-name')).toHaveText('overview');
   await expect(page.locator('.folder-tree')).not.toContainText('textures.dds');
 
   // Climb via breadcrumb to Monorepo
@@ -264,7 +369,7 @@ test('auto-follows active file, climbs breadcrumbs to monorepo, pins folders, fi
   await expect(page.locator('#folder-root-name')).toHaveText('Monorepo');
   await expect(page.locator('.folder-tree')).toContainText('ModA');
   await expect(page.locator('.folder-tree')).toContainText('ModB');
-  await expect(page.locator('.folder-tree')).toContainText('notes.bbcode');
+  await expect(rowByPath(page, 'C:\\Mods\\Monorepo\\notes.bbcode').locator('.folder-entry-name')).toHaveText('notes');
   await expect(page.locator('.folder-badge-import')).toHaveText('Import');
   await expect(page.locator('.folder-tree')).not.toContainText('Textures');
   await expect(page.locator('.folder-tree')).not.toContainText('EmptyDir');
@@ -282,7 +387,7 @@ test('auto-follows active file, climbs breadcrumbs to monorepo, pins folders, fi
 
   // Recursive search finds nested ModB file
   await page.getByLabel('Filter Folder Files', { exact: true }).fill('install');
-  await expect(page.locator('.folder-search-row')).toContainText('install.markdown');
+  await expect(page.locator('.folder-search-row .folder-entry-name')).toHaveText('install');
   await page.locator('.folder-search-row').click();
   await expect(page.getByRole('tab', { name: 'install.markdown', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Clear File Filter', exact: true }).click();
@@ -297,7 +402,7 @@ test('auto-follows active file, climbs breadcrumbs to monorepo, pins folders, fi
 
   await page.getByRole('button', { name: 'Reveal Active File', exact: true }).click();
   await expect(page.locator('#folder-root-name')).toHaveText('Outside');
-  await expect(page.locator('.folder-tree-row.active')).toContainText('scratch.md');
+  await expect(page.locator('.folder-tree-row.active')).toContainText('scratch');
 });
 
 test('smart .txt auto-detects BBCode vs Markdown, and Explorer supports New File, Rename, Context Menu and Folder Drop', async ({ page }) => {
@@ -319,12 +424,12 @@ test('smart .txt auto-detects BBCode vs Markdown, and Explorer supports New File
   await expect(page.locator('#folder-root-name')).toHaveText('Workspace');
 
   // .txt with Markdown opens directly as editable file
-  await page.locator('.folder-tree-row', { hasText: 'readme.txt' }).click();
+  await rowByPath(page, 'C:\\Mods\\Workspace\\readme.txt').click();
   await expect(page.getByRole('tab', { name: 'readme.txt', exact: true })).toBeVisible();
   await expect(page.locator('.tiptap h1')).toHaveText('Direct Markdown');
 
   // .txt with BBCode triggers one-time BBCode import protecting the original .txt
-  await page.locator('.folder-tree-row', { hasText: 'old_nexus.txt' }).click();
+  await rowByPath(page, 'C:\\Mods\\Workspace\\old_nexus.txt').click();
   await expect(page.getByRole('tab', { name: /old_nexus\.imported/ })).toBeVisible();
   expect(await page.evaluate(() => window.fsMock.files['C:\\Mods\\Workspace\\old_nexus.txt'].content)).toContain('[b]Legacy BBCode[/b]');
 
@@ -341,7 +446,7 @@ test('smart .txt auto-detects BBCode vs Markdown, and Explorer supports New File
   expect(await page.evaluate(() => Boolean(window.fsMock.files['C:\\Mods\\Workspace\\changelog.md']))).toBe(true);
 
   // Rename via Context Menu updates the open tab cleanly + Reveal In Explorer works
-  const targetRow = page.locator('.folder-tree-row', { hasText: 'changelog.md' });
+  const targetRow = rowByPath(page, 'C:\\Mods\\Workspace\\changelog.md');
   await targetRow.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Reveal In Explorer', exact: true }).click();
   expect(await page.evaluate(() => window.fsMock.revealedPaths)).toEqual(['C:\\Mods\\Workspace\\changelog.md']);
@@ -352,7 +457,7 @@ test('smart .txt auto-detects BBCode vs Markdown, and Explorer supports New File
   await renameInput.fill('whats-new.md');
   await renameInput.press('Enter');
   await expect(page.getByRole('tab', { name: 'whats-new.md', exact: true })).toBeVisible();
-  await expect(page.locator('.folder-tree')).toContainText('whats-new.md');
+  await expect(rowByPath(page, 'C:\\Mods\\Workspace\\whats-new.md').locator('.folder-entry-name')).toHaveText('whats-new');
 });
 
 test('Folder Browser shows linked subfolders and opens extensionless readable symlinks natively', async ({ page }) => {
@@ -408,13 +513,13 @@ test('Dist/Build folders with readable files appear and window activation refres
   await expect(page.locator('.folder-tree')).not.toContainText('Build');
 
   await page.locator('.folder-tree-row', { hasText: 'Dist' }).click();
-  await expect(page.locator('.folder-tree')).toContainText('Auto Doors - Nexus Description.mdbbcode');
+  await expect(rowByPath(page, 'C:\\Mods\\Enshrouded\\Dist\\Auto Doors - Nexus Description.mdbbcode').locator('.folder-entry-name')).toHaveText('Auto Doors - Nexus Description');
   await expect(page.locator('.folder-tree')).not.toContainText('cover.png');
 
   await page.locator('.folder-tree-row', { hasText: 'Sub' }).click();
-  const initialRow = page.locator('.folder-tree-row', { hasText: 'initial.md' });
+  const initialRow = rowByPath(page, 'C:\\Mods\\Enshrouded\\Sub\\initial.md');
   await expect(initialRow).toBeVisible();
-  await expect(initialRow).toHaveAttribute('data-path', 'C:\\Mods\\Enshrouded\\Sub\\initial.md');
+  await expect(initialRow.locator('.folder-entry-name')).toHaveText('initial');
 
   // External file changes + window-focused refresh expanded directories and preserve path casing.
   await page.waitForTimeout(150);
@@ -434,11 +539,11 @@ test('Dist/Build folders with readable files appear and window activation refres
     delete window.fsMock.files['C:\\Mods\\Enshrouded\\Sub\\initial.md'];
     window.fsMock.emit('window-focused');
   });
-  await expect(page.locator('.folder-tree')).toContainText('Better Spells - Nexus Description.mdbbcode');
-  const addedRow = page.locator('.folder-tree-row', { hasText: 'added.md' });
+  await expect(page.locator('.folder-tree')).toContainText('Better Spells - Nexus Description');
+  const addedRow = rowByPath(page, 'C:\\Mods\\Enshrouded\\Sub\\added.md');
   await expect(addedRow).toBeVisible();
-  await expect(addedRow).toHaveAttribute('data-path', 'C:\\Mods\\Enshrouded\\Sub\\added.md');
-  await expect(page.locator('.folder-tree')).not.toContainText('initial.md');
+  await expect(addedRow.locator('.folder-entry-name')).toHaveText('added');
+  await expect(rowByPath(page, 'C:\\Mods\\Enshrouded\\Sub\\initial.md')).toHaveCount(0);
 
   // Active inline New File input is preserved when window activation events fire.
   await page.getByRole('button', { name: 'New File', exact: true }).click();
@@ -474,6 +579,289 @@ test('Dist/Build folders with readable files appear and window activation refres
   });
   await page.keyboard.press('Control+Shift+E');
   await expect(page.locator('#folder-sidebar')).toBeVisible();
-  await expect(page.locator('.folder-tree')).toContainText('created-while-hidden.md');
-  await expect(page.locator('.folder-tree')).toContainText('while-typing.md');
+  await expect(rowByPath(page, 'C:\\Mods\\Enshrouded\\created-while-hidden.md')).toBeVisible();
+  await expect(rowByPath(page, 'C:\\Mods\\Enshrouded\\while-typing.md')).toBeVisible();
+});
+
+test('@ and [[ workspace file linking, Settings depth/up controls, colorful icons, lint bars and animated reorder', async ({ page }) => {
+  await installFilesystemBridge(page, {
+    dirs: [
+      'C:\\Workspace\\ModA',
+      'C:\\Workspace\\ModA\\Sub',
+      'C:\\Workspace\\ModB',
+    ],
+    files: {
+      'C:\\Workspace\\ModA\\Index.md': '# Index',
+      'C:\\Workspace\\ModA\\Sub\\Install Guide.md': '# Install Guide',
+      'C:\\Workspace\\ModA\\Readme.mdbbcode': '# Readme Mdbbcode',
+      'C:\\Workspace\\ModA\\Legacy.bbcode': '[b]Legacy[/b]',
+      'C:\\Workspace\\ModA\\Notes.txt': 'Plain notes',
+      'C:\\Workspace\\ModB\\Shared Tips.md': '# Shared Tips',
+    },
+  });
+
+  await page.evaluate(() => {
+    window.fsMock.pendingPaths.push('C:\\Workspace\\ModA\\Index.md');
+    window.fsMock.emit('open-files');
+  });
+  const untitledClose = page.getByRole('button', { name: 'Close Untitled 1', exact: true });
+  if (await untitledClose.count()) {
+    await untitledClose.locator('..').hover();
+    await untitledClose.click();
+  }
+  await expect(page.locator('#tabs [role="tab"]')).toHaveCount(1);
+  await page.screenshot({ path: 'test-results/folder-icons-new.png' });
+
+  // Settings General exposes File Linking Subfolder Depth and Parent Folders Up.
+  await page.keyboard.press('Control+,');
+  const depthInput = page.getByLabel('Subfolder Depth', { exact: true });
+  const upInput = page.getByLabel('Parent Folders Up', { exact: true });
+  await expect(depthInput).toHaveValue('5');
+  await expect(upInput).toHaveValue('1');
+  await depthInput.fill('3');
+  await depthInput.press('Enter');
+  await page.keyboard.press('Escape');
+
+  // Visual @ link picker inserts relative Markdown link and Ctrl+Click opens target tab.
+  await page.locator('.tiptap').click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('See @Install');
+  const picker = page.locator('.file-link-picker');
+  await expect(picker).toBeVisible();
+  await page.screenshot({ path: 'test-results/file-link-picker.png' });
+  await page.keyboard.press('Enter');
+  const linkEl = page.locator('.tiptap a', { hasText: 'Install Guide' });
+  await expect(linkEl).toHaveAttribute('href', 'Sub/Install%20Guide.md');
+
+  await linkEl.click({ modifiers: ['Control'] });
+  await expect(page.locator('#tabs [role="tab"]')).toHaveCount(2);
+  await expect(page.locator('#tabs [role="tab"].active, #tabs [role="tab"][aria-selected="true"]').first()).toContainText('Install Guide');
+
+  // Hybrid [[ picker finds sibling parent-folder Shared Tips (via maxUp: 1) and Ctrl+Click opens it.
+  await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  await page.locator('#hybrid-blocks .hybrid-block').first().click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' [[Shared');
+  await expect(picker).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('textbox', { name: 'Active Block Markdown' })).toContainText('[[Shared Tips]]');
+  await page.locator('#hybrid-blocks .cm-content').press('Escape');
+  await page.locator('.hybrid-preview .wiki-link[data-wiki-target="Shared Tips"]').click({ modifiers: ['Control'] });
+  await expect(page.locator('#tabs [role="tab"]')).toHaveCount(3);
+
+  // Source @ linking works identically.
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await page.locator('#markdown-source').click();
+  await page.locator('#markdown-source').press('Control+End');
+  await page.keyboard.type('\nSee @Readme');
+  await expect(picker).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#markdown-source')).toHaveValue(/\[Readme\]\(\.\.\/ModA\/Readme\.mdbbcode\)/);
+
+  // Smooth animated sibling displacement during tab drag.
+  const tabGroups = page.locator('#tabs .tab-group');
+  const box0 = await tabGroups.nth(0).boundingBox();
+  const box2 = await tabGroups.nth(2).boundingBox();
+  await page.mouse.move(box0.x + box0.width / 2, box0.y + box0.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box2.x + box2.width - 4, box2.y + box2.height / 2, { steps: 6 });
+  await expect(page.locator('#tabs')).toHaveClass(/reorder-displacing/);
+  const heldTabTransform = await tabGroups.nth(0).evaluate(el => ({ opacity: parseFloat(getComputedStyle(el).opacity), transform: el.style.transform }));
+  expect(heldTabTransform.opacity).toBeGreaterThan(0.3);
+  expect(heldTabTransform.transform).toContain('translateX(');
+  const midTransform = await tabGroups.nth(1).evaluate(el => el.style.transform);
+  expect(midTransform).toContain('translateX(');
+  await page.mouse.up();
+  await expect(page.locator('#tabs')).not.toHaveClass(/reorder-displacing/);
+  await expect(tabGroups.nth(2)).toContainText('Index');
+
+  // Visual lint gutter clearance check + screenshot capture.
+  await page.keyboard.press('Control+,');
+  await page.locator('#settings-tab-linting').click();
+  await page.locator('#settings-lint-enabled').check();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await page.locator('#markdown-source').fill('# H1\n\n#BadHeading\n\n-   Extra bullet space  \n');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await expect(page.locator('.tiptap .lint-block')).not.toHaveCount(0);
+  await page.screenshot({ path: 'test-results/lint-gutter-bars.png' });
+});
+
+test('folder linking (@d and [[d), Ctrl+Click focus in Folder Browser, and Reveal In Explorer popover actions work across modes', async ({ page }) => {
+  await installFilesystemBridge(page, {
+    dirs: [
+      'C:\\Workspace\\ModA',
+      'C:\\Workspace\\ModA\\Assets',
+      'C:\\Workspace\\ModA\\Sub',
+    ],
+    files: {
+      'C:\\Workspace\\ModA\\Index.md': '# Index',
+      'C:\\Workspace\\ModA\\Assets\\Textures.md': '# Textures',
+      'C:\\Workspace\\ModA\\Sub\\Install Guide.md': '# Install Guide',
+    },
+  });
+
+  await page.evaluate(() => {
+    window.fsMock.pendingPaths.push('C:\\Workspace\\ModA\\Index.md');
+    window.fsMock.emit('open-files');
+  });
+  const untitledClose = page.getByRole('button', { name: 'Close Untitled 1', exact: true });
+  if (await untitledClose.count()) {
+    await untitledClose.locator('..').hover();
+    await untitledClose.click();
+  }
+
+  // Space after query breaks link autocomplete cleanly; @d filters strictly to folders.
+  await page.locator('.tiptap').click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('@Install two ');
+  const picker = page.locator('.file-link-picker');
+  await expect(picker).toBeHidden();
+
+  await page.keyboard.type('@d Ass');
+  await expect(picker).toBeVisible();
+  await expect(picker.locator('[role="option"]')).toContainText(['Assets']);
+  await page.keyboard.press('Enter');
+  const folderLink = page.locator('.tiptap a', { hasText: 'Assets' });
+  await expect(folderLink).toHaveAttribute('href', 'Assets/');
+
+  // Hover popover shows Open Folder and Reveal In Explorer for folder links, and Reveal records host invocation.
+  await folderLink.hover();
+  const linkPill = page.locator('.link-popover');
+  await expect(linkPill).toBeVisible();
+  await expect(linkPill.getByRole('button', { name: 'Open Folder', exact: true })).toBeVisible();
+  const revealBtn = linkPill.getByRole('button', { name: 'Reveal In Explorer', exact: true });
+  await expect(revealBtn).toBeVisible();
+  await revealBtn.click();
+  await expect.poll(() => page.evaluate(() => window.fsMock.revealedPaths.slice())).toEqual(['C:\\Workspace\\ModA\\Assets']);
+
+  // Ctrl+Click folder link reveals & selects folder row in Folder Browser without opening an empty tab.
+  await folderLink.click({ modifiers: ['Control'] });
+  const assetsRow = rowByPath(page, 'C:\\Workspace\\ModA\\Assets');
+  await expect(assetsRow).toBeVisible();
+  await expect(assetsRow).toHaveClass(/selected/);
+  await expect(page.locator('#tabs [role="tab"]')).toHaveCount(1);
+
+  // Hybrid [[d folder link inserts [[Sub/]] and Open Folder popover focuses Sub.
+  await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  await page.locator('#hybrid-blocks .hybrid-block').first().click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' [[d Su');
+  await expect(picker).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('textbox', { name: 'Active Block Markdown' })).toContainText('[[Sub/]]');
+  await page.locator('#hybrid-blocks .cm-content').press('Escape');
+  await page.locator('.hybrid-preview .wiki-link[data-wiki-target="Sub/"]').click({ modifiers: ['Control'] });
+  await expect(rowByPath(page, 'C:\\Workspace\\ModA\\Sub')).toHaveClass(/selected/);
+});
+
+test('space-insensitive @ / [[ search, smart space continuation, navigator drag slot preview, and local link styling work together', async ({ page }) => {
+  await installFilesystemBridge(page, {
+    dirs: [
+      'C:\\Workspace\\ModA',
+      'C:\\Workspace\\ModA\\Folder Alpha',
+      'C:\\Workspace\\ModA\\Folder Beta',
+    ],
+    files: {
+      'C:\\Workspace\\ModA\\Index.md': '# Index\n\n[Ext](https://example.com)',
+      'C:\\Workspace\\ModA\\Beta File.md': '# Beta File',
+      'C:\\Workspace\\ModA\\Folder Alpha\\One.md': '# One',
+      'C:\\Workspace\\ModA\\Folder Beta\\Two.md': '# Two',
+      'C:\\Workspace\\ModA\\Sub\\Install Guide.md': '# Install Guide',
+    },
+  });
+
+  await page.evaluate(() => {
+    window.fsMock.pendingPaths.push('C:\\Workspace\\ModA\\Index.md', 'C:\\Workspace\\ModA\\Beta File.md');
+    window.fsMock.emit('open-files');
+  });
+  await page.getByRole('tab', { name: 'Index.md', exact: true }).click();
+
+  // Space-insensitive compact matching + smart space continuation.
+  await page.locator('.tiptap').click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('@InstallGuide');
+  const picker = page.locator('.file-link-picker');
+  await expect(picker).toBeVisible();
+  await expect(picker.locator('[role="option"]')).toContainText(['Install Guide']);
+
+  for (let i = 0; i < '@InstallGuide'.length; i++) await page.keyboard.press('Backspace');
+  await page.keyboard.type('@Install G');
+  await expect(picker).toBeVisible();
+  await expect(picker.locator('[role="option"]')).toContainText(['Install Guide']);
+  await page.keyboard.press('Enter');
+
+  // Folder link + spaced query with no candidate auto-closing picker.
+  await page.keyboard.type(' ');
+  await page.keyboard.type('@d FolderAlp');
+  await expect(picker).toBeVisible();
+  await page.keyboard.press('Enter');
+  await page.keyboard.type(' @Install nomatch');
+  await expect(picker).toBeHidden();
+
+  // Visual distinguishes local file/folder links from external links via data-local-link + icon ::before.
+  const fileChip = page.locator('.tiptap a[data-local-link="file"]', { hasText: 'Install Guide' });
+  const folderChip = page.locator('.tiptap a[data-local-link="folder"]', { hasText: 'Folder Alpha' });
+  const extLink = page.locator('.tiptap a', { hasText: 'Ext' });
+  await expect(fileChip).toHaveCount(1);
+  await expect(folderChip).toHaveCount(1);
+  await expect(extLink).not.toHaveAttribute('data-local-link', /.+/);
+  const chipInfo = await fileChip.evaluate(el => getComputedStyle(el, '::before').maskImage || getComputedStyle(el, '::before').webkitMaskImage);
+  expect(chipInfo).toContain('data:image/svg+xml');
+
+  // Hybrid inactive and active live-preview also tag local links with data-local-link.
+  await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  await expect(page.locator('.hybrid-preview a[data-local-link="file"]')).toHaveCount(1);
+  await expect(page.locator('.hybrid-preview a[data-local-link="folder"]')).toHaveCount(1);
+  await page.locator('.hybrid-preview a[data-local-link="file"]').first().click();
+  await expect(page.locator('.hybrid-live-link[data-local-link="file"]')).toHaveCount(1);
+  await expect(page.locator('.hybrid-live-link[data-local-link="folder"]')).toHaveCount(1);
+
+  // Navigator drag-reorder shows held item in previewed sibling slot and hides when dropping inside a folder.
+  const folderBetaRow = rowByPath(page, 'C:\\Workspace\\ModA\\Folder Beta');
+  const folderAlphaRow = rowByPath(page, 'C:\\Workspace\\ModA\\Folder Alpha');
+  const betaBox = await folderBetaRow.boundingBox();
+  const alphaBox = await folderAlphaRow.boundingBox();
+  await page.mouse.move(betaBox.x + betaBox.width / 2, betaBox.y + betaBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(alphaBox.x + alphaBox.width / 2, alphaBox.y + 3, { steps: 6 });
+  await expect(page.locator('#folder-tree')).toHaveClass(/reorder-displacing/);
+  await expect(folderBetaRow).toHaveClass(/reorder-source/);
+  await expect(folderBetaRow).not.toHaveClass(/reorder-source-hidden/);
+  const heldOpacity = await folderBetaRow.evaluate(el => parseFloat(getComputedStyle(el).opacity));
+  expect(heldOpacity).toBeGreaterThan(0.3);
+  const heldTransform = await folderBetaRow.evaluate(el => el.style.transform);
+  expect(heldTransform).toContain('translateY(');
+
+  // Move pointer into the middle zone of Folder Alpha -> drop position 'inside' hides slot preview.
+  await page.mouse.move(alphaBox.x + alphaBox.width / 2, alphaBox.y + alphaBox.height / 2, { steps: 4 });
+  await expect(folderAlphaRow).toHaveAttribute('data-drop-position', 'inside');
+  await expect(folderBetaRow).toHaveClass(/reorder-source-hidden/);
+  await page.mouse.up();
+
+  // Tab RMB shows divider + Copy Path, Reveal In Explorer, Show In Folder Browser for saved tabs, omitted for unsaved drafts.
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await page.locator('#tabs .tab-group').last().click({ button: 'right' });
+  await expect(page.locator('.tab-context-menu [role="separator"]')).toHaveCount(0);
+  await expect(page.locator('.tab-context-menu').getByRole('menuitem', { name: 'Copy Path', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  await page.locator('#tabs .tab-group', { hasText: 'Beta File.md' }).click({ button: 'right' });
+  const menu = page.locator('.tab-context-menu');
+  await expect(menu.locator('[role="separator"]')).toHaveCount(1);
+  await expect(menu.getByRole('menuitem', { name: 'Copy Path', exact: true })).toBeVisible();
+  await menu.getByRole('menuitem', { name: 'Reveal In Explorer', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.fsMock.revealedPaths.at(-1))).toBe('C:\\Workspace\\ModA\\Beta File.md');
+
+  // Show In Folder Browser focuses and selects the file even when Folder Browser was collapsed/different root.
+  await page.getByRole('tab', { name: 'Index.md', exact: true }).click();
+  await page.getByRole('button', { name: 'Folder Browser', exact: true }).click();
+  await expect(page.locator('#folder-sidebar')).toBeHidden();
+  await page.locator('#tabs .tab-group', { hasText: 'Beta File.md' }).click({ button: 'right' });
+  await page.locator('.tab-context-menu').getByRole('menuitem', { name: 'Show In Folder Browser', exact: true }).click();
+  await expect(page.locator('#folder-sidebar')).toBeVisible();
+  await expect(rowByPath(page, 'C:\\Workspace\\ModA\\Beta File.md')).toHaveClass(/selected/);
 });

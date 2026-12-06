@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-022",
+  "aliases": [],
+  "title": "Add Copy Path and Open Folder to the tab context menu",
+  "description": "FEAT - RMB menu on a tab : copy path, open folder",
+  "type": "feature",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "quick-win"
+  ],
+  "order": 1562.5,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [],
+  "created_at": "2026-11-29T02:01:33Z",
+  "updated_at": "2026-11-29T07:56:55Z",
+  "closed_at": "2026-11-29T07:56:55Z"
+}

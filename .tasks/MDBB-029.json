@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-029",
+  "aliases": [],
+  "title": "Support configurable ligature replacement and visual-only ligatures",
+  "description": "DESIGN - Ligatures ⇒ Use my `C:\\Users\\Fuzen\\Coding\\AutoHotkey\\Typography.ahk` script to work out ligatures. Same system - backspace cancels them. Can be disabled in settings with three modes : off, replace, visual only (so =&gt; becomes ⇒ but only visually, in source it’s still =&gt;)",
+  "type": "feature",
+  "status": "done",
+  "priority": 5,
+  "labels": [],
+  "order": 1328.125,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [],
+  "created_at": "2026-11-29T02:01:42Z",
+  "updated_at": "2026-11-29T07:58:25Z",
+  "closed_at": "2026-11-29T07:58:25Z"
+}

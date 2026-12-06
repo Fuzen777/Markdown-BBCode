@@ -168,23 +168,45 @@ test('splitting an active block keeps subsequent block activation correct', asyn
 });
 
 // ==> Section 3 - Navigation, Block Actions And Formatting <==
-test('keyboard navigation crosses whole blocks and Escape restores the preview', async ({ page }) => {
-  await openDocument(page, '# First\n\n- One\n- Two\n\nThird');
+test('keyboard navigation skips only the first blank line in a run while extra blanks stay reachable and Escape selects item', async ({ page }) => {
+  await openDocument(page, '# First\n\n- One\n- Two\n\n\nThird\n\n\n\nFourth');
   await activateBlock(page, 1);
   await activeBlock(page).press('Control+End');
-  await activeBlock(page).press('ArrowDown');
-  await expect(activeBlock(page)).toHaveText('');
   await activeBlock(page).press('ArrowDown');
   await expect(activeBlock(page)).toContainText('- One');
   await expect(activeBlock(page)).toContainText('Two');
   await activeBlock(page).press('ArrowDown');
   await expect(activeBlock(page)).toContainText('- Two');
+  // Two blank lines: skips the first separator, lands on the one intentional blank.
+  await activeBlock(page).press('ArrowDown');
+  await expect(activeBlock(page)).toHaveText('');
+  await activeBlock(page).press('ArrowDown');
+  await expect(activeBlock(page)).toContainText('Third');
+  // Three blank lines: skips the first separator, visits both intentional blanks.
+  await activeBlock(page).press('ArrowDown');
+  await expect(activeBlock(page)).toHaveText('');
+  await activeBlock(page).press('ArrowDown');
+  await expect(activeBlock(page)).toHaveText('');
+  await activeBlock(page).press('ArrowDown');
+  await expect(activeBlock(page)).toContainText('Fourth');
+  // Moving up mirrors the same single-separator skip.
   await activeBlock(page).press('Control+Home');
   await activeBlock(page).press('ArrowUp');
   await expect(activeBlock(page)).toHaveText('');
   await activeBlock(page).press('ArrowUp');
+  await expect(activeBlock(page)).toHaveText('');
+  await activeBlock(page).press('ArrowUp');
+  await expect(activeBlock(page)).toContainText('Third');
+  await activeBlock(page).press('ArrowUp');
+  await expect(activeBlock(page)).toHaveText('');
+  await activeBlock(page).press('ArrowUp');
+  await expect(activeBlock(page)).toContainText('- Two');
+  await activeBlock(page).press('Control+Home');
+  await activeBlock(page).press('ArrowUp');
   await expect(activeBlock(page)).toContainText('# First');
   await activeBlock(page).press('Escape');
+  await expect(page.locator('.hybrid-block.multi-selected')).toHaveCount(1);
+  await page.keyboard.press('Escape');
   await expect(activeBlock(page)).toHaveCount(0);
   await expect(page.locator('.hybrid-preview h1')).toHaveText('First');
 });
@@ -572,4 +594,193 @@ test('Hybrid handles 4-backtick code blocks containing triple backticks and hash
 
   await activeBlock(page).press('Escape');
   await expect(page.locator('.hybrid-preview pre code')).toContainText('More Code');
+});
+
+test('Hybrid Shift+Delete deletes active block, Esc navigates items, and marquee Alt+Up/Down moves blocks and lists', async ({ page }) => {
+  await openDocument(page, 'First\n\n- Item A\n- Item B\n\nSecond\n\nThird\n');
+
+  // Shift+Delete removes active block and puts caret into the next block.
+  await activateBlock(page, 1);
+  await activeBlock(page).press('Shift+Delete');
+  expect(await savedSource(page)).toBe('- Item A\n- Item B\n\nSecond\n\nThird\n');
+
+  // Esc selects only the current list item (not the whole list); ArrowDown steps item-by-item; Enter returns to edit mode.
+  await activeBlock(page).click();
+  await expect(activeBlock(page)).toBeFocused();
+  await activeBlock(page).press('Escape');
+  await expect(page.locator('.multi-block-bar')).toBeVisible();
+  await expect(page.locator('.multi-block-count')).toHaveText('1 Block');
+  const listBlock = page.locator('.hybrid-block:not(.blank-block)').nth(0);
+  await expect(listBlock).not.toHaveClass(/multi-selected/);
+  await expect(listBlock.locator('li').nth(0)).toHaveClass(/block-multi-selected/);
+  await expect(listBlock.locator('li').nth(1)).not.toHaveClass(/block-multi-selected/);
+
+  await page.keyboard.press('ArrowDown');
+  await expect(listBlock.locator('li').nth(1)).toHaveClass(/block-multi-selected/);
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('.hybrid-block:not(.blank-block)').nth(1)).toHaveClass(/multi-selected/);
+  await page.keyboard.press('Shift+ArrowDown');
+  await expect(page.locator('.multi-block-count')).toHaveText('2 Blocks');
+  await page.keyboard.press('ArrowUp');
+  await expect(page.locator('.multi-block-count')).toHaveText('1 Block');
+  await expect(page.locator('.hybrid-block:not(.blank-block)').nth(1)).toHaveClass(/multi-selected/);
+  await page.keyboard.press('Enter');
+  await expect(activeBlock(page)).toBeFocused();
+  await expect(activeBlock(page)).toContainText('Second');
+  await activeBlock(page).press('Escape');
+  await expect(page.locator('.multi-block-bar')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.multi-block-bar')).toBeHidden();
+
+  // Left-gutter marquee across Item A + Item B + Second, then move down and back up via Alt+ArrowDown / Alt+ArrowUp.
+  const hybridRect = await page.locator('#hybrid-editor').boundingBox();
+  const listRect = await listBlock.boundingBox();
+  const secondRect = await page.locator('.hybrid-block:not(.blank-block)').nth(1).boundingBox();
+  await page.mouse.move(hybridRect.x + 8, listRect.y + 4);
+  await page.mouse.down();
+  await page.mouse.move(hybridRect.x + 10, secondRect.y + 10, { steps: 6 });
+  await page.mouse.up();
+  await expect(page.locator('.multi-block-count')).toHaveText('3 Blocks');
+
+  await page.keyboard.press('Alt+ArrowDown');
+  expect(await savedSource(page)).toBe('Third\n\n- Item A\n- Item B\n\nSecond\n');
+  await expect(page.locator('.multi-block-count')).toHaveText('3 Blocks');
+
+  await page.keyboard.press('Alt+ArrowUp');
+  expect(await savedSource(page)).toBe('- Item A\n- Item B\n\nSecond\n\nThird\n');
+});
+
+test('Hybrid highlights only current item across checkboxes, bullet lists, and numbered lists and supports Ctrl+/ Turn Into', async ({ page }) => {
+  await openDocument(page, '- [ ] Task A\n- [ ] Task B\n\n- Bullet A\n- Bullet B\n\n1. Num A\n2. Num B\n');
+
+  for (const [blockIdx, secondText] of [[1, 'Task B'], [2, 'Bullet B'], [3, 'Num B']]) {
+    const shell = page.locator('.hybrid-block:not(.blank-block)').nth(blockIdx - 1);
+    await activateBlock(page, blockIdx);
+    await activeBlock(page).press('ArrowDown');
+    await expect(shell).toHaveClass(/list-block/);
+    await expect(shell).toHaveCSS('box-shadow', 'none');
+    await expect(shell.locator('.cm-line.hybrid-active-item')).toHaveCount(1);
+    await expect(shell.locator('.cm-line.hybrid-active-item')).toContainText(secondText);
+
+    await activeBlock(page).press('Escape');
+    await expect(shell).not.toHaveClass(/multi-selected/);
+    await expect(shell.locator('li').nth(0)).not.toHaveClass(/block-multi-selected/);
+    await expect(shell.locator('li').nth(1)).toHaveClass(/block-multi-selected/);
+    await page.keyboard.press('Escape');
+  }
+
+  // Per-item Alt+Up, Shift+Delete, and Ctrl+/ Turn Into inside the task list.
+  await activateBlock(page, 1);
+  await activeBlock(page).press('ArrowDown');
+  await activeBlock(page).press('Alt+ArrowUp');
+  expect(await savedSource(page)).toBe('- [ ] Task B\n- [ ] Task A\n\n- Bullet A\n- Bullet B\n\n1. Num A\n2. Num B\n');
+
+  await activeBlock(page).press('Control+/');
+  const turnMenu = page.locator('.hybrid-turn-standalone');
+  await expect(turnMenu).toBeVisible();
+  await turnMenu.getByRole('menuitem', { name: 'Heading 2', exact: true }).click();
+  expect(await savedSource(page)).toBe('## Task B\n\n- [ ] Task A\n\n- Bullet A\n- Bullet B\n\n1. Num A\n2. Num B\n');
+
+  // Ctrl+/ on the remaining task item turns it via Shift+Delete on Bullet B.
+  await activateBlock(page, 2);
+  await activeBlock(page).press('Shift+Delete');
+  expect(await savedSource(page)).toBe('## Task B\n\n- Bullet A\n- Bullet B\n\n1. Num A\n2. Num B\n');
+});
+
+test('Hybrid multi-block Turn Into preserves scroll position, slash filterbar works, Ctrl+U underlines, and Ctrl+Z keeps block selection', async ({ page }) => {
+  const many = Array.from({ length: 30 }, (_, i) => `Line ${i + 1}`).join('\n\n') + '\n';
+  await openDocument(page, many);
+
+  await page.evaluate(() => { document.querySelector('#hybrid-editor').scrollTop = 950; });
+  const scrollBefore = await page.evaluate(() => document.querySelector('#hybrid-editor').scrollTop);
+  expect(scrollBefore).toBeGreaterThan(200);
+
+  // Multi-block Turn Into preserves scrollTop and updates all selected blocks.
+  const line25 = page.locator('.hybrid-block:not(.blank-block)').nth(24);
+  await line25.locator('.hybrid-preview').click();
+  await activeBlock(page).press('Escape');
+  await page.keyboard.press('Shift+ArrowDown');
+  await expect(page.locator('.multi-block-count')).toHaveText('2 Blocks');
+  await page.keyboard.press('Control+/');
+  const turnFilter = page.locator('.hybrid-turn-standalone .block-menu-filter');
+  await expect(turnFilter).toBeFocused();
+  await turnFilter.fill('Heading 3');
+  await turnFilter.press('Enter');
+
+  const scrollAfter = await page.evaluate(() => document.querySelector('#hybrid-editor').scrollTop);
+  expect(Math.abs(scrollAfter - scrollBefore)).toBeLessThan(80);
+  const srcAfterTurn = await savedSource(page);
+  expect(srcAfterTurn).toContain('### Line 25\n\n### Line 26');
+
+  // Ctrl+Z undoing block action preserves block selection mode.
+  await page.keyboard.press('Control+z');
+  await expect(page.locator('.multi-block-bar')).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // Ctrl+U underlines text and renders both live preview mark and inactive <u> HTML.
+  await openDocument(page, 'First line\nSecond line\n\nAlpha\n');
+  await activateBlock(page, 1);
+  await activeBlock(page).press('Home');
+  await activeBlock(page).press('Shift+End');
+  await activeBlock(page).press('Control+u');
+  await expect(activeBlock(page)).toContainText('<u>First line</u>');
+  await activeBlock(page).press('ArrowDown');
+  await expect(page.locator('#hybrid-blocks .cm-line .hybrid-live-underline')).toHaveText('First line');
+  await activeBlock(page).press('Escape');
+  await expect(page.locator('.hybrid-preview u').first()).toHaveText('First line');
+
+  // Hybrid slash menu has synced filter searchbar.
+  await openDocument(page, 'Alpha\n\nBeta\n');
+  await activateBlock(page, 2);
+  await activeBlock(page).press('Control+a');
+  await activeBlock(page).pressSequentially('/quote');
+  const slashMenu = page.locator('.hybrid-slash-menu');
+  await expect(slashMenu).toBeVisible();
+  await expect(slashMenu.locator('.block-menu-filter')).toHaveValue('quote');
+  await expect(slashMenu.getByRole('menuitem', { name: 'Quote', exact: true })).toBeVisible();
+  await activeBlock(page).press('Enter');
+  await expect(activeBlock(page)).toContainText('> ');
+});
+
+test('Hybrid supports drag handle Escape block selection, Shift+Alt container skip, Callout submenu, and search highlights', async ({ page }) => {
+  await openDocument(page, 'Mover\n\n> [!note]\n> Inside\n\nAfter');
+
+  // Click drag handle -> Escape selects block.
+  const first = page.locator('.hybrid-block:not(.blank-block)').nth(0);
+  await first.hover();
+  await first.getByRole('button', { name: 'Drag Block 1', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.multi-block-bar')).toBeVisible();
+  await expect(page.locator('.multi-block-count')).toHaveText('1 Block');
+
+  // Alt+Down steps Mover into Callout; Shift+Alt+Up/Down skips containers.
+  await page.keyboard.press('Enter');
+  await activeBlock(page).press('Alt+ArrowDown');
+  expect(await savedSource(page)).toContain('> [!note]\n> Mover\n>\n> Inside');
+  await activeBlock(page).press('Alt+ArrowUp');
+  expect(await savedSource(page)).toContain('Mover\n\n> [!note]\n> Inside');
+  await activeBlock(page).click();
+  await activeBlock(page).press('Shift+Alt+ArrowDown');
+  const skipped = await savedSource(page);
+  expect(skipped.indexOf('> [!note]')).toBeLessThan(skipped.indexOf('Mover'));
+
+  // Insert menu Callout submenu + filtered Callout: Danger.
+  const targetBlock = page.locator('.hybrid-block:not(.blank-block)').nth(0);
+  await targetBlock.hover();
+  await targetBlock.getByRole('button', { name: /^Insert After Block/ }).click();
+  const calloutOpt = page.locator('.hybrid-insert-menu').getByRole('menuitem', { name: 'Callout', exact: true });
+  await calloutOpt.hover();
+  await expect(page.locator('.callout-submenu')).toBeVisible();
+  await page.locator('.callout-submenu').getByRole('menuitem', { name: 'Danger', exact: true }).click();
+  expect(await savedSource(page)).toContain('> [!danger] Danger\n> Callout text');
+
+  // Regex capture group highlighting across inactive preview and active CodeMirror block.
+  await activateBlock(page, 1);
+  await page.getByRole('button', { name: 'Find', exact: true }).click();
+  await page.getByRole('button', { name: 'Use Regular Expression', exact: true }).click();
+  await page.getByLabel('Find Text', { exact: true }).fill('(Callout) (text)');
+  await expect(page.locator('#find-groups .find-group-pill')).toHaveCount(2);
+  await expect(page.locator('#hybrid-blocks .search-match')).toHaveCount(1);
+  await expect(page.locator('#hybrid-blocks .search-group-1')).toHaveText('Callout');
+  await expect(page.locator('#hybrid-blocks .search-group-2')).toHaveText('text');
 });

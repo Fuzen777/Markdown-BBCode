@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-016",
+  "aliases": [],
+  "title": "Preserve text color when copying and pasting",
+  "description": "BUG - Copy-pasting text that has a <span style=\"color: #d9534f\">color</span> causes it to lose its color. This probably hides a whole class of bugs related to HTML.",
+  "type": "bug",
+  "status": "pending",
+  "priority": 5,
+  "labels": [
+    "quick-win"
+  ],
+  "order": 13000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [],
+  "created_at": "2026-11-29T02:01:25Z",
+  "updated_at": "2026-11-29T02:01:25Z",
+  "closed_at": null
+}

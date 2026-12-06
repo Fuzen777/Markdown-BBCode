@@ -4,6 +4,7 @@ import { setButtonIcon, setMenuItemLabel, createIcon } from './icons.js';
 const bubbleItems = [
   { command: 'bold', icon: 'format_bold', ariaLabel: 'Bold Selection', label: 'Bold' },
   { command: 'italic', icon: 'format_italic', ariaLabel: 'Italic Selection', label: 'Italic' },
+  { command: 'underline', icon: 'format_underlined', ariaLabel: 'Underline Selection', label: 'Underline' },
   { command: 'strike', icon: 'format_strikethrough', ariaLabel: 'Strikethrough Selection', label: 'Strikethrough' },
   { command: 'inlineCode', icon: 'code', ariaLabel: 'Inline Code', label: 'Inline Code' },
   { command: 'spoiler', icon: 'visibility_off', ariaLabel: 'Spoiler Selection', label: 'Spoiler' },
@@ -53,6 +54,7 @@ function createVisualAdapter(editor) {
       centerBlock: editor.isActive('centerBlock'),
       bold: editor.isActive('bold'),
       italic: editor.isActive('italic'),
+      underline: editor.isActive('underline'),
       strike: editor.isActive('strike'),
       inlineCode: editor.isActive('code'),
       spoiler: editor.isActive('spoiler'),

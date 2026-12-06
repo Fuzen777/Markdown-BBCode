@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-018",
+  "aliases": [],
+  "title": "Scroll to the result on Find Next and Previous",
+  "description": "FIX - Search Next/Previous should move the view to the appropriate result.",
+  "type": "improvement",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "quick-win"
+  ],
+  "order": 1406.25,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [],
+  "created_at": "2026-11-29T02:01:28Z",
+  "updated_at": "2026-11-29T07:58:04Z",
+  "closed_at": "2026-11-29T07:58:04Z"
+}

@@ -95,6 +95,147 @@ async function saveDraft(page, path = 'C:\\Page.md') {
 }
 
 // ==> Section 2 - Markdown UI And Conversion <==
+test('Ctrl+Delete removes the next word in paragraphs and list items across modes', async ({ page }) => {
+  await page.keyboard.press('Control+Shift+p');
+  for (const mode of ['Visual', 'Hybrid', 'Source']) {
+    for (const prefix of ['', '- ']) {
+      const text = prefix + 'remove remainder\n\n' + Array.from({ length: 150 }, (_, i) => 'Paragraph ' + i).join('\n\n');
+      await setSource(page, text);
+      await page.getByRole('button', { name: mode, exact: true }).click();
+      const field = mode === 'Visual' ? page.locator('.tiptap') : mode === 'Hybrid'
+        ? page.getByLabel('Active Block Markdown', { exact: true }) : page.getByLabel('Markdown Source', { exact: true });
+      await field.press('Control+Home');
+      if (mode !== 'Visual' && prefix) { await field.press('ArrowRight'); await field.press('ArrowRight'); }
+      await field.press('Control+Delete');
+      await expect(page.locator('#bbcode-preview-output')).toHaveValue(/^(?:\[list\]\[\*\])? *remainder/);
+      await page.getByRole('button', { name: 'Source', exact: true }).click();
+      await expect(page.getByLabel('Markdown Source', { exact: true })).toHaveValue(/^(?:- )? *remainder\n/);
+    }
+  }
+});
+
+test('pinned tabs persist, cycle in visible order and explicitly closed drafts reopen', async ({ page }) => {
+  await setSource(page, 'First draft');
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await setSource(page, 'Second draft');
+  const tabs = page.getByRole('tablist', { name: 'Documents' }).getByRole('tab');
+  await tabs.nth(1).click({ button: 'right' });
+  await page.getByText('Pin Tab', { exact: true }).click();
+  await expect(tabs.first()).toHaveAccessibleName(/Pinned.*Untitled 2/);
+  await page.keyboard.press('Control+w');
+  await tabs.first().click({ button: 'middle' });
+  await expect(tabs).toHaveCount(2);
+  await page.keyboard.press('Control+PageUp');
+  await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Control+PageDown');
+  await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(() => page.evaluate(() => window.testDesktop.session.documents.some(doc => doc.pinned))).toBe(true);
+  await page.evaluate(() => localStorage.setItem('seedSession', JSON.stringify(window.testDesktop.session)));
+  await page.reload();
+  await expect(tabs.first()).toHaveAccessibleName(/Pinned.*Untitled 2/);
+  await tabs.first().click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Close', exact: true }).click();
+  await expect(tabs).toHaveCount(1);
+  await page.keyboard.press('Control+Shift+t');
+  await expect(tabs.first()).toHaveAccessibleName(/Pinned.*Untitled 2/);
+  await expect(page.getByLabel('Markdown Source', { exact: true })).toHaveValue('Second draft');
+});
+
+for (const mode of ['Visual', 'Hybrid']) {
+  test(`selected ${mode} blocks copy, cut and paste Markdown with undo`, async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await setSource(page, '# Alpha\n\nMiddle\n\nLast');
+    await page.getByRole('button', { name: mode, exact: true }).click();
+    const field = mode === 'Visual' ? page.locator('.tiptap') : page.getByLabel('Active Block Markdown', { exact: true });
+    await field.press('Control+Home');
+    await field.press('Escape');
+    await page.keyboard.press('Control+c');
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toMatch(/^# Alpha\s*$/);
+    await page.keyboard.press('Control+x');
+    await expect(page.locator(mode === 'Visual' ? '.tiptap' : '#hybrid-blocks')).not.toContainText('Alpha');
+    await page.keyboard.press('Control+z');
+    if (mode === 'Hybrid') {
+      await page.locator('.hybrid-block').first().click();
+      await field.press('Control+Home');
+      await field.press('Escape');
+    } else {
+      await expect(page.locator('.tiptap')).toContainText('Alpha');
+      await expect(page.locator('.multi-block-count')).toHaveText('1 Block');
+    }
+    if (mode === 'Visual') {
+      await page.locator('.tiptap').getByText('Last', { exact: true }).hover();
+      await page.getByRole('button', { name: 'Block Actions And Drag Handle' }).click({ modifiers: ['Control'] });
+    } else {
+      const last = page.locator('.hybrid-block').filter({ has: page.getByText('Last', { exact: true }) });
+      await last.hover();
+      await last.locator('.block-handle').click({ modifiers: ['Control'] });
+    }
+    await page.keyboard.press('Control+c');
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toMatch(/^# Alpha\s+Last\s*$/);
+    await page.evaluate(() => navigator.clipboard.writeText('## Replaced'));
+    await page.keyboard.press('Control+v');
+    await page.getByRole('button', { name: 'Source', exact: true }).click();
+    await expect(page.getByLabel('Markdown Source', { exact: true })).toHaveValue(/^## Replaced\n+Middle\s*$/);
+  });
+}
+
+test('reopening a closed saved tab reads the current file contents', async ({ page }) => {
+  await setSource(page, 'Saved text');
+  await saveDraft(page);
+  await page.keyboard.press('Control+w');
+  await expect(page.getByRole('tab', { name: /Page\.md/ })).toHaveCount(0);
+  await page.evaluate(() => Object.assign(window.testDesktop.files['C:\\Page.md'], { content: 'Edited on disk', revision: 'updated' }));
+  await page.keyboard.press('Control+Shift+t');
+  await expect(page.getByLabel('Markdown Source', { exact: true })).toHaveValue('Edited on disk');
+});
+
+test('tabs reorder by pointer and both keyboard shortcuts within their pin group', async ({ page }) => {
+  const tabs = page.locator('#tabs [role="tab"]');
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await page.keyboard.press('Shift+PageUp');
+  await expect(tabs.nth(1)).toHaveText('Untitled 3');
+  await page.keyboard.press('Control+Shift+ArrowUp');
+  await expect(tabs.first()).toHaveText('Untitled 3');
+  const target = await tabs.last().boundingBox();
+  await tabs.first().dragTo(tabs.last(), { targetPosition: { x: target.width - 2, y: target.height / 2 } });
+  await expect(tabs.last()).toHaveText('Untitled 3');
+  await tabs.last().click({ button: 'right' });
+  await page.getByText('Pin Tab', { exact: true }).click();
+  await page.keyboard.press('Shift+PageDown');
+  await expect(tabs.first()).toHaveAccessibleName(/Pinned.*Untitled 3/);
+});
+
+for (const mode of ['Source', 'Visual', 'Hybrid']) {
+  test(`Ctrl+Enter toggles a checkbox in ${mode} and preserves surrounding items`, async ({ page }) => {
+    await setSource(page, '- [ ] First\n- [ ] Second');
+    await page.getByRole('button', { name: mode, exact: true }).click();
+    const field = mode === 'Source' ? page.locator('#markdown-source') : mode === 'Hybrid' ? page.getByLabel('Active Block Markdown') : page.locator('.tiptap');
+    await field.press('Control+End');
+    await field.press('Control+Enter');
+    await page.getByRole('button', { name: 'Source', exact: true }).click();
+    await expect(page.locator('#markdown-source')).toHaveValue(/- \[ \] First\s+- \[x\] Second/);
+  });
+}
+
+test('Ctrl+Enter toggles callout disclosure in Visual and Hybrid and changes the Source marker', async ({ page }) => {
+  const markdown = '> [!note]+ Title\n> Body';
+  await setSource(page, markdown);
+  for (const mode of ['Visual', 'Hybrid']) {
+    await page.getByRole('button', { name: mode, exact: true }).click();
+    const field = mode === 'Visual' ? page.locator('.tiptap').getByText('Body', { exact: true }) : page.getByLabel('Active Block Markdown');
+    await field.click();
+    await page.keyboard.press('Control+Enter');
+    if (mode === 'Visual') await expect(page.getByLabel('Toggle Callout')).toHaveAttribute('aria-expanded', 'false');
+    else await expect(page.locator('.hybrid-preview details')).not.toHaveAttribute('open', '');
+    await page.getByRole('button', { name: 'Source', exact: true }).click();
+    await expect(page.locator('#markdown-source')).toHaveValue(markdown);
+  }
+  await page.locator('#markdown-source').press('Control+Home');
+  await page.keyboard.press('Control+Enter');
+  await expect(page.locator('#markdown-source')).toHaveValue(markdown.replace(']+', ']-'));
+});
+
 test('visual editing, Markdown source, and independent tabs', async ({ page }) => {
   await page.getByRole('textbox', { name: 'Visual Markdown Editor' }).fill('A Markdown description');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
@@ -165,14 +306,14 @@ test('unsupported export content stays saved and raises an error only on export'
 
 test('import reports unsupported tags and preserves the original file', async ({ page }) => {
   await page.evaluate(() => {
-    window.testDesktop.files['C:\\Original.bbcode'] = { path: 'C:\\Original.bbcode', content: '[b]Title[/b][u]Underlined[/u][spoiler]Hidden[/spoiler]', revision: 'original' };
+    window.testDesktop.files['C:\\Original.bbcode'] = { path: 'C:\\Original.bbcode', content: '[b]Title[/b][u]Underlined[/u][font=Arial]Styled[/font][spoiler]Hidden[/spoiler]', revision: 'original' };
     window.testDesktop.openPaths = ['C:\\Original.bbcode'];
   });
   await page.getByRole('button', { name: 'Import BBCode', exact: true }).click();
-  await expect(page.getByRole('dialog')).toContainText('Unsupported [u]');
+  await expect(page.getByRole('dialog')).toContainText('Unsupported [font]');
   await page.getByRole('button', { name: 'Import', exact: true }).click();
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue(/\*\*Title\*\*/);
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue(/\*\*Title\*\*<u>Underlined<\/u>/);
   await saveDraft(page, 'C:\\Original.imported.md');
   expect(await page.evaluate(() => window.testDesktop.files['C:\\Original.bbcode'].revision)).toBe('original');
   expect(await page.evaluate(() => window.testDesktop.files['C:\\Original.imported.bbcode'])).toBeUndefined();
@@ -212,7 +353,6 @@ test('light, dark, and narrow layouts fit the window', async ({ page }) => {
 
 // ==> Section 3 - Metadata And Selection State <==
 test('new documents default to ordinary Markdown without app metadata', async ({ page }) => {
-  await expect(page.locator('#document-properties')).toBeHidden();
   await page.getByRole('textbox', { name: 'Visual Markdown Editor' }).fill('Body');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
   await expect(page.locator('#markdown-source')).toHaveValue('Body');
@@ -220,7 +360,8 @@ test('new documents default to ordinary Markdown without app metadata', async ({
   expect(await page.evaluate(() => window.testDesktop.files['C:\\New Document.bbcode'])).toBeUndefined();
 });
 
-test('legacy export target is editable and validated only on export', async ({ page }) => {
+test('BBCode Format property toggles Nexus, Steam, and Off across files and auto-switches tabs', async ({ page }) => {
+  const chunkRequested = () => page.evaluate(() => performance.getEntriesByType('resource').some(entry => entry.name.includes('properties-panel')));
   const source = '---\nformat: mdbbcode\nversion: 1\ntarget: forum\n# Retain this\nauthor: Someone\n---\n\n# Heading\n\n**Original**';
   await setSource(page, source);
   await saveDraft(page, 'C:\\Page.mdbbcode');
@@ -228,15 +369,38 @@ test('legacy export target is editable and validated only on export', async ({ p
   await page.getByRole('button', { name: 'Copy BBCode', exact: true }).click();
   await expect(page.locator('#notice')).toContainText('Unsupported Target');
   await page.getByRole('button', { name: 'Visual', exact: true }).click();
-  await page.getByLabel('Target', { exact: true }).selectOption('steam');
+
+  const bbcodeGroup = page.getByRole('group', { name: 'BBCode Format', exact: true });
+  await expect(page.locator('.bbcode-format-hint')).toContainText('Unsupported: forum');
+  await bbcodeGroup.getByRole('button', { name: 'Steam', exact: true }).click();
+  await expect(bbcodeGroup.getByRole('button', { name: 'Steam', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Preview BBCode', exact: true }).click();
   await expect(page.locator('#bbcode-preview-title')).toHaveText('Steam BBCode Preview');
   await expect(page.getByLabel('Generated BBCode', { exact: true })).toHaveValue('[h1]Heading[/h1]\n[b]Original[/b]');
-  await page.getByLabel('Target', { exact: true }).selectOption('nexus');
+
+  // Headerless .mdbbcode shows Off following global, and tab switches auto-update the active dialect.
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await setSource(page, '# Second');
+  await saveDraft(page, 'C:\\Second.mdbbcode');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await expect(bbcodeGroup.getByRole('button', { name: 'Off', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#bbcode-preview-title')).toHaveText('Nexus BBCode Preview');
+  await page.getByRole('tab', { name: 'Page.mdbbcode', exact: true }).click();
+  await expect(page.locator('#bbcode-preview-title')).toHaveText('Steam BBCode Preview');
+
+  await bbcodeGroup.getByRole('button', { name: 'Nexus', exact: true }).click();
   await expect(page.locator('#bbcode-preview-title')).toHaveText('Nexus BBCode Preview');
   await expect(page.getByLabel('Generated BBCode', { exact: true })).toHaveValue('[size=6][b]Heading[/b][/size]\n\n[b]Original[/b]');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.locator('#markdown-source')).toHaveValue(/target: nexus[\s\S]*author: Someone/);
+  await expect(page.locator('#markdown-source')).toHaveValue(/bbcodeFormat: nexus[\s\S]*author: Someone/);
+  await expect(page.locator('#markdown-source')).not.toHaveValue(/^target:/m);
+
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await bbcodeGroup.getByRole('button', { name: 'Off', exact: true }).click();
+  await expect(bbcodeGroup.getByRole('button', { name: 'Off', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.locator('#markdown-source')).not.toHaveValue(/bbcodeFormat:|target:/);
+  expect(await chunkRequested()).toBe(true);
 });
 
 test('arbitrary regular Markdown frontmatter remains intact while editing', async ({ page }) => {
@@ -244,7 +408,7 @@ test('arbitrary regular Markdown frontmatter remains intact while editing', asyn
   await setSource(page, source);
   await page.getByRole('button', { name: 'Visual', exact: true }).click();
   await expect(page.locator('.tiptap')).toHaveText('Body');
-  await expect(page.locator('#document-properties')).toBeHidden();
+  await expect(page.getByRole('group', { name: 'BBCode Format', exact: true })).toHaveCount(0);
   await page.locator('.tiptap').fill('Edited');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
   await expect(page.locator('#markdown-source')).toHaveValue(source.replace('Body', 'Edited'));
@@ -364,7 +528,7 @@ test('mode persists on cancel and last-applied color persists after reload', asy
   await page.getByLabel('Value Type').selectOption('hsl');
   await page.getByLabel('Hue', { exact: true }).fill('120');
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect.poll(() => page.evaluate(() => window.testDesktop.session.preferences)).toEqual({ colorMode: 'hsl', lastColor: '#123456', dismissedPrompts: {} });
+  await expect.poll(() => page.evaluate(() => window.testDesktop.session.preferences)).toMatchObject({ colorMode: 'hsl', lastColor: '#123456', dismissedPrompts: {} });
   await page.evaluate(() => localStorage.setItem('seedSession', JSON.stringify(window.testDesktop.session)));
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
@@ -507,15 +671,31 @@ test('find and replace works across Visual, Hybrid and Source modes', async ({ p
   await setSource(page, 'Alpha one\n\nAlpha two\n\nalpha three');
   await page.getByRole('button', { name: 'Visual', exact: true }).click();
   await page.getByRole('textbox', { name: 'Visual Markdown Editor' }).click();
-  await page.keyboard.press('Control+h');
-  await page.getByLabel('Find Text', { exact: true }).fill('Alpha');
+  await page.keyboard.press('Control+f');
+  const findField = page.getByLabel('Find Text', { exact: true });
+  const replaceField = page.getByLabel('Replace With', { exact: true });
+  await findField.fill('Alpha');
   await expect(page.locator('#find-count')).toHaveText('1 / 3');
-  await page.getByRole('button', { name: 'Match Case', exact: true }).click();
+  await findField.press('Control+Enter');
+  await expect(page.locator('#find-count')).toHaveText('1 / 3');
+  await findField.press('Enter');
+  await expect(page.locator('#find-count')).toHaveText('2 / 3');
+  await findField.press('ArrowUp');
+  await expect(page.locator('#find-count')).toHaveText('1 / 3');
+  await findField.press('Tab');
+  await expect(replaceField).toBeFocused();
+  await replaceField.press('Alt+c');
   await expect(page.locator('#find-count')).toHaveText('1 / 2');
-  await page.getByLabel('Replace With', { exact: true }).fill('Beta');
-  await page.getByRole('button', { name: 'Replace', exact: true }).click();
+  await replaceField.press('ArrowDown');
+  await expect(page.locator('#find-count')).toHaveText('2 / 2');
+  await replaceField.press('ArrowUp');
+  await replaceField.fill('Beta');
+  await replaceField.press('Enter');
+  await expect(replaceField).toBeFocused();
   await expect(page.locator('.tiptap')).toContainText('Beta one');
-  await page.getByRole('button', { name: 'Replace All', exact: true }).click();
+  await replaceField.press('Shift+Tab');
+  await expect(findField).toBeFocused();
+  await findField.press('Control+Enter');
   await expect(page.locator('#find-count')).toHaveText('No Matches');
   await page.keyboard.press('Escape');
 
@@ -523,8 +703,9 @@ test('find and replace works across Visual, Hybrid and Source modes', async ({ p
   await page.keyboard.press('Control+h');
   await page.getByLabel('Find Text', { exact: true }).fill('Beta');
   await expect(page.locator('#find-count')).toHaveText('1 / 2');
-  await page.getByLabel('Replace With', { exact: true }).fill('Gamma');
-  await page.getByRole('button', { name: 'Replace All', exact: true }).click();
+  await replaceField.fill('Gamma');
+  await replaceField.press('Control+Enter');
+  await expect(replaceField).toBeFocused();
   await page.keyboard.press('Escape');
 
   await page.getByRole('button', { name: 'Source', exact: true }).click();
@@ -534,6 +715,18 @@ test('find and replace works across Visual, Hybrid and Source modes', async ({ p
   await page.getByLabel('Replace With', { exact: true }).fill('Delta');
   await page.getByRole('button', { name: 'Replace', exact: true }).click();
   await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue(/Delta one[\s\S]*Gamma two/);
+});
+
+test('Visual task toolbar converts one numbered item and saves nested numbering in Markdown', async ({ page }) => {
+  await setSource(page, '1. Alpha\n2. Beta\n3. Gamma');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await page.locator('.tiptap').getByText('Beta', { exact: true }).click();
+  await page.locator('[data-format="task"]').first().click();
+  await expect(page.locator('.tiptap > ol')).toHaveCount(2);
+  await page.locator('.tiptap').getByText('Beta', { exact: true }).click();
+  await page.keyboard.press('Tab');
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue(/^1\. Alpha\r?\n +[-*] \[ \] Beta\r?\n2\. Gamma\s*$/);
 });
 
 test('footer shows word count and dropped files open or import cleanly', async ({ page }) => {
@@ -935,7 +1128,7 @@ test('Linting settings toggle rules, set Error severity, clamp timing, open docs
   await dialog.getByRole('spinbutton', { name: 'Lint Delay' }).fill('5000');
   await dialog.getByRole('spinbutton', { name: 'Lint Delay' }).press('Enter');
   await expect(dialog.getByRole('spinbutton', { name: 'Lint Delay' })).toHaveValue('2000');
-  await expect.poll(() => page.evaluate(() => JSON.stringify(window.testDesktop.session?.lint))).toBe(JSON.stringify({ enabled: true, markers: true, bbcodeScope: 'mdbbcode', preset: 'app', rules: { MD018: false, MD004: 'error' }, debounceMs: 2000, largeFileKB: 300 }));
+  await expect.poll(() => page.evaluate(() => JSON.stringify(window.testDesktop.session?.lint))).toBe(JSON.stringify({ enabled: true, markers: true, autoFixMD009: true, bbcodeScope: 'mdbbcode', preset: 'app', rules: { MD018: false, MD004: 'error' }, debounceMs: 2000, largeFileKB: 300 }));
   await page.screenshot({ path: 'test-results/settings-linting-page.png' });
   await page.keyboard.press('Escape');
 
@@ -1018,7 +1211,8 @@ test('inline markers mark Hybrid blocks, underline the active block with a Fix t
   expect(await markersRequested()).toBe(true);
 
   await page.getByRole('button', { name: 'Visual', exact: true }).click();
-  await expect(page.locator('.tiptap > ul.lint-block')).not.toHaveCount(0);
+  await expect(page.locator('.tiptap li.lint-block')).not.toHaveCount(0);
+  await expect(page.locator('.tiptap > ul.lint-block')).toHaveCount(0);
   await expect(page.locator('.tiptap > h1.lint-block')).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Float', exact: true }).click();
@@ -1032,10 +1226,77 @@ test('inline markers mark Hybrid blocks, underline the active block with a Fix t
   await dialog.getByRole('tab', { name: 'Linting' }).click();
   await dialog.getByRole('checkbox', { name: /Show Inline Markers/ }).uncheck();
   await expect.poll(() => page.evaluate(() => window.testDesktop.session?.lint?.markers)).toBe(false);
-  await expect(page.locator('.tiptap > .lint-block')).toHaveCount(0);
+  await expect(page.locator('.tiptap .lint-block')).toHaveCount(0);
   await expect(page.locator('.outline-problem-tick')).toHaveCount(0);
   await dialog.getByRole('checkbox', { name: /Show Inline Markers/ }).check();
-  await expect(page.locator('.tiptap > ul.lint-block')).not.toHaveCount(0);
+  await expect(page.locator('.tiptap li.lint-block')).not.toHaveCount(0);
+});
+
+test('MD009 waits for each Source list item, ignores Find, and respects Markdown hard breaks', async ({ page }) => {
+  await enableLinting(page, '- Parent   \n  - Child  \n- Sibling\n');
+  const field = page.getByRole('textbox', { name: 'Markdown Source' });
+  await expect(page.locator('#lint-list')).toContainText('MD009');
+  await field.press('Control+Home');
+  await expect(page.locator('#lint-list .lint-code', { hasText: 'MD009' })).toHaveCount(0);
+  await field.press('Control+f');
+  await expect(field).toHaveValue('- Parent   \n  - Child  \n- Sibling\n');
+  await page.keyboard.press('Escape');
+  await field.press('ArrowDown');
+  await expect(field).toHaveValue('- Parent\n  - Child  \n- Sibling\n');
+  await field.press('ArrowDown');
+  await expect(field).toHaveValue('- Parent\n  - Child  \n- Sibling\n');
+});
+
+test('MD009 setting keeps warnings deferred and leaves spaces intact when disabled', async ({ page }) => {
+  const value = 'First   \n\nSecond\n';
+  await enableLinting(page, value);
+  await page.keyboard.press('Control+,');
+  const dialog = page.locator('#settings-dialog');
+  await dialog.getByRole('tab', { name: 'Linting' }).click();
+  const setting = dialog.getByRole('checkbox', { name: /Fix Trailing Spaces/ });
+  await expect(setting).toBeChecked();
+  await setting.uncheck();
+  await page.keyboard.press('Escape');
+  const field = page.getByRole('textbox', { name: 'Markdown Source' });
+  await field.press('Control+Home');
+  await expect(page.locator('#lint-list .lint-code', { hasText: 'MD009' })).toHaveCount(0);
+  await field.press('Control+End');
+  await expect(page.locator('#lint-list')).toContainText('MD009');
+  await expect(field).toHaveValue(value);
+});
+
+for (const mode of ['Visual', 'Hybrid']) {
+  test(`MD009 cleans the active ${mode} item when switching modes`, async ({ page }) => {
+    await enableLinting(page, '- Parent\n  - Child   \n- Sibling   \n');
+    await page.getByRole('button', { name: mode, exact: true }).click();
+    if (mode === 'Visual') await page.locator('.tiptap').getByText('Child', { exact: true }).click();
+    else {
+      const field = page.getByRole('textbox', { name: 'Active Block Markdown' });
+      await field.press('Control+Home');
+      await field.press('ArrowDown');
+    }
+    await page.getByRole('button', { name: 'Source', exact: true }).click();
+    await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue('- Parent\n  - Child\n- Sibling   \n');
+  });
+}
+
+test('MD009 cleans the departing document before tab switches and file close', async ({ page }) => {
+  const field = page.getByRole('textbox', { name: 'Markdown Source' });
+  await enableLinting(page, 'First   \n\nSecond\n');
+  await field.press('Control+Home');
+  await expect(page.locator('#lint-list')).toContainText('No problems in this document.');
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await expect(page.getByRole('tab', { name: /Untitled 2/ })).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('tab', { name: /Untitled 1/ }).click();
+  await expect(field).toHaveValue('First\n\nSecond\n');
+  await saveDraft(page);
+  await field.press('Control+End');
+  await field.press('ArrowLeft');
+  await page.keyboard.insertText('   ');
+  await expect(field).toHaveValue('First\n\nSecond   \n');
+  await field.press('Control+w');
+  await expect(page.getByRole('tab', { name: /Page\.md/ })).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.testDesktop.files['C:\\Page.md']?.content)).toBe('First\n\nSecond\n');
 });
 
 test('Source Fix is undoable with Ctrl+Z and Fix All applies every fixable fix as one undo step', async ({ page }) => {
@@ -1270,7 +1531,10 @@ test('inline HTML tags open in Visual as literal chips and survive Visual and Hy
   await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue(source);
 });
 
-const savedContent = page => page.evaluate(() => window.testDesktop.session?.documents?.find(documentRecord => documentRecord.open)?.content);
+const savedContent = page => page.evaluate(() => {
+  const session = window.testDesktop.session;
+  return session?.documents?.find(documentRecord => documentRecord.id === session.activeId)?.content;
+});
 
 test('Visual Fix and Fix All apply without a dialog and Ctrl+Z / Ctrl+Y undo and redo them exactly', async ({ page }) => {
   const original = '# Title\n\n##Bad heading\n\n* a\n* b\n\nText\n';
@@ -1312,6 +1576,46 @@ test('Visual Fix and Fix All apply without a dialog and Ctrl+Z / Ctrl+Y undo and
   await expect.poll(() => savedContent(page)).toBe(spaced);
   await page.keyboard.press('Control+y');
   await expect.poll(() => savedContent(page)).toBe('# Title\n\n## Spaced\n');
+});
+
+test('editing in Visual mode preserves trailing newlines and CRLF so MD047 does not return', async ({ page }) => {
+  await enableLinting(page, '# Title\n\nFirst paragraph\n\nLast paragraph\n');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await expect(page.locator('#lint-list')).toContainText('No problems in this document.');
+
+  await page.locator('.tiptap h1').click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' Updated');
+  await expect.poll(() => savedContent(page)).toBe('# Title Updated\n\nFirst paragraph\n\nLast paragraph\n');
+  await expect(page.locator('#lint-list .lint-code', { hasText: 'MD047' })).toHaveCount(0);
+  await expect(page.locator('#lint-list')).toContainText('No problems in this document.');
+
+  // Fixing MD047 in Visual and then editing the top line keeps the trailing newline.
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Markdown Source' }).fill('# Heading\n\nTail without newline');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await expect(page.locator('#lint-list .lint-code')).toHaveText(['MD047']);
+  await page.getByRole('button', { name: 'Fix MD047 On Line 3' }).click();
+  await expect.poll(() => savedContent(page)).toBe('# Heading\n\nTail without newline\n');
+  await page.locator('.tiptap h1').click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' Two');
+  await expect.poll(() => savedContent(page)).toBe('# Heading Two\n\nTail without newline\n');
+  await expect(page.locator('#lint-list .lint-code', { hasText: 'MD047' })).toHaveCount(0);
+
+  // CRLF documents edited in Visual keep CRLF line endings and their trailing CRLF.
+  await page.evaluate(() => {
+    window.testDesktop.files['C:\\CRLF.md'] = { path: 'C:\\CRLF.md', content: '# CRLF\r\n\r\nBody\r\n', revision: '1' };
+    window.testDesktop.openPaths = ['C:\\CRLF.md'];
+  });
+  await page.getByRole('button', { name: 'Open', exact: true }).click();
+  await expect(page.locator('#document-path')).toHaveText('C:\\CRLF.md');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await page.locator('.tiptap h1').click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' Edit');
+  await expect.poll(() => savedContent(page)).toBe('# CRLF Edit\r\n\r\nBody\r\n');
+  await expect(page.locator('#lint-list .lint-code', { hasText: 'MD047' })).toHaveCount(0);
 });
 
 test('the Visual fix fallback offers Don\'t Show This Again and Settings > Prompts brings it back', async ({ page }) => {
@@ -1401,15 +1705,15 @@ test('regression: a workspace .markdownlint.json with default: true reports no M
 });
 
 test('Windows virtual-key shortcuts respect split Ctrl layouts like BEPO azerty-ctrl across modes', async ({ page }) => {
-  const dispatchCtrl = (selector, key, keyCode, shiftKey = false) => page.evaluate(
-    ({ sel, k, code, shift }) => {
+  const dispatchCtrl = (selector, key, keyCode, shiftKey = false, physicalCode = '') => page.evaluate(
+    ({ sel, k, code, shift, phys }) => {
       const target = document.querySelector(sel);
-      const event = new KeyboardEvent('keydown', { key: k, ctrlKey: true, shiftKey: shift, bubbles: true, cancelable: true });
+      const event = new KeyboardEvent('keydown', { key: k, code: phys, ctrlKey: true, shiftKey: shift, bubbles: true, cancelable: true });
       Object.defineProperty(event, 'keyCode', { get: () => code });
       target.dispatchEvent(event);
       return event.defaultPrevented;
     },
-    { sel: selector, k: key, code: keyCode, shift: shiftKey },
+    { sel: selector, k: key, code: keyCode, shift: shiftKey, phys: physicalCode },
   );
 
   // Visual mode: VK_I ('d'), VK_D ('i'), VK_Z ('é'), VK_C ('y'), VK_Y ('Dead'), VK_A ('b'), VK_B ('k')
@@ -1444,6 +1748,58 @@ test('Windows virtual-key shortcuts respect split Ctrl layouts like BEPO azerty-
   await expect(page.locator('.tiptap strong').first()).toContainText('Alpha text');
   await expect(page.locator('#choice-dialog')).not.toHaveAttribute('open', '');
 
+  // BEPO azerty-ctrl OEM punctuation keys in Visual: Ctrl+! must not open Find, Ctrl+: / Ctrl+Shift+: open Turn Into,
+  // Ctrl+F/H follow VK_F/VK_H, Ctrl+^ must not undo, Ctrl+, / Ctrl+G and Ctrl+; / Ctrl+$ obey layout VKs.
+  const blockMenu = page.locator('.block-menu[aria-label="Block Actions"]');
+  await dispatchCtrl('.tiptap', 'f', 223, false, 'Slash');
+  await expect(page.locator('#find-bar')).toBeHidden();
+  await expect(blockMenu).toBeHidden();
+
+  await dispatchCtrl('.tiptap', 'h', 191, false, 'Period');
+  await expect(page.locator('#find-bar')).toBeHidden();
+  await expect(blockMenu).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(blockMenu).toBeHidden();
+
+  await dispatchCtrl('.tiptap', 'H', 191, true, 'Period');
+  await expect(page.locator('#find-bar')).toBeHidden();
+  await expect(blockMenu).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await dispatchCtrl('.tiptap', '/', 57, false, 'Digit9');
+  await expect(blockMenu).toBeHidden();
+
+  await dispatchCtrl('.tiptap', 'e', 70, false, 'KeyF');
+  await expect(page.locator('#find-bar')).toBeVisible();
+  await expect(page.locator('#find-replace-row')).toBeHidden();
+  await page.locator('#find-close').click();
+  await expect(page.locator('#find-bar')).toBeHidden();
+
+  await dispatchCtrl('.tiptap', 'r', 72, false, 'KeyH');
+  await expect(page.locator('#find-bar')).toBeVisible();
+  await expect(page.locator('#find-replace-row')).toBeVisible();
+  // The search bar remembers its expanded state. Start the Hybrid Ctrl+F case collapsed.
+  await page.locator('#find-replace-toggle').click();
+  await page.locator('#find-close').click();
+  await expect(page.locator('#find-bar')).toBeHidden();
+
+  await dispatchCtrl('.tiptap', 'z', 221, false, 'BracketLeft');
+  await expect(page.locator('.tiptap p')).toHaveCount(2);
+
+  await dispatchCtrl('.tiptap', ',', 71, false, 'KeyG');
+  await expect(page.locator('#settings-dialog')).not.toHaveAttribute('open', '');
+  await dispatchCtrl('.tiptap', 'q', 188, false, 'KeyM');
+  await expect(page.locator('#settings-dialog')).toHaveAttribute('open', '');
+  await page.keyboard.press('Escape');
+
+  await dispatchCtrl('.tiptap', 'w', 186, false, 'BracketRight');
+  await expect(page.getByRole('textbox', { name: 'New Property Name' })).toHaveCount(0);
+  await dispatchCtrl('.tiptap', 'W', 186, true, 'BracketRight');
+  await expect(page.getByRole('tablist', { name: 'Documents' }).getByRole('tab')).toHaveCount(1);
+  await dispatchCtrl('.tiptap', 'g', 190, false, 'Comma');
+  await expect(page.getByRole('textbox', { name: 'New Property Name' })).toBeFocused();
+  await page.keyboard.press('Escape');
+
   // Hybrid mode: VK_A ('b'), VK_I ('d'), Shift+VK_B ('K'), VK_D ('i'), VK_Z ('é'), VK_Y ('Dead')
   await setSource(page, 'First block');
   await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
@@ -1468,6 +1824,53 @@ test('Windows virtual-key shortcuts respect split Ctrl layouts like BEPO azerty-
 
   await dispatchCtrl('#hybrid-editor', 'Dead', 89);
   await expect(page.locator('.hybrid-block:not(.blank-block)')).toHaveCount(2);
+
+  await page.locator('.hybrid-source .cm-content').click();
+  expect(await dispatchCtrl('.hybrid-source .cm-content', 'y', 67, false, 'KeyC')).toBe(false);
+  await dispatchCtrl('.hybrid-source .cm-content', 'z', 221, false, 'BracketLeft');
+  await expect(page.locator('.hybrid-block:not(.blank-block)')).toHaveCount(2);
+
+  await dispatchCtrl('.hybrid-source .cm-content', '/', 57, false, 'Digit9');
+  await expect(page.locator('.hybrid-turn-standalone')).toHaveCount(0);
+  await expect(page.locator('.hybrid-source .cm-content')).not.toContainText('<!--');
+
+  await dispatchCtrl('.hybrid-source .cm-content', 'f', 223, false, 'Slash');
+  await expect(page.locator('#find-bar')).toBeHidden();
+  await expect(page.locator('.hybrid-turn-standalone')).toHaveCount(0);
+
+  await dispatchCtrl('.hybrid-source .cm-content', 'h', 191, false, 'Period');
+  await expect(page.locator('#find-bar')).toBeHidden();
+  await expect(page.locator('.hybrid-turn-standalone')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.hybrid-turn-standalone')).toHaveCount(0);
+
+  await dispatchCtrl('.hybrid-source .cm-content', 'H', 191, true, 'Period');
+  await expect(page.locator('.hybrid-turn-standalone')).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await dispatchCtrl('.hybrid-source .cm-content', 'e', 70, false, 'KeyF');
+  await expect(page.locator('#find-bar')).toBeVisible();
+  await expect(page.locator('#find-replace-row')).toBeHidden();
+  await page.locator('#find-close').click();
+  await expect(page.locator('#find-bar')).toBeHidden();
+
+  await dispatchCtrl('.hybrid-source .cm-content', 'r', 72, false, 'KeyH');
+  await expect(page.locator('#find-bar')).toBeVisible();
+  await expect(page.locator('#find-replace-row')).toBeVisible();
+  await page.locator('#find-close').click();
+  await expect(page.locator('#find-bar')).toBeHidden();
+
+  await dispatchCtrl('.hybrid-source .cm-content', 'W', 186, true, 'BracketRight');
+  await expect(page.getByRole('tablist', { name: 'Documents' }).getByRole('tab')).toHaveCount(1);
+  await dispatchCtrl('.hybrid-source .cm-content', 'q', 188, false, 'KeyM');
+  await expect(page.locator('#settings-dialog')).toHaveAttribute('open', '');
+  await page.keyboard.press('Escape');
+
+  await dispatchCtrl('.hybrid-source .cm-content', 'w', 186, false, 'BracketRight');
+  await expect(page.getByRole('textbox', { name: 'New Property Name' })).toHaveCount(0);
+  await dispatchCtrl('.hybrid-source .cm-content', 'g', 190, false, 'Comma');
+  await expect(page.getByRole('textbox', { name: 'New Property Name' })).toBeFocused();
+  await page.keyboard.press('Escape');
 
   // Source mode: VK_I ('d'), VK_B ('k'), VK_K ('s')
   await setSource(page, 'Hello world');
@@ -2067,7 +2470,9 @@ test('externally deleted clean files can be closed, reviewed, recreated, and all
     window.dispatchEvent(new Event('focus'));
   });
   await expect(closeMissingBtn).toBeVisible();
-  await page.getByRole('button', { name: 'Close GoneClean.md', exact: true }).click();
+  const closeGoneClean = page.getByRole('button', { name: 'Close GoneClean.md', exact: true });
+  await closeGoneClean.locator('..').hover();
+  await closeGoneClean.click();
   await expect(page.getByRole('tab', { name: /GoneClean\.md/ })).toHaveCount(0);
   expect(await page.evaluate(() => window.testDesktop.files['C:\\GoneClean.md'])).toBeUndefined();
 
@@ -2133,7 +2538,9 @@ test('externally deleted dirty files prompt before closing or quitting and recov
   await expect(page.locator('#notice')).toBeVisible();
 
   // Closing the dirty deleted tab opens File Missing On Disk; Cancel keeps the tab and edits.
-  await page.getByRole('button', { name: 'Close GoneDirty.md', exact: true }).click();
+  const closeGoneDirty = page.getByRole('button', { name: 'Close GoneDirty.md', exact: true });
+  await closeGoneDirty.locator('..').hover();
+  await closeGoneDirty.click();
   const diffDialog = page.locator('#diff-dialog');
   await expect(diffDialog).toBeVisible();
   await expect(diffDialog).toContainText('File Missing On Disk');
@@ -2161,7 +2568,9 @@ test('externally deleted dirty files prompt before closing or quitting and recov
   await saveDraft(page, 'C:\\PrePoll.md');
   await page.locator('#markdown-source').fill('Edited before polling');
   await page.evaluate(() => { delete window.testDesktop.files['C:\\PrePoll.md']; });
-  await page.getByRole('button', { name: 'Close PrePoll.md', exact: true }).click();
+  const closePrePoll = page.getByRole('button', { name: 'Close PrePoll.md', exact: true });
+  await closePrePoll.locator('..').hover();
+  await closePrePoll.click();
   await expect(diffDialog).toBeVisible();
   await expect(diffDialog).toContainText('File Missing On Disk');
   await diffDialog.getByRole('button', { name: 'Keep My Edits', exact: true }).click();
@@ -2200,7 +2609,7 @@ test('contextmenu guard blocks UI chrome while allowing editable fields and sele
 
   // Readonly preview blocks without selection and allows with selection.
   await page.getByRole('button', { name: 'Preview BBCode', exact: true }).click();
-  await expect(page.locator('#bbcode-preview-output')).toBeVisible();
+  await expect(page.locator('#bbcode-preview-output')).toHaveValue(/\S/);
   await page.locator('#bbcode-preview-output').click({ button: 'right' });
   expect(await lastContextPrevented()).toBe(true);
   await page.evaluate(() => {
@@ -2392,4 +2801,882 @@ test('Hybrid slash command and Ctrl+; add properties to a document without front
   await expect(page.locator('.properties-panel .property-row')).toHaveCount(0);
   await page.getByRole('button', { name: 'Source', exact: true }).click();
   await expect(textarea).toHaveValue('Other\n');
+});
+
+// ==> Section 10 - Source Line Delete & Quick Command Palette (F1) <==
+test('Source mode Shift+Delete removes the current line while keeping trailing newlines', async ({ page }) => {
+  await setSource(page, 'First line\nSecond line\nThird line\n');
+  const textarea = page.getByRole('textbox', { name: 'Markdown Source' });
+  await textarea.evaluate(element => {
+    element.focus();
+    element.setSelectionRange(13, 13);
+  });
+  await textarea.press('Shift+Delete');
+  await expect(textarea).toHaveValue('First line\nThird line\n');
+  await textarea.press('Shift+Delete');
+  await expect(textarea).toHaveValue('First line\n');
+});
+
+test('Quick Command Palette (F1) loads on demand and jumps headings, switches tabs, toggles modes/preview, and copies or exports BBCode', async ({ page }) => {
+  const paletteRequested = () => page.evaluate(() => performance.getEntriesByType('resource').some(entry => entry.name.includes('command-palette')));
+  expect(await paletteRequested()).toBe(false);
+
+  await page.evaluate(() => {
+    window.testDesktop.files['C:\\Guide.md'] = {
+      path: 'C:\\Guide.md',
+      content: '# Overview\n\nIntro\n\n## Install Steps\n\nStep text\n\n### Troubleshooting\n\nFix text\n',
+      revision: '1',
+    };
+    window.testDesktop.files['C:\\Notes.md'] = {
+      path: 'C:\\Notes.md',
+      content: '# Notes Title\n\nSome notes\n',
+      revision: '1',
+    };
+    window.testDesktop.openPaths = ['C:\\Guide.md', 'C:\\Notes.md'];
+  });
+  await page.getByRole('button', { name: 'Open', exact: true }).click();
+  await expect(page.locator('#document-path')).toHaveText('C:\\Notes.md');
+  await expect(page.getByRole('button', { name: 'Off', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  expect(await paletteRequested()).toBe(false);
+
+  // Open palette with F1 and switch to Guide.md tab.
+  await page.locator('.tiptap p').click();
+  await page.keyboard.press('F1');
+  const palette = page.locator('#command-palette');
+  await expect(palette).toBeVisible();
+  expect(await paletteRequested()).toBe(true);
+  const paletteBox = await palette.boundingBox();
+  const viewport = page.viewportSize();
+  expect(Math.abs((paletteBox.x + paletteBox.width / 2) - viewport.width / 2)).toBeLessThan(16);
+  expect(Math.abs((paletteBox.y + paletteBox.height / 2) - viewport.height / 2)).toBeLessThan(16);
+
+  const input = page.getByRole('combobox', { name: 'Filter Commands, Open Tabs, Or Headings' });
+  await expect(input).toBeFocused();
+  await input.fill('Guide');
+  await expect(palette.locator('[role="option"]').first()).toContainText('Guide.md');
+  await input.press('Enter');
+  await expect(palette).toBeHidden();
+  await expect(page.locator('#document-path')).toHaveText('C:\\Guide.md');
+
+  // Jump to heading with # scope while Outline is Off (Visual -> Hybrid -> Source).
+  await page.keyboard.press('F1');
+  await expect(palette).toBeVisible();
+  await input.fill('#trouble');
+  await expect(palette.locator('[role="option"]')).toHaveCount(1);
+  await expect(palette.locator('[role="option"]').first()).toContainText('Troubleshooting');
+  await input.press('Enter');
+  await expect(palette).toBeHidden();
+  await expect.poll(async () => page.evaluate(() => {
+    const sel = window.getSelection();
+    const node = sel?.anchorNode?.nodeType === 3 ? sel.anchorNode.parentElement : sel?.anchorNode;
+    return node?.closest?.('h1, h2, h3')?.textContent || null;
+  })).toBe('Troubleshooting');
+
+  // Switch to Hybrid mode via > scope in Command Palette.
+  await page.keyboard.press('F1');
+  await input.fill('>hybrid');
+  await expect(palette.locator('[role="option"]').first()).toContainText('Switch to Hybrid Mode');
+  await input.press('Enter');
+  await expect(page.getByRole('button', { name: 'Hybrid', exact: true })).toHaveAttribute('aria-pressed', 'true');
+
+  // Jump to heading in Hybrid mode.
+  await page.keyboard.press('F1');
+  await input.fill('#install');
+  await input.press('Enter');
+  await expect(page.getByRole('textbox', { name: 'Active Block Markdown' })).toContainText('## Install Steps');
+
+  // Switch to Source mode via palette and jump to heading in Source.
+  await page.keyboard.press('F1');
+  await input.fill('Source Mode');
+  await input.press('Enter');
+  await expect(page.getByRole('button', { name: 'Source', exact: true })).toHaveAttribute('aria-pressed', 'true');
+
+  await page.keyboard.press('F1');
+  await input.fill('#trouble');
+  await input.press('Enter');
+  const sourceCaretLine = await page.getByRole('textbox', { name: 'Markdown Source' }).evaluate(ta => {
+    return ta.value.slice(0, ta.selectionStart).split('\n').length;
+  });
+  expect(sourceCaretLine).toBe(9);
+
+  // Toggle BBCode Preview pane via palette.
+  await page.keyboard.press('F1');
+  await input.fill('Toggle BBCode Preview');
+  await input.press('Enter');
+  await expect(page.locator('#bbcode-preview-pane')).toBeVisible();
+  await expect(page.getByLabel('Generated BBCode', { exact: true })).toHaveValue(/\[size=6\]\[b\]Overview\[\/b\]\[\/size\]/);
+
+  // Copy BBCode via palette.
+  await page.evaluate(() => {
+    window.__copiedBBCode = '';
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async text => { window.__copiedBBCode = text; } },
+    });
+  });
+  await page.keyboard.press('F1');
+  await input.fill('Copy BBCode');
+  await input.press('Enter');
+  await expect.poll(() => page.evaluate(() => window.__copiedBBCode)).toContain('[size=5][b]Install Steps[/b][/size]');
+  await expect(page.locator('#save-status')).toHaveText('BBCode Copied');
+
+  // Export BBCode via palette.
+  await page.evaluate(() => { window.testDesktop.savePath = 'C:\\Guide.bbcode'; });
+  await page.keyboard.press('F1');
+  await input.fill('Export BBCode');
+  await input.press('Enter');
+  await expect.poll(() => page.evaluate(() => window.testDesktop.files['C:\\Guide.bbcode']?.content || '')).toContain('[size=4][b]Troubleshooting[/b][/size]');
+  await expect(page.locator('#save-status')).toHaveText('BBCode Exported');
+
+  // Pressing F1 again or Escape closes palette and restores focus to the editor.
+  await page.keyboard.press('F1');
+  await expect(palette).toBeVisible();
+  await page.keyboard.press('F1');
+  await expect(palette).toBeHidden();
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toBeFocused();
+
+  await page.keyboard.press('F1');
+  await expect(palette).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(palette).toBeHidden();
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toBeFocused();
+});
+
+test('wiki backlinks ([[Page]] and [[Page|Alias]]) render in Visual and Hybrid, preserve raw syntax, and export plain text with warning', async ({ page }) => {
+  await setSource(page, 'See [[Folder/Mod_Guide]] and **[[Important_Page|Custom Alias]]** beside `[[Raw Code]]`.\n');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await expect(page.locator('#notice')).toBeHidden();
+
+  const links = page.locator('.tiptap .wiki-link');
+  await expect(links).toHaveCount(2);
+  await expect(links.nth(0)).toHaveText('Folder/Mod_Guide');
+  await expect(links.nth(0)).toHaveAttribute('title', 'Folder/Mod_Guide');
+  await expect(links.nth(1)).toHaveText('Custom Alias');
+  await expect(links.nth(1)).toHaveAttribute('title', 'Important_Page');
+  await expect(page.locator('.tiptap code')).toHaveText('[[Raw Code]]');
+
+  // Typing [[Target|Display Name]] triggers the Visual input rule cleanly without backslash-escaping underscores.
+  await page.locator('.tiptap p').click();
+  await page.locator('.tiptap').press('End');
+  await page.locator('.tiptap').pressSequentially(' plus [[Typed_Page|Display Name]]!');
+  await expect(links).toHaveCount(3);
+  await expect(links.nth(2)).toHaveText('Display Name');
+
+  // Hybrid renders inactive wiki links live while keeping raw delimiters on active lines.
+  await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  await expect(page.locator('#notice')).toBeHidden();
+  await page.locator('.hybrid-block:not(.blank-block)').first().click();
+  await expect(page.getByRole('textbox', { name: 'Active Block Markdown' })).toContainText('[[Typed_Page|Display Name]]');
+
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue(
+    'See [[Folder/Mod_Guide]] and **[[Important_Page|Custom Alias]]** beside `[[Raw Code]]`. plus [[Typed_Page|Display Name]]!\n',
+  );
+
+  // Live BBCode preview converts display text cleanly and raises a non-blocking warning.
+  await page.getByRole('button', { name: 'Preview BBCode', exact: true }).click();
+  await expect(page.getByLabel('Generated BBCode', { exact: true })).toHaveValue('See Folder/Mod_Guide and [b]Custom Alias[/b] beside [code][[Raw Code]][/code]. plus Display Name!');
+  await expect(page.locator('#bbcode-preview-notes')).toContainText('Wiki backlinks have no BBCode target');
+});
+
+test('list lint highlights only the offending item and MD041 empty-line placeholder stays horizontal', async ({ page }) => {
+  await enableLinting(page, '- Parent ok\n  - Nested bad   \n- Sibling\n\n- [ ] Task ok\n- [x] Task bad   \n\nTrailing paragraph\n');
+  await expect(page.locator('#lint-list .lint-code', { hasText: 'MD009' })).not.toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await expect(page.locator('.tiptap > ul.lint-block')).toHaveCount(0);
+  await expect(page.locator('.tiptap li.lint-block')).toHaveCount(2);
+  await expect(page.locator('.tiptap li.lint-block', { hasText: 'Nested bad' })).toHaveCount(1);
+  await expect(page.locator('.tiptap li.lint-block', { hasText: 'Task bad' })).toHaveCount(1);
+  await expect(page.locator('.tiptap li.lint-block', { hasText: 'Sibling' })).toHaveCount(0);
+  await expect(page.locator('.tiptap li.lint-block', { hasText: 'Task ok' })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  await page.locator('#hybrid-editor .hybrid-block', { hasText: 'Trailing paragraph' }).click();
+  const listShell = page.locator('#hybrid-editor .hybrid-block.list-block').first();
+  await expect(listShell).not.toHaveClass(/lint-(warning|error)/);
+  await expect(page.locator('#hybrid-editor .hybrid-preview li.lint-block')).toHaveCount(2);
+
+  // Blank first line followed by ## Heading with MD041 enabled keeps horizontal placeholder text.
+  await page.keyboard.press('Control+,');
+  const dialog = page.locator('#settings-dialog');
+  await dialog.getByRole('tab', { name: 'Linting' }).click();
+  await dialog.getByRole('checkbox', { name: 'Enable MD041' }).check();
+  await page.keyboard.press('Escape');
+
+  await setSource(page, '');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await page.locator('.tiptap').click();
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('## Heading');
+  const firstPara = page.locator('.tiptap > p').first();
+  await firstPara.click();
+  await expect(firstPara).toHaveClass(/is-empty-placeholder/);
+  await expect(firstPara).toHaveClass(/lint-block/);
+  const metrics = await firstPara.evaluate(el => {
+    const before = getComputedStyle(el, '::before');
+    const after = getComputedStyle(el, '::after');
+    return {
+      beforeWidth: parseFloat(before.width) || el.getBoundingClientRect().width,
+      beforePos: before.position,
+      afterWidth: after.width,
+      afterPos: after.position,
+    };
+  });
+  expect(metrics.beforeWidth).toBeGreaterThan(40);
+  expect(metrics.beforePos).toBe('static');
+  expect(metrics.afterWidth).toBe('2px');
+  expect(metrics.afterPos).toBe('absolute');
+  await page.screenshot({ path: 'test-results/placeholder-md041-lint.png' });
+});
+
+test('paste without formatting via Ctrl+Shift+V and Ctrl+Shift+Insert inserts plain text inside checkboxes and across modes', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await setSource(page, '- [ ] Task item');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  const taskPara = page.locator('.tiptap ul[data-type=taskList] li p').first();
+  await taskPara.click();
+  await page.locator('.tiptap').press('End');
+
+  await page.evaluate(() => navigator.clipboard.writeText('## Plain Title'));
+  await page.keyboard.press('Control+Shift+v');
+  await expect(page.locator('.tiptap h2')).toHaveCount(0);
+  await expect(taskPara).toHaveText('Task itemPlain Title');
+
+  await page.evaluate(() => navigator.clipboard.writeText(' **And Bold**'));
+  await page.keyboard.press('Control+Shift+Insert');
+  await expect(page.locator('.tiptap strong')).toHaveCount(0);
+  await expect(taskPara).toHaveText('Task itemPlain Title And Bold');
+
+  // Hybrid checkbox active line stays plain without inserting block heading formatting.
+  await setSource(page, '- [ ] Item ');
+  await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  await page.locator('#hybrid-blocks .hybrid-block').first().click();
+  await page.keyboard.press('End');
+  await page.evaluate(() => navigator.clipboard.writeText('## Heading Strip'));
+  await page.keyboard.press('Control+Shift+v');
+  await expect(page.getByRole('textbox', { name: 'Active Block Markdown' })).toContainText('- [ ] Item Heading Strip');
+
+  // Source strips Markdown formatting cleanly too.
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await page.locator('#markdown-source').fill('Prefix ');
+  await page.locator('#markdown-source').focus();
+  await page.locator('#markdown-source').press('End');
+  await page.evaluate(() => navigator.clipboard.writeText('> [!note] **Callout Title**'));
+  await page.keyboard.press('Control+Shift+Insert');
+  await expect(page.locator('#markdown-source')).toHaveValue('Prefix Callout Title');
+});
+
+test('regex find and replace and quick-insert cheat sheet work across modes', async ({ page }) => {
+  await setSource(page, 'item-10\n\nitem-205\n');
+  await page.keyboard.press('Control+f');
+  const findField = page.getByLabel('Find Text', { exact: true });
+  const replaceField = page.getByLabel('Replace With', { exact: true });
+  await expect(findField).toBeFocused();
+
+  await findField.press('Alt+r');
+  await expect(page.locator('#find-regex')).toHaveAttribute('aria-pressed', 'true');
+
+  // Invalid regex reports clearly without crashing.
+  await findField.fill('([');
+  await expect(page.locator('#find-input')).toHaveClass(/find-input-error/);
+  await expect(page.locator('#find-count')).toHaveText('Invalid Regex');
+
+  // Cheat sheet inserts Find & Replace tokens cleanly.
+  await page.locator('#find-regex-help').click();
+  await expect(page.locator('#find-regex-sheet')).toBeVisible();
+  await page.screenshot({ path: 'test-results/find-regex-sheet.png' });
+  await findField.fill('(item)-(\\');
+  await findField.press('End');
+  // Click Digit token `\d`? Use token badge inside cheat sheet:
+  await findField.fill('(item)-(');
+  await page.locator('#find-regex-sheet button.find-regex-chip', { hasText: 'Digit' }).click();
+  await page.locator('#find-regex-sheet button.find-regex-chip', { hasText: '1 or more' }).click();
+  await expect(findField).toHaveValue('(item)-(\\d+');
+  await findField.fill('(item)-(\\d+)');
+  await expect(page.locator('#find-count')).toHaveText('1 / 2');
+
+  // Clicking $1 in cheat sheet reveals Replace row and inserts capture token.
+  await page.locator('#find-regex-sheet button.find-regex-chip', { hasText: 'Group 2' }).click();
+  await expect(replaceField).toBeVisible();
+  await expect(replaceField).toHaveValue('$2');
+  await replaceField.fill('$2:$1');
+
+  // Replace All in Source, Hybrid, and Visual.
+  await page.getByRole('button', { name: 'Replace All', exact: true }).click();
+  await expect(page.locator('#markdown-source')).toHaveValue('10:item\n\n205:item\n');
+
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await findField.fill('(\\d+):(\\w+)');
+  await expect(page.locator('#find-count')).toHaveText('1 / 2');
+  await replaceField.fill('$2#$1');
+  await page.getByRole('button', { name: 'Replace', exact: true }).click();
+  await expect(page.locator('.tiptap p').first()).toHaveText('item#10');
+  await expect(page.locator('#find-count')).toHaveText('1 / 1');
+
+  await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  await findField.fill('(\\d+):(\\w+)');
+  await expect(page.locator('#find-count')).toHaveText('1 / 1');
+  await page.getByRole('button', { name: 'Replace All', exact: true }).click();
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.locator('#markdown-source')).toHaveValue('item#10\n\nitem#205\n');
+});
+
+test('Regex cheat sheet persists state across reopen and reload while Esc closes Find and Replace', async ({ page }) => {
+  await setSource(page, 'Alpha 123\n\nBeta 456\n');
+  await page.keyboard.press('Control+f');
+  await page.locator('#find-regex').click();
+  await page.locator('#find-regex-help').click();
+  await expect(page.locator('#find-regex-sheet')).toBeVisible();
+
+  await page.locator('#find-regex').click();
+  await expect(page.locator('#find-regex-sheet')).toBeHidden();
+  await page.locator('#find-regex-help').click();
+  await expect(page.locator('#find-regex-sheet')).toBeVisible();
+  await page.locator('#find-regex-help').click();
+  await page.locator('#find-regex').click();
+  await expect(page.locator('#find-regex-sheet')).toBeVisible();
+
+  await page.getByLabel('Find Text', { exact: true }).press('Escape');
+  await expect(page.locator('#find-bar')).toBeHidden();
+
+  await page.keyboard.press('Control+f');
+  await expect(page.locator('#find-regex')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#find-regex-sheet')).toBeVisible();
+
+  await expect.poll(() => page.evaluate(() => window.testDesktop.session.preferences.findRegexSheet)).toBe(true);
+  await page.evaluate(() => localStorage.setItem('seedSession', JSON.stringify(window.testDesktop.session)));
+  await page.reload();
+  await page.waitForSelector('[data-ready="true"]');
+  await page.keyboard.press('Control+f');
+  await expect(page.locator('#find-regex-sheet')).toBeHidden();
+  await page.locator('#find-regex').click();
+  await expect(page.locator('#find-regex-sheet')).toBeVisible();
+
+  await page.locator('#find-regex-help').click();
+  await expect(page.locator('#find-regex-sheet')).toBeHidden();
+});
+
+test('Keyboard Shortcuts Help opens from header icon and F1 palette and filters commands', async ({ page }) => {
+  await page.getByRole('button', { name: 'Keyboard Shortcuts', exact: true }).click();
+  const dialog = page.locator('#shortcuts-dialog');
+  await expect(dialog).toBeVisible();
+  await page.screenshot({ path: 'test-results/shortcuts-dialog.png' });
+
+  const search = dialog.getByLabel('Filter Keyboard Shortcuts', { exact: true });
+  await search.fill('Plain Text');
+  await expect(dialog.locator('.shortcuts-row')).toHaveCount(1);
+  await expect(dialog.locator('.shortcuts-row')).toContainText('Paste Without Formatting (Plain Text)');
+  await dialog.getByRole('button', { name: 'Close Keyboard Shortcuts', exact: true }).click();
+  await expect(dialog).toBeHidden();
+
+  await page.keyboard.press('F1');
+  const paletteSearch = page.getByLabel('Filter Commands, Open Tabs, Or Headings', { exact: true });
+  await paletteSearch.fill('Keyboard Shortcuts');
+  await paletteSearch.press('Enter');
+  await expect(dialog).toBeVisible();
+});
+
+test('Online images auto-embed with no-referrer, plain paste stays text, and Retry reloads failed images', async ({ page }) => {
+  let attempts = 0;
+  const pngBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  await page.route('https://assets.example.test/retry-pic.png*', async route => {
+    attempts++;
+    if (attempts === 1) await route.fulfill({ status: 404, contentType: 'text/plain', body: 'missing' });
+    else await route.fulfill({ status: 200, contentType: 'image/png', body: pngBytes });
+  });
+
+  await setSource(page, '');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await page.locator('.tiptap').click();
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.setData('text/plain', 'https://assets.example.test/retry-pic.png');
+    document.querySelector('.tiptap').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+
+  const visualImg = page.locator('.tiptap img:not(.ProseMirror-separator)');
+  await expect(visualImg).toHaveAttribute('referrerpolicy', 'no-referrer');
+  await expect(visualImg).toHaveAttribute('data-broken', 'true');
+  await visualImg.hover();
+  const pill = page.locator('.image-pill');
+  await expect(pill).toBeVisible();
+  await expect(pill.locator('.image-pill-status')).toHaveText('Broken Image');
+  const retryBtn = pill.getByRole('button', { name: 'Retry Image', exact: true });
+  await expect(retryBtn).toBeVisible();
+  await page.screenshot({ path: 'test-results/broken-image-retry.png' });
+
+  await retryBtn.click();
+  await expect(visualImg).not.toHaveAttribute('data-broken', 'true');
+  await expect(pill.locator('.image-pill-status')).toHaveText('No Alt Text');
+
+  // Ctrl+Shift+V keeps raw image URL as plain text instead of embedding.
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await page.evaluate(() => navigator.clipboard.writeText('https://assets.example.test/plain.png'));
+  await page.keyboard.press('Control+Shift+v');
+  await expect(page.locator('.tiptap img:not(.ProseMirror-separator)')).toHaveCount(1);
+  await expect(page.locator('.tiptap p').last()).toContainText('https://assets.example.test/plain.png');
+
+  // Hybrid image URL paste & broken image retry.
+  attempts = 0;
+  await setSource(page, 'Intro');
+  await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  await page.locator('#hybrid-blocks .hybrid-block').first().click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' ');
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.setData('text/plain', 'https://assets.example.test/retry-pic.png');
+    document.querySelector('#hybrid-blocks .cm-content').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  await expect(page.getByRole('textbox', { name: 'Active Block Markdown' })).toContainText('![](https://assets.example.test/retry-pic.png)');
+  await page.locator('#hybrid-blocks .cm-content').press('Escape');
+  await expect(page.locator('.hybrid-preview img')).toHaveAttribute('data-broken', 'true');
+  await page.getByRole('button', { name: 'Retry Image', exact: true }).click();
+  await expect(page.locator('.hybrid-preview img')).not.toHaveAttribute('data-broken', 'true');
+});
+
+test('Toggle blocks support > creation, quote creation via quote mark, Shift+Enter tight headings, and BBCode preview', async ({ page }) => {
+  await setSource(page, '');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await page.locator('.tiptap').click();
+
+  // > + Space creates Toggle block in Visual; Enter moves to body.
+  await page.keyboard.type('> My Toggle');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Inside body');
+  await expect(page.locator('.tiptap [data-toggle-block]')).toHaveCount(1);
+  await expect(page.locator('.tiptap .toggle-summary')).toHaveText('My Toggle');
+  await page.screenshot({ path: 'test-results/toggle-block-visual.png' });
+
+  // Collapse and expand toggle via chevron button.
+  const chevron = page.getByRole('button', { name: 'Toggle Section', exact: true });
+  await chevron.click();
+  await expect(chevron).toHaveAttribute('aria-expanded', 'false');
+  await chevron.click();
+  await expect(chevron).toHaveAttribute('aria-expanded', 'true');
+
+  // Tight heading with Shift+Enter & " + Space for Quote.
+  await page.locator('.tiptap .toggle-content p').last().click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('# Heading Tight');
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type('Tight text');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('" Quoted block');
+  await expect(page.locator('.tiptap h1')).toHaveAttribute('data-tight-after', 'true');
+  await expect(page.locator('.tiptap blockquote')).toContainText('Quoted block');
+
+  // Nexus BBCode exports toggle title/body and single newline tight heading spacing.
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  const md = await page.locator('#markdown-source').inputValue();
+  expect(md).toContain('<details>\n<summary>My Toggle</summary>\n\nInside body\n\n</details>');
+  expect(md).toContain('# Heading Tight\nTight text');
+  expect(md).toContain('> Quoted block');
+
+  // BBCode preview shows [spoiler][b]My Toggle[/b]\nInside body[/spoiler] and tight heading.
+  await page.getByRole('button', { name: 'Preview BBCode', exact: true }).click();
+  const bbPreview = page.locator('#bbcode-preview-output');
+  await expect(bbPreview).toHaveValue(/\[spoiler\]\[b\]My Toggle\[\/b\]\nInside body\[\/spoiler\]/);
+  await expect(bbPreview).toHaveValue(/\[size=6\]\[b\]Heading Tight\[\/b\]\[\/size\]\nTight text/);
+});
+
+test('closing active tab activates MRU tab and Settings Tab Close Button toggles On Hover vs Off', async ({ page }) => {
+  await page.evaluate(() => {
+    window.testDesktop.files['C:\\Alpha.md'] = { path: 'C:\\Alpha.md', content: '# Alpha', revision: '1' };
+    window.testDesktop.files['C:\\Beta.md'] = { path: 'C:\\Beta.md', content: '# Beta', revision: '1' };
+    window.testDesktop.files['C:\\Gamma.md'] = { path: 'C:\\Gamma.md', content: '# Gamma', revision: '1' };
+    window.testDesktop.pendingPaths.push('C:\\Alpha.md', 'C:\\Beta.md', 'C:\\Gamma.md');
+    window.testDesktop.emit('open-files');
+  });
+  await expect(page.locator('#tabs [role="tab"]')).toHaveCount(4);
+
+  // Visit Alpha then Gamma so MRU fallback when closing Gamma is Alpha (not adjacent Beta).
+  await page.getByRole('tab', { name: 'Alpha' }).click();
+  await page.getByRole('tab', { name: 'Gamma' }).click();
+  await page.getByRole('button', { name: 'Close Gamma.md', exact: true }).click();
+  await expect(page.locator('#tabs .tab-group.active [role="tab"]')).toContainText('Alpha');
+
+  // Default On Hover hides close button when unhovered and reveals on tab hover.
+  await expect(page.locator('#tabs')).toHaveAttribute('data-tab-close', 'hover');
+  const betaGroup = page.locator('#tabs .tab-group', { hasText: 'Beta' });
+  const betaClose = page.getByRole('button', { name: 'Close Beta.md', exact: true });
+  await page.mouse.move(10, 10);
+  await expect(betaClose).toHaveCSS('opacity', '0');
+  await betaGroup.hover();
+  await expect(betaClose).toHaveCSS('opacity', '1');
+
+  // Settings -> General -> Tab Close Button = Off removes close buttons cleanly while middle-click/Ctrl+W still work.
+  await page.keyboard.press('Control+,');
+  await page.locator('#settings-dialog').getByRole('group', { name: 'Tab Close Button' }).getByRole('button', { name: 'Off', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#tabs')).toHaveAttribute('data-tab-close', 'off');
+  await expect(page.locator('#tabs .close-tab')).toHaveCount(0);
+});
+
+test('per-file Disabled Linting Rules works from Lint panel RMB menu and Properties rule picker', async ({ page }) => {
+  await enableLinting(page, '---\ntitle: RuleTest\n---\n\n# Heading\n\nTrailing spaces   \n\n#BadHeading\n');
+  const md009Group = page.locator('#lint-list .lint-group', { hasText: 'MD009' });
+  await expect(md009Group).toBeVisible();
+
+  // Right-click MD009 in Lint panel and disable it for this file.
+  await md009Group.locator('.lint-group-header').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Disable MD009 For This File', exact: true }).click();
+  await expect(page.locator('#lint-list .lint-group', { hasText: 'MD009' })).toHaveCount(0);
+
+  // Properties panel opens/renders chip MD009 and allows adding another rule via + Disable Rule….
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  const chips = page.locator('.property-lint-disable-chips');
+  await expect(chips).toContainText('MD009');
+  await chips.locator('.property-lint-add-rule').click();
+  const ruleMenu = page.locator('.lint-disable-menu');
+  await expect(ruleMenu).toBeVisible();
+  await ruleMenu.locator('.block-menu-filter').fill('MD018');
+  await ruleMenu.getByRole('menuitem', { name: /MD018/ }).first().click();
+  await expect(page.locator('#lint-list .lint-group', { hasText: 'MD018' })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.locator('#markdown-source')).toHaveValue(/lintDisable: \[MD009, MD018\]/);
+
+  // Removing chip re-enables MD009.
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await page.getByRole('button', { name: 'Enable MD009 For This File', exact: true }).click();
+  await expect(page.locator('#lint-list .lint-group', { hasText: 'MD009' })).toBeVisible();
+});
+
+test('Combined Heading Toggle and Underline work across Visual, Hybrid, Source and Nexus/Steam exports', async ({ page }) => {
+  await setSource(page, '');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await page.locator('.tiptap').click();
+
+  // Heading inside Toggle: create H2 then > + Space converts it to Heading Toggle.
+  await page.keyboard.type('## Spoiler Section');
+  await page.keyboard.press('Home');
+  await page.keyboard.type('> ');
+  await expect(page.locator('.tiptap [data-toggle-block] .toggle-summary h2')).toHaveText('Spoiler Section');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Plain ');
+  await page.keyboard.press('Control+u');
+  await page.keyboard.type('underlined');
+  await expect(page.locator('.tiptap .toggle-content u')).toHaveText('underlined');
+
+  // Verify Markdown serialization.
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.locator('#markdown-source')).toHaveValue(/<details>\n<summary><h2>Spoiler Section<\/h2><\/summary>\n\nPlain <u>underlined<\/u>\n\n<\/details>/);
+
+  // Verify Hybrid preview underline & heading rendering.
+  await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  await page.locator('#hybrid-blocks .cm-content').press('Escape');
+  await expect(page.locator('.hybrid-preview summary h2')).toHaveText('Spoiler Section');
+  await expect(page.locator('.hybrid-preview u')).toHaveText('underlined');
+
+  // Verify Nexus and Steam BBCode exports.
+  await page.getByRole('button', { name: 'Preview BBCode', exact: true }).click();
+  const bbPreview = page.locator('#bbcode-preview-output');
+  await expect(bbPreview).toHaveValue(/\[spoiler\]\[size=5\]\[b\]Spoiler Section\[\/b\]\[\/size\]\nPlain \[u\]underlined\[\/u\]\[\/spoiler\]/);
+  await page.getByRole('button', { name: 'Close BBCode Preview', exact: true }).click();
+  await page.getByRole('button', { name: 'Steam', exact: true }).click();
+  await page.getByRole('button', { name: 'Preview BBCode', exact: true }).click();
+  await expect(bbPreview).toHaveValue(/\[spoiler\]\[h2\]Spoiler Section\[\/h2\]\nPlain \[u\]underlined\[\/u\]\[\/spoiler\]/);
+});
+
+test('Ctrl+Enter toggles tasks in block selection mode without dropping selection in Visual and Hybrid', async ({ page }) => {
+  await setSource(page, '- [ ] Task alpha\n- [ ] Task beta\n');
+
+  // Visual mode: Esc selects task item, Shift+ArrowDown extends, Ctrl+Enter checks both & keeps block selection active.
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await page.locator('.tiptap ul[data-type="taskList"] li p', { hasText: 'Task alpha' }).click();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Shift+ArrowDown');
+  await expect(page.locator('.multi-block-count')).toHaveText('2 Blocks');
+  await page.keyboard.press('Control+Enter');
+  await expect(page.locator('.tiptap ul[data-type="taskList"] li[data-checked="true"]')).toHaveCount(2);
+  await expect(page.locator('.multi-block-bar')).toBeVisible();
+
+  // Hybrid mode: Esc selects task item, Ctrl+Enter toggles checkbox while remaining in block selection mode.
+  await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  await page.locator('#hybrid-blocks .cm-content').press('Escape');
+  await expect(page.locator('.multi-block-bar')).toBeVisible();
+  await page.keyboard.press('Control+Enter');
+  await expect(page.locator('.multi-block-bar')).toBeVisible();
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.locator('#markdown-source')).toHaveValue('- [ ] Task alpha\n- [x] Task beta\n');
+});
+
+test('full outline always scrolls vertically in both docked and floating panels without horizontal wrap', async ({ page }) => {
+  const headings = Array.from({ length: 40 }, (_, i) => `# Long Heading Title Number ${i + 1} With Extra Words\n\nParagraph ${i + 1}`).join('\n\n');
+  await setSource(page, headings);
+
+  await page.getByRole('button', { name: 'Dock', exact: true }).click();
+  const dockedList = page.locator('#outline-docked-list');
+  await expect(dockedList.locator('.outline-item')).toHaveCount(40);
+  const dockedMetrics = await dockedList.evaluate(el => ({
+    sw: el.scrollWidth,
+    cw: el.clientWidth,
+    sh: el.scrollHeight,
+    ch: el.clientHeight,
+  }));
+  expect(dockedMetrics.sh).toBeGreaterThan(dockedMetrics.ch);
+  expect(dockedMetrics.sw).toBeLessThanOrEqual(dockedMetrics.cw + 1);
+
+  await page.getByRole('button', { name: 'Float', exact: true }).click();
+  await page.locator('#outline-floating-rail').hover();
+  const floatingList = page.locator('#outline-floating-list');
+  await expect(floatingList).toBeVisible();
+  const floatingMetrics = await floatingList.evaluate(el => ({
+    sw: el.scrollWidth,
+    cw: el.clientWidth,
+    sh: el.scrollHeight,
+    ch: el.clientHeight,
+  }));
+  expect(floatingMetrics.sh).toBeGreaterThan(floatingMetrics.ch);
+  expect(floatingMetrics.sw).toBeLessThanOrEqual(floatingMetrics.cw + 1);
+});
+
+test('centered tight Shift+Enter headings survive Source-Visual-Save round trips and .mdbbcode MD022 lint', async ({ page }) => {
+  const centeredTightDoc = [
+    '<div style="text-align: center">',
+    '',
+    '## Header 2',
+    '',
+    '</div>',
+    'First paragraph, tight spacing.',
+    '',
+    'Second paragraph, normal spacing.',
+    '',
+    '<div style="text-align: center">',
+    '',
+    '## Header 3',
+    '',
+    '</div>',
+    '<div style="text-align: center">',
+    '',
+    'Centered tight body.',
+    '',
+    '</div>',
+  ].join('\n');
+
+  await setSource(page, centeredTightDoc);
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await expect(page.locator('.tiptap h2')).toHaveCount(2);
+  await expect(page.locator('.tiptap h2').nth(0)).toHaveAttribute('data-tight-after', 'true');
+  await expect(page.locator('.tiptap h2').nth(1)).toHaveAttribute('data-tight-after', 'true');
+
+  // Even after an edit inside Visual + round-trip to Source, tight boundaries stay single-newline.
+  await page.locator('.tiptap h2').nth(0).click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' Edited');
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  const savedSource = await page.locator('#markdown-source').inputValue();
+  expect(savedSource).toContain('## Header 2 Edited\n\n</div>\nFirst paragraph, tight spacing.');
+  expect(savedSource).toContain('## Header 3\n\n</div>\n<div style="text-align: center">\n\nCentered tight body.');
+
+  // Hybrid also marks centered tight heading blocks with data-tight-after.
+  await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  await expect(page.locator('#hybrid-blocks .hybrid-block[data-tight-after="true"]')).toHaveCount(2);
+});
+
+test('nested bullet lists inside task items render vertically with bullets and multi-checkbox conversion works cleanly', async ({ page }) => {
+  // Case 1: converting top bullet with nested bullets into a task item keeps nested bullets & vertical stacking.
+  await setSource(page, '- List\n  - List 1\n    - List 2\n');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await page.locator('.tiptap p', { hasText: /^List$/ }).click();
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+
+  const list1Li = page.locator('.tiptap li', { hasText: /^List 1/ }).first();
+  const list2Li = page.locator('.tiptap li', { hasText: /^List 2$/ }).first();
+  const layout1 = await list1Li.evaluate(el => {
+    const cs = getComputedStyle(el);
+    const rect = el.getBoundingClientRect();
+    return { display: cs.display, listStyleType: cs.listStyleType, top: rect.top };
+  });
+  const layout2 = await list2Li.evaluate(el => {
+    const cs = getComputedStyle(el);
+    const rect = el.getBoundingClientRect();
+    return { display: cs.display, listStyleType: cs.listStyleType, top: rect.top };
+  });
+  expect(layout1.display).toBe('list-item');
+  expect(layout1.listStyleType).toBe('disc');
+  expect(layout2.display).toBe('list-item');
+  expect(layout2.top).toBeGreaterThan(layout1.top + 8);
+
+  // Case 2: selecting two nested checkbox items and converting to bullet list renders real stacked bullets.
+  await setSource(page, '- [ ] Paragraph 1\n- [ ] Paragraph 2\n  - [ ] Paragraph 2-1\n  - [ ] Paragraph 2-2\n- [ ] Paragraph 3\n');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await page.locator('.tiptap p', { hasText: 'Paragraph 2-1' }).click();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Shift+ArrowDown');
+  await expect(page.locator('.multi-block-count')).toHaveText('2 Blocks');
+  await page.keyboard.press('Control+/');
+  await page.locator('.block-menu').getByRole('menuitem', { name: 'Bullet List', exact: true }).click();
+
+  const p21 = page.locator('.tiptap ul:not([data-type="taskList"]) > li', { hasText: 'Paragraph 2-1' });
+  const p22 = page.locator('.tiptap ul:not([data-type="taskList"]) > li', { hasText: 'Paragraph 2-2' });
+  await expect(p21).toHaveCount(1);
+  await expect(p22).toHaveCount(1);
+  const p21Box = await p21.boundingBox();
+  const p22Box = await p22.boundingBox();
+  expect(p22Box.y).toBeGreaterThan(p21Box.y + 8);
+  await expect(p21).toHaveCSS('display', 'list-item');
+  await expect(p21).toHaveCSS('list-style-type', 'disc');
+});
+
+test('toggle header uses an enlarged icon chevron vertically centered on the heading line', async ({ page }) => {
+  await setSource(page, '<details>\n<summary><h1>Heading One Toggle</h1></summary>\n\nBody text\n\n</details>');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  const chevron = page.locator('.tiptap [data-toggle-block] > .toggle-chevron');
+  const heading = page.locator('.tiptap [data-toggle-block] .toggle-summary > h1');
+  const iconBox = await chevron.locator('.material-icon').boundingBox();
+  const chevronBox = await chevron.boundingBox();
+  const headingBox = await heading.boundingBox();
+  expect(iconBox.width).toBeGreaterThanOrEqual(20);
+  expect(iconBox.height).toBeGreaterThanOrEqual(20);
+  const chevronCenterY = chevronBox.y + chevronBox.height / 2;
+  const headingCenterY = headingBox.y + headingBox.height / 2;
+  expect(Math.abs(chevronCenterY - headingCenterY)).toBeLessThanOrEqual(4);
+});
+
+test('tab hover close button overlays without changing tab width vs Off mode', async ({ page }) => {
+  await page.evaluate(() => {
+    window.testDesktop.files['C:\\LongDocumentTitle.md'] = { path: 'C:\\LongDocumentTitle.md', content: '# Long', revision: '1' };
+    window.testDesktop.pendingPaths.push('C:\\LongDocumentTitle.md');
+    window.testDesktop.emit('open-files');
+  });
+  const tabGroup = page.locator('#tabs .tab-group', { hasText: 'LongDocumentTitle' });
+  await expect(tabGroup).toBeVisible();
+  const idleWidth = await tabGroup.evaluate(el => el.offsetWidth);
+  await tabGroup.hover();
+  await expect(tabGroup.locator('.close-tab')).toHaveCSS('opacity', '1');
+  const hoveredWidth = await tabGroup.evaluate(el => el.offsetWidth);
+  expect(hoveredWidth).toBe(idleWidth);
+
+  await page.keyboard.press('Control+,');
+  await page.locator('#settings-dialog').getByRole('group', { name: 'Tab Close Button' }).getByRole('button', { name: 'Off', exact: true }).click();
+  await page.keyboard.press('Escape');
+  const offWidth = await tabGroup.evaluate(el => el.offsetWidth);
+  expect(Math.abs(idleWidth - offWidth)).toBeLessThanOrEqual(1);
+});
+
+test('Ctrl+D duplicates toggle once across Visual/Hybrid/Source, Windows path paste keeps \\--, and inline code has pill contrast', async ({ page }) => {
+  await setSource(page, '<details>\n<summary>My Toggle</summary>\n\nInside toggle\n\n</details>\n');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await page.locator('.tiptap [data-toggle-block] summary').click();
+  await page.keyboard.press('Control+d');
+  await expect(page.locator('.tiptap [data-toggle-block]')).toHaveCount(2);
+
+  await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  await expect(page.locator('.hybrid-block:not(.blank-block)')).toHaveCount(2);
+  const hybridActive = page.getByRole('textbox', { name: 'Active Block Markdown', exact: true });
+  await expect(hybridActive).toContainText('<summary>My Toggle</summary>');
+  await hybridActive.press('Control+d');
+  await expect(page.locator('.hybrid-block:not(.blank-block)')).toHaveCount(3);
+
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  const srcBefore = await page.getByLabel('Markdown Source', { exact: true }).inputValue();
+  expect(srcBefore.match(/<summary>My Toggle<\/summary>/g)?.length).toBe(3);
+
+  // Pasting a Windows path with \-- into Visual keeps literal \-- instead of stripping backslash.
+  await setSource(page, '');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await page.locator('.tiptap').click();
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.setData('text/plain', 'C:\\Users\\Fuzen\\Coding\\Apps\\Markdown BBCode\\-- Test Docs\\Sample.md');
+    document.querySelector('.tiptap').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  await expect(page.locator('.tiptap')).toHaveText('C:\\Users\\Fuzen\\Coding\\Apps\\Markdown BBCode\\-- Test Docs\\Sample.md');
+
+  // Inline code pill contrast while fenced pre code stays transparent.
+  await setSource(page, 'Use `inline_var` here.\n\n```js\nconst a = 1;\n```');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  const codeStyles = await page.evaluate(() => {
+    const inline = getComputedStyle(document.querySelector('.tiptap p code'));
+    const fenced = getComputedStyle(document.querySelector('.tiptap pre code'));
+    return { inlineBg: inline.backgroundColor, inlineBorder: inline.borderTopWidth, fencedBg: fenced.backgroundColor };
+  });
+  expect(codeStyles.inlineBg).not.toBe('rgba(0, 0, 0, 0)');
+  expect(parseFloat(codeStyles.inlineBorder)).toBeGreaterThanOrEqual(1);
+  expect(codeStyles.fencedBg).toBe('rgba(0, 0, 0, 0)');
+});
+
+test('Find highlights all matches and regex groups across Visual and Source and centers active navigation', async ({ page }) => {
+  const many = Array.from({ length: 45 }, (_, i) => `row-${String(i + 1).padStart(2, '0')} item`).join('\n\n');
+  await setSource(page, many);
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await page.getByRole('button', { name: 'Find', exact: true }).click();
+  await page.getByRole('button', { name: 'Use Regular Expression', exact: true }).click();
+  await page.getByLabel('Find Text', { exact: true }).fill('(row)-(\\d+)');
+  await expect(page.locator('#find-groups .find-group-pill')).toHaveCount(2);
+  await expect(page.locator('.tiptap .search-match-start')).toHaveCount(45);
+  await expect(page.locator('.tiptap .search-match-active.search-match-start')).toHaveCount(1);
+  await expect(page.locator('.tiptap .search-group-1')).toHaveCount(45);
+  await expect(page.locator('.tiptap .search-group-2')).toHaveCount(45);
+
+  await page.getByRole('button', { name: 'Previous Match', exact: true }).click();
+  await expect(page.locator('#find-count')).toHaveText('45 / 45');
+  const activeBox = await page.locator('.tiptap .search-match-active').first().boundingBox();
+  const hostBox = await page.locator('#visual-editor').boundingBox();
+  expect(activeBox.y).toBeGreaterThanOrEqual(hostBox.y);
+  expect(activeBox.y + activeBox.height).toBeLessThanOrEqual(hostBox.y + hostBox.height + 2);
+
+  // Source search backdrop shows group highlights too.
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.locator('#source-search-backdrop .search-match')).toHaveCount(45);
+  await expect(page.locator('#source-search-backdrop .search-group-1')).toHaveCount(45);
+});
+
+test('Ligatures support Aesthetic (default) and Replace (with Backspace revert) and exclude code', async ({ page }) => {
+  await setSource(page, 'Arrow -> right and `keep -> raw`\n\n```\ncode != ligature\n```');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+
+  // Aesthetic is active by default: renders glyph visually while raw Markdown stays ASCII.
+  await expect(page.locator('.tiptap .ligature-glyph')).toHaveCount(1);
+  await expect(page.locator('.tiptap .ligature-glyph')).toHaveAttribute('data-ligature', '→');
+
+  // Moving caret inside `->` in Visual reveals raw ASCII characters.
+  await page.locator('.tiptap p').first().click();
+  await page.keyboard.press('Home');
+  for (let step = 0; step < 7; step++) await page.keyboard.press('ArrowRight');
+  await expect(page.locator('.tiptap .ligature-glyph')).toHaveCount(0);
+  await page.keyboard.press('End');
+  await expect(page.locator('.tiptap .ligature-glyph')).toHaveCount(1);
+
+  // Hybrid active and inactive blocks render Aesthetic ligatures while preserving raw Markdown.
+  await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  await expect(page.locator('#hybrid-blocks .ligature-glyph')).toHaveCount(1);
+  await page.locator('#hybrid-blocks .cm-content').press('Home');
+  for (let step = 0; step < 7; step++) await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#hybrid-blocks .ligature-glyph')).toHaveCount(0);
+  await page.keyboard.press('End');
+  await expect(page.locator('#hybrid-blocks .ligature-glyph')).toHaveCount(1);
+  await page.locator('.hybrid-block:not(.blank-block)').nth(1).locator('.hybrid-preview').click();
+  await expect(page.locator('.hybrid-preview .ligature-aesthetic')).toHaveCount(1);
+
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.getByLabel('Markdown Source', { exact: true })).toHaveValue('Arrow -> right and `keep -> raw`\n\n```\ncode != ligature\n```');
+
+  // Switch to Replace in Settings > General, type <->, confirm ASCII -> unicode and Backspace reverts.
+  await page.keyboard.press('Control+,');
+  await page.locator('#settings-dialog').getByRole('group', { name: 'Ligatures' }).getByRole('button', { name: 'Replace', exact: true }).click();
+  await page.keyboard.press('Escape');
+
+  await setSource(page, '');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await page.locator('.tiptap').click();
+  await page.locator('.tiptap').pressSequentially('Step <->');
+  await expect(page.locator('.tiptap p')).toHaveText('Step ↔');
+  await page.keyboard.press('Backspace');
+  await expect(page.locator('.tiptap p')).toHaveText('Step <->');
+
+  // Hybrid also applies Replace on active typing and Backspace reverts.
+  await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  await page.locator('#hybrid-blocks .cm-content').click();
+  await page.keyboard.press('End');
+  await page.locator('#hybrid-blocks .cm-content').pressSequentially(' !=');
+  await expect(page.getByLabel('Active Block Markdown', { exact: true })).toContainText('≠');
+  await page.keyboard.press('Backspace');
+  await expect(page.getByLabel('Active Block Markdown', { exact: true })).toContainText('!=');
 });

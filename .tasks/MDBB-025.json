@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-025",
+  "aliases": [],
+  "title": "Support callout type search and a callout submenu",
+  "description": "FEAT - Insert, turn into, slash should allow searching for a specific callout type, also add a submenu to callout.",
+  "type": "feature",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "quick-win"
+  ],
+  "order": 937.5,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [],
+  "created_at": "2026-11-29T02:01:36Z",
+  "updated_at": "2026-11-29T07:57:04Z",
+  "closed_at": "2026-11-29T07:57:04Z"
+}

@@ -72,6 +72,8 @@ impl StorageError {
 #[derive(Debug, Serialize, Deserialize)]
 struct FileSnapshot {
     path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    canonicalPath: Option<String>,
     content: String,
     revision: String,
 }
@@ -86,6 +88,15 @@ struct DirectoryEntry {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+struct IndexedFileEntry {
+    name: String,
+    path: String,
+    relPath: String,
+    kind: String,
+    isDir: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 struct DirectoryListing {
     root: String,
     parent: Option<String>,
@@ -96,6 +107,8 @@ struct DirectoryListing {
 #[derive(Debug, Serialize, Deserialize)]
 struct PathKind {
     path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    canonicalPath: Option<String>,
     exists: bool,
     isDir: bool,
     kind: Option<String>,
@@ -238,8 +251,12 @@ fn readSnapshot(path: &Path) -> Result<FileSnapshot, StorageError> {
     let content = String::from_utf8(bytes.clone()).map_err(|_| {
         StorageError::io("This file is not UTF-8 text. Convert a copy to UTF-8 before opening it.")
     })?;
+    let canonicalPath = fs::canonicalize(&logicalPath)
+        .ok()
+        .map(|resolved| normalizeDisplayPath(&resolved));
     Ok(FileSnapshot {
         path: normalizeDisplayPath(&logicalPath),
+        canonicalPath,
         content,
         revision: revision(&bytes),
     })
@@ -697,6 +714,9 @@ fn pathInfoImpl(path: &Path) -> Result<PathKind, StorageError> {
     match fs::metadata(path) {
         Ok(meta) => {
             let logical = normalizeLogicalPath(path).unwrap_or_else(|_| path.to_path_buf());
+            let canonicalPath = fs::canonicalize(&logical)
+                .ok()
+                .map(|resolved| normalizeDisplayPath(&resolved));
             let isLink = fs::symlink_metadata(&logical)
                 .map(|symMeta| symMeta.file_type().is_symlink())
                 .unwrap_or(false);
@@ -707,6 +727,7 @@ fn pathInfoImpl(path: &Path) -> Result<PathKind, StorageError> {
             };
             Ok(PathKind {
                 path: normalizeDisplayPath(&logical),
+                canonicalPath,
                 exists: true,
                 isDir: meta.is_dir(),
                 kind,
@@ -714,6 +735,7 @@ fn pathInfoImpl(path: &Path) -> Result<PathKind, StorageError> {
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(PathKind {
             path: normalizeDisplayPath(path),
+            canonicalPath: None,
             exists: false,
             isDir: false,
             kind: None,
@@ -936,6 +958,38 @@ fn createFileImpl(target: &Path, content: &str) -> Result<FileSnapshot, StorageE
     readSnapshot(target)
 }
 
+#[cfg(windows)]
+fn moveWithoutOverwrite(source: &Path, destination: &Path) -> Result<(), StorageError> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn MoveFileExW(existing: *const u16, target: *const u16, flags: u32) -> i32;
+    }
+    let wide = |path: &Path| {
+        path.as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect::<Vec<_>>()
+    };
+    let from = wide(source);
+    let to = wide(destination);
+    if from[..from.len() - 1].contains(&0) || to[..to.len() - 1].contains(&0) {
+        return Err(StorageError::io("Invalid path."));
+    }
+    // Both buffers are NUL terminated and live for this call. Omitting
+    // MOVEFILE_REPLACE_EXISTING also protects against concurrent file creation.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } != 0 {
+        return Ok(());
+    }
+    let error = std::io::Error::last_os_error();
+    if error.kind() == std::io::ErrorKind::AlreadyExists {
+        return Err(StorageError::exists(
+            "An item with that name already exists.",
+        ));
+    }
+    Err(StorageError::io(error))
+}
+
 fn renamePathImpl(oldPath: &Path, newPath: &Path) -> Result<String, StorageError> {
     if fs::symlink_metadata(oldPath).is_err() {
         return Err(StorageError::missing(
@@ -961,6 +1015,25 @@ fn renamePathImpl(oldPath: &Path, newPath: &Path) -> Result<String, StorageError
             ));
         }
     }
+    if oldPath.is_dir() {
+        if let (Ok(source), Some(parent)) = (oldPath.canonicalize(), newPath.parent()) {
+            if parent
+                .canonicalize()
+                .is_ok_and(|target| target.starts_with(source))
+            {
+                return Err(StorageError::io("A folder cannot be moved inside itself."));
+            }
+        }
+    }
+    #[cfg(windows)]
+    if normalizeDisplayPath(&normalizedOld)
+        .eq_ignore_ascii_case(&normalizeDisplayPath(&normalizedNew))
+    {
+        fs::rename(&normalizedOld, &normalizedNew).map_err(StorageError::io)?;
+    } else {
+        moveWithoutOverwrite(&normalizedOld, &normalizedNew)?;
+    }
+    #[cfg(not(windows))]
     fs::rename(&normalizedOld, &normalizedNew).map_err(StorageError::io)?;
     Ok(normalizeDisplayPath(&normalizedNew))
 }
@@ -982,6 +1055,130 @@ fn search_directory(
     maxResults: Option<usize>,
 ) -> Result<Vec<DirectoryEntry>, StorageError> {
     searchDirectoryImpl(Path::new(&root), &query, maxResults.unwrap_or(100))
+}
+
+fn indexWorkspaceFilesImpl(
+    roots: &[PathBuf],
+    maxDepth: usize,
+    maxFiles: usize,
+) -> Vec<IndexedFileEntry> {
+    let depthLimit = maxDepth.min(12);
+    let fileLimit = maxFiles.clamp(1, 10_000);
+    let mut results = Vec::new();
+    let mut visitedDirs = HashSet::new();
+    let mut seenFiles = HashSet::new();
+    let mut budget = 25_000usize;
+
+    for root in roots {
+        if budget == 0 || results.len() >= fileLimit {
+            break;
+        }
+        let Ok(meta) = fs::metadata(root) else {
+            continue;
+        };
+        if !meta.is_dir() {
+            continue;
+        }
+        let Ok(logicalRoot) = normalizeLogicalPath(root) else {
+            continue;
+        };
+        let canonicalOk = logicalRoot
+            .canonicalize()
+            .map(|canonical| visitedDirs.insert(canonical))
+            .unwrap_or(true);
+        if !canonicalOk {
+            continue;
+        }
+        let mut queue = VecDeque::from([(logicalRoot.clone(), 0usize)]);
+        while let Some((dir, depth)) = queue.pop_front() {
+            if budget == 0 || results.len() >= fileLimit {
+                break;
+            }
+            let Ok(readDir) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for item in readDir.flatten() {
+                if budget == 0 || results.len() >= fileLimit {
+                    break;
+                }
+                budget -= 1;
+                let entryPath = item.path();
+                let Ok(fileType) = item.file_type() else {
+                    continue;
+                };
+                let name = item.file_name().to_string_lossy().into_owned();
+                match classifyEntry(&entryPath, fileType) {
+                    EntryTarget::Dir => {
+                        if !ignoredDirName(&name) {
+                            let displayPath = normalizeDisplayPath(&entryPath);
+                            let dirKey = displayPath.to_ascii_lowercase();
+                            if seenFiles.insert(dirKey) {
+                                let relPath = entryPath
+                                    .strip_prefix(&logicalRoot)
+                                    .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+                                    .unwrap_or_else(|_| name.clone());
+                                results.push(IndexedFileEntry {
+                                    name: name.clone(),
+                                    path: displayPath,
+                                    relPath,
+                                    kind: "folder".into(),
+                                    isDir: true,
+                                });
+                            }
+                            if depth < depthLimit {
+                                let isUnvisited = entryPath
+                                    .canonicalize()
+                                    .map(|canonical| visitedDirs.insert(canonical))
+                                    .unwrap_or(true);
+                                if isUnvisited {
+                                    queue.push_back((entryPath, depth + 1));
+                                }
+                            }
+                        }
+                    }
+                    EntryTarget::File { isLink } => {
+                        let Some(kind) = readableFileKind(&entryPath, isLink) else {
+                            continue;
+                        };
+                        let displayPath = normalizeDisplayPath(&entryPath);
+                        let fileKey = displayPath.to_ascii_lowercase();
+                        if !seenFiles.insert(fileKey) {
+                            continue;
+                        }
+                        let relPath = entryPath
+                            .strip_prefix(&logicalRoot)
+                            .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+                            .unwrap_or_else(|_| name.clone());
+                        results.push(IndexedFileEntry {
+                            name,
+                            path: displayPath,
+                            relPath,
+                            kind: kind.into(),
+                            isDir: false,
+                        });
+                    }
+                    EntryTarget::Skip => {}
+                }
+            }
+        }
+    }
+    results.sort_by(|left, right| {
+        left.relPath
+            .to_ascii_lowercase()
+            .cmp(&right.relPath.to_ascii_lowercase())
+            .then_with(|| left.path.cmp(&right.path))
+    });
+    results
+}
+
+#[tauri::command]
+fn index_workspace_files(
+    roots: Vec<String>,
+    maxDepth: Option<usize>,
+    maxFiles: Option<usize>,
+) -> Vec<IndexedFileEntry> {
+    let rootPaths: Vec<PathBuf> = roots.into_iter().map(PathBuf::from).collect();
+    indexWorkspaceFilesImpl(&rootPaths, maxDepth.unwrap_or(5), maxFiles.unwrap_or(5000))
 }
 
 #[tauri::command]
@@ -1444,8 +1641,10 @@ fn configureContextMenuFilter(window: &tauri::WebviewWindow) {
         take_pwstr, ContextMenuRequestedEventHandler,
         Microsoft::Web::WebView2::Win32::{
             ICoreWebView2_11, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND,
-            COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR,
+            COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR, COREWEBVIEW2_PERMISSION_KIND,
+            COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
         },
+        PermissionRequestedEventHandler,
     };
     use windows_core::{Interface, BOOL, PWSTR};
 
@@ -1453,6 +1652,20 @@ fn configureContextMenuFilter(window: &tauri::WebviewWindow) {
         let Ok(coreWebView) = webview.controller().CoreWebView2() else {
             return;
         };
+        let permHandler = PermissionRequestedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else {
+                return Ok(());
+            };
+            let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+            if args.PermissionKind(&mut kind).is_ok()
+                && kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ
+            {
+                let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
+            }
+            Ok(())
+        }));
+        let mut permToken = 0i64;
+        let _ = coreWebView.add_PermissionRequested(&permHandler, &mut permToken);
         let Ok(coreWebView11) = coreWebView.cast::<ICoreWebView2_11>() else {
             return;
         };
@@ -1645,6 +1858,7 @@ fn main() {
             path_info,
             list_directory,
             search_directory,
+            index_workspace_files,
             create_file,
             rename_path,
             reveal_in_explorer,
@@ -1806,6 +2020,28 @@ mod tests {
 
         let ignored = searchDirectoryImpl(root.path(), "ignored", 50).unwrap();
         assert!(ignored.is_empty());
+    }
+
+    #[test]
+    fn moves_folders_and_rejects_descendants_and_collisions() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        let child = source.join("child");
+        let destination = root.path().join("destination");
+        fs::create_dir_all(&child).unwrap();
+        fs::create_dir(&destination).unwrap();
+        fs::write(child.join("note.md"), "body").unwrap();
+        assert!(renamePathImpl(&source, &child.join("source")).is_err());
+        assert_eq!(
+            renamePathImpl(&source, &destination).unwrap_err().kind,
+            "exists"
+        );
+        let moved = destination.join("source");
+        renamePathImpl(&source, &moved).unwrap();
+        assert_eq!(
+            fs::read_to_string(moved.join("child/note.md")).unwrap(),
+            "body"
+        );
     }
 
     #[test]
@@ -2447,5 +2683,53 @@ mod tests {
         let (removals, suppress) = planContextMenuRemovals(&entries, true, true);
         assert!(suppress);
         assert_eq!(removals, vec![0, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn indexes_workspace_files_with_depth_and_dedup() {
+        let root = std::env::temp_dir().join(format!("mbb-index-{}", std::process::id()));
+        let sub = root.join("sub");
+        let deep = sub.join("deep");
+        let ignoredDir = root.join("node_modules");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&deep).unwrap();
+        fs::create_dir_all(&ignoredDir).unwrap();
+        fs::write(root.join("top.md"), "# Top").unwrap();
+        fs::write(sub.join("guide.mdbbcode"), "# Guide").unwrap();
+        fs::write(deep.join("nested.txt"), "note").unwrap();
+        fs::write(ignoredDir.join("hidden.md"), "skip").unwrap();
+        fs::write(root.join("binary.exe"), "skip").unwrap();
+
+        let shallow = indexWorkspaceFilesImpl(std::slice::from_ref(&root), 1, 500);
+        let shallowFiles: Vec<&str> = shallow
+            .iter()
+            .filter(|entry| !entry.isDir)
+            .map(|entry| entry.name.as_str())
+            .collect();
+        let shallowDirs: Vec<&str> = shallow
+            .iter()
+            .filter(|entry| entry.isDir)
+            .map(|entry| entry.name.as_str())
+            .collect();
+        assert_eq!(shallowFiles, vec!["guide.mdbbcode", "top.md"]);
+        assert!(shallowDirs.contains(&"sub"));
+        assert!(shallowDirs.contains(&"deep"));
+        assert!(!shallowDirs.contains(&"node_modules"));
+
+        let overlapping = indexWorkspaceFilesImpl(&[sub.clone(), root.clone()], 5, 500);
+        let paths: Vec<&str> = overlapping
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+        assert_eq!(
+            paths
+                .iter()
+                .filter(|&&name| name == "guide.mdbbcode")
+                .count(),
+            1
+        );
+        assert!(paths.contains(&"nested.txt"));
+        assert!(!paths.contains(&"hidden.md"));
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-023",
+  "aliases": [],
+  "title": "Fix missing path separator when copying a path from the navigator",
+  "description": "BUG - copying path from the navigator left me with `C:\\Users\\Fuzen\\Coding\\Apps\\Markdown BBCode-- Test Docs\\Headers with tight spacings.md` instead of `C:\\Users\\Fuzen\\Coding\\Apps\\Markdown BBCode\\-- Test Docs\\Headers with tight spacings.md`.",
+  "type": "bug",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "quick-win"
+  ],
+  "order": 781.25,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "3209e31c-62a9-470e-a622-91e3f8a10b14",
+      "author": "Human",
+      "author_type": "human",
+      "body": "Test : C:\\Users\\Fuzen\\Coding\\Apps\\Markdown BBCode\\-- Test Docs\n\nWorking.",
+      "created_at": "2026-11-29T07:57:38Z",
+      "updated_at": "2026-11-29T07:57:38Z"
+    }
+  ],
+  "created_at": "2026-11-29T02:01:34Z",
+  "updated_at": "2026-11-29T07:58:07Z",
+  "closed_at": "2026-11-29T07:58:07Z"
+}

@@ -1,12 +1,16 @@
 // ==> Section 1 - Document Identity <==
 import { colorPreferences } from './colors.js';
 import { normalizeDismissedPrompts } from './prompts.js';
-import { folderBrowserState } from './folder-browser-model.js';
+import { folderBrowserState, folderPathKey, relocatedPath } from './folder-browser-model.js';
 import { mergeThreeWay } from './diff.js';
 import { normalizeLintSettings, normalizeRightPanelTab } from './lint/lint-config.js';
+import { normalizeLinkSearchSettings } from './file-link-index.js';
+import { normalizeLigaturesMode } from './ligatures.js';
+export { normalizeLigaturesMode };
 export function normalizeViewportWidth(value) { return value === 'full' ? 'full' : 'page'; }
 export function normalizeBBCodeTarget(value) { return value === 'steam' ? 'steam' : 'nexus'; }
 export function normalizeOutlineMode(value) { return value === 'floating' || value === 'docked' ? value : 'off'; }
+export function normalizeTabCloseButton(value) { return value === 'off' ? 'off' : 'hover'; }
 // How the Properties panel opens: `remember` restores the last collapsed state across documents and launches.
 export const PROPERTIES_PANEL_BEHAVIORS = ['remember', 'expanded', 'collapsed'];
 export function normalizePropertiesPanel(value) {
@@ -16,7 +20,7 @@ export function normalizePropertiesPanel(value) {
 export function propertiesPanelCollapsed(settings) {
   return settings.behavior === 'remember' ? settings.collapsed : settings.behavior === 'collapsed';
 }
-export function pathKey(path) { return path?.replace(/^\\\\\?\\/, '').replaceAll('/', '\\').toLowerCase(); }
+export function pathKey(path) { return folderPathKey(path); }
 export function outputPath(path) { return path.replace(/\.(mdbbcode|md|markdown|txt)$/i, '.bbcode'); }
 export function documentName(documentRecord) { return documentRecord.path?.split(/[\\/]/).at(-1) || documentRecord.name || 'Untitled'; }
 export function createDocument(content = '') {
@@ -31,7 +35,7 @@ export class DocumentStore {
     this.onExternalSync = onExternalSync;
     this.documents = [];
     this.pendingImports = [];
-    this.preferences = { ...colorPreferences(), dismissedPrompts: {} };
+    this.preferences = { ...colorPreferences(), dismissedPrompts: {}, findRegexSheet: false, linkSearch: normalizeLinkSearchSettings(), tabCloseButton: 'hover', ligatures: 'aesthetic' };
     this.viewportWidth = 'page';
     this.bbcodeTarget = 'nexus';
     this.outlineMode = 'off';
@@ -52,7 +56,7 @@ export class DocumentStore {
       this.pendingImports = session.documents.filter(documentRecord => documentRecord.content).map(documentRecord => ({ id: documentRecord.id, name: documentName(documentRecord), path: documentRecord.path, content: documentRecord.content }));
       return;
     }
-    this.preferences = { ...colorPreferences(session.preferences), dismissedPrompts: normalizeDismissedPrompts(session.preferences?.dismissedPrompts) };
+    this.preferences = { ...colorPreferences(session.preferences), dismissedPrompts: normalizeDismissedPrompts(session.preferences?.dismissedPrompts), findRegexSheet: Boolean(session.preferences?.findRegexSheet), linkSearch: normalizeLinkSearchSettings(session.preferences?.linkSearch), tabCloseButton: normalizeTabCloseButton(session.preferences?.tabCloseButton), ligatures: normalizeLigaturesMode(session.preferences?.ligatures) };
     this.viewportWidth = normalizeViewportWidth(session.viewportWidth);
     this.bbcodeTarget = normalizeBBCodeTarget(session.bbcodeTarget);
     this.outlineMode = normalizeOutlineMode(session.outlineMode);
@@ -108,7 +112,7 @@ export class DocumentStore {
       pendingImports: structuredClone(this.pendingImports),
       documents: this.documents.map(documentRecord => {
         const copy = { ...documentRecord, error: null };
-        delete copy.lastSync;
+        delete copy.lastSync; delete copy.canonicalPath;
         return copy;
       }),
     };
@@ -132,7 +136,7 @@ export class DocumentStore {
       throw new Error('Open a Markdown or text document, or use Import BBCode for an existing BBCode file.');
     }
     const snapshot = await this.backend.readFile(path);
-    const existing = this.documents.find(documentRecord => pathKey(documentRecord.path) === pathKey(snapshot.path));
+    const existing = this.documents.find(documentRecord => (documentRecord.path && pathKey(documentRecord.path) === pathKey(snapshot.path)) || (snapshot.canonicalPath && (pathKey(documentRecord.canonicalPath) === pathKey(snapshot.canonicalPath) || pathKey(documentRecord.path) === pathKey(snapshot.canonicalPath)))); if (existing && snapshot.canonicalPath && !existing.canonicalPath) existing.canonicalPath = snapshot.canonicalPath;
     if (existing) { existing.open = true; this.activeId = existing.id; return existing; }
     const documentRecord = { ...createDocument(), ...snapshot, savedContent: snapshot.content };
     this.documents.push(documentRecord);
@@ -140,25 +144,14 @@ export class DocumentStore {
     return documentRecord;
   }
   renameDocumentPath(oldPath, newPath, isDir = false) {
-    const oldKey = pathKey(oldPath);
-    if (!oldKey) return false;
+    if (!oldPath) return false;
     let changed = false;
-    const prefix = oldKey.endsWith('\\') ? oldKey : `${oldKey}\\`;
-    for (const documentRecord of this.documents) {
-      const currentKey = pathKey(documentRecord.path);
-      if (!currentKey) continue;
-      if (!isDir && currentKey === oldKey) {
-        documentRecord.path = newPath;
+    for (const record of this.documents) {
+      for (const field of ['path', 'importedFrom', 'suggestedPath']) {
+        const next = relocatedPath(record[field], oldPath, newPath, isDir);
+        if (next === record[field]) continue;
+        record[field] = next;
         changed = true;
-      } else if (isDir && currentKey.startsWith(prefix)) {
-        const cleanCurrent = documentRecord.path.replace(/^\\\\\?\\/, '');
-        const cleanOld = oldPath.replace(/^\\\\\?\\/, '').replace(/[\\/]+$/, '');
-        const cleanNew = newPath.replace(/^\\\\\?\\/, '').replace(/[\\/]+$/, '');
-        documentRecord.path = cleanNew + cleanCurrent.slice(cleanOld.length);
-        changed = true;
-      }
-      if (documentRecord.importedFrom && pathKey(documentRecord.importedFrom) === oldKey) {
-        documentRecord.importedFrom = newPath;
       }
     }
     if (changed) this.onChange();
@@ -175,7 +168,7 @@ export class DocumentStore {
   async flush(documentRecord) {
     return this.enqueue(documentRecord, async () => {
       if (documentRecord.error) throw documentRecord.error;
-      if (!documentRecord.path) return;
+      if (!documentRecord.path || documentRecord.content === documentRecord.savedContent) return;
       const source = documentRecord.content;
       const base = documentRecord.savedContent ?? '';
       try {

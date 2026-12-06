@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { lint } from 'markdownlint/sync';
-import { APP_LINT_CONFIG, normalizeLintSettings, normalizeRightPanelTab, errorRuleNames } from '../src/lint/lint-config.js';
+import { APP_LINT_CONFIG, normalizeLintSettings, normalizeRightPanelTab, errorRuleNames, withDisabledRules, withFileTypeOverrides } from '../src/lint/lint-config.js';
 import { runLint, groupLintProblems, countLintProblems } from '../src/lint/lint-engine.js';
 import { lineColumnToOffset, countLines, blockIndexAtOffset, contentBlockOrdinal } from '../src/lint/lint-locate.js';
 import { LintController } from '../src/lint/lint-controller.js';
@@ -48,7 +48,7 @@ test('groupLintProblems collapses repeated rule hits in first-occurrence order',
 });
 
 test('lint settings and panel tab normalize safely', () => {
-  const defaults = { markers: true, bbcodeScope: 'mdbbcode', preset: 'app', rules: {}, debounceMs: 400, largeFileKB: 300 };
+  const defaults = { markers: true, autoFixMD009: true, bbcodeScope: 'mdbbcode', preset: 'app', rules: {}, debounceMs: 400, largeFileKB: 300 };
   assert.deepEqual(normalizeLintSettings(undefined), { enabled: false, ...defaults });
   assert.deepEqual(normalizeLintSettings({ enabled: 'yes' }), { enabled: false, ...defaults });
   assert.deepEqual(normalizeLintSettings({ enabled: true }), { enabled: true, ...defaults });
@@ -184,4 +184,30 @@ test('LintController reports worker errors and recreates the worker next time', 
   controller.update('a', 'two');
   advance(400);
   assert.equal(workers.length, 2);
+});
+
+test('APP_LINT_CONFIG accepts both tight heading-to-paragraph and spaced headings without MD022 noise', () => {
+  assert.deepEqual(runLint(lint, '# Tight Heading\nFollowed immediately\n\n## Spaced Heading\n\nNormal gap\n', APP_LINT_CONFIG), []);
+});
+
+test('withDisabledRules turns off per-file disabled rules on top of app and project configs and MD033 allows toggle headings', () => {
+  const toggleHeadingDoc = '# Doc\n\n<details>\n<summary><h2>Subheading</h2></summary>\n\nBody\n\n</details>\n';
+  assert.deepEqual(runLint(lint, toggleHeadingDoc, APP_LINT_CONFIG), []);
+
+  const noisy = '# Title\n\n#Bad heading\nTrailing   \n';
+  assert.ok(runLint(lint, noisy, APP_LINT_CONFIG).some(p => p.code === 'MD018'));
+  const suppressed = runLint(lint, noisy, withDisabledRules(APP_LINT_CONFIG, ['md018', 'MD009']));
+  assert.equal(suppressed.some(p => p.code === 'MD018' || p.code === 'MD009'), false);
+});
+
+test('.mdbbcode allows tight heading-to-body spacing (MD022 lines_below -1) across presets while keeping .md strict', () => {
+  const tightDoc = '# Guide\n\n## Section\nTight paragraph.\n';
+  const mdbbcodeProblems = runLint(lint, tightDoc, withFileTypeOverrides({ default: true }, 'C:\\Mods\\Guide.mdbbcode'));
+  assert.equal(mdbbcodeProblems.some(p => p.code === 'MD022'), false);
+
+  const mdProblems = runLint(lint, tightDoc, withFileTypeOverrides({ default: true }, 'C:\\Mods\\Guide.md'));
+  assert.equal(mdProblems.some(p => p.code === 'MD022'), true);
+
+  const disabled = withFileTypeOverrides({ default: true, MD022: false }, 'C:\\Mods\\Guide.mdbbcode');
+  assert.equal(disabled.MD022, false);
 });

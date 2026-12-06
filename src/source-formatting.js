@@ -2,29 +2,30 @@
 import { codeFenceFor, matchOpeningFence, isClosingFence, unwrapFencedCodeBlock } from './code-fence.js';
 
 const toggleWrappers = {
-  bold: '**',
-  italic: '*',
-  strike: '~~',
-  spoiler: '||',
-  inlineCode: '`',
+  bold: ['**', '**'],
+  italic: ['*', '*'],
+  underline: ['<u>', '</u>'],
+  strike: ['~~', '~~'],
+  spoiler: ['||', '||'],
+  inlineCode: ['`', '`'],
 };
 
-function isWrappedAtEdge(source, start, end, delimiter) {
-  if (delimiter === '*' || delimiter === '`') {
-    const patternLeft = delimiter === '*' ? /\*+$/ : /`+$/;
-    const patternRight = delimiter === '*' ? /^\*+/ : /^`+/;
+function isWrappedAtEdge(source, start, end, open, close = open) {
+  if ((open === '*' || open === '`') && open === close) {
+    const patternLeft = open === '*' ? /\*+$/ : /`+$/;
+    const patternRight = open === '*' ? /^\*+/ : /^`+/;
     const leftMatch = source.slice(0, start).match(patternLeft);
     const rightMatch = source.slice(end).match(patternRight);
     const leftRun = leftMatch ? leftMatch[0].length : 0;
     const rightRun = rightMatch ? rightMatch[0].length : 0;
-    return delimiter === '*' ? (leftRun % 2 === 1 && rightRun % 2 === 1) : (leftRun === 1 && rightRun === 1);
+    return open === '*' ? (leftRun % 2 === 1 && rightRun % 2 === 1) : (leftRun === 1 && rightRun === 1);
   }
-  return source.slice(start - delimiter.length, start) === delimiter && source.slice(end, end + delimiter.length) === delimiter;
+  return source.slice(start - open.length, start) === open && source.slice(end, end + close.length) === close;
 }
 
-function isSelectedWrapped(selected, delimiter) {
-  if (selected.length < delimiter.length * 2) return false;
-  if (delimiter === '*') {
+function isSelectedWrapped(selected, open, close = open) {
+  if (selected.length < open.length + close.length) return false;
+  if (open === '*' && close === '*') {
     const leftMatch = selected.match(/^\*+/);
     const rightMatch = selected.match(/\*+$/);
     const leftRun = leftMatch ? leftMatch[0].length : 0;
@@ -33,9 +34,9 @@ function isSelectedWrapped(selected, delimiter) {
     const inner = selected.slice(1, -1);
     return !/(?<!\*)\*(?!\*)/.test(inner);
   }
-  if (!selected.startsWith(delimiter) || !selected.endsWith(delimiter)) return false;
-  const inner = selected.slice(delimiter.length, -delimiter.length);
-  return !inner.includes(delimiter);
+  if (!selected.startsWith(open) || !selected.endsWith(close)) return false;
+  const inner = selected.slice(open.length, -close.length);
+  return !inner.includes(open) && !inner.includes(close);
 }
 
 function clearInlineFormatting(text) {
@@ -45,6 +46,7 @@ function clearInlineFormatting(text) {
     previous = cleaned;
     cleaned = cleaned
       .replace(/<span\s+style=(['"])\s*color:[^'"]+\1\s*>([\s\S]*?)<\/span>/gi, '$2')
+      .replace(/<u>([\s\S]*?)<\/u>/gi, '$1')
       .replace(/\|\|([^|\n]+)\|\|/g, '$1')
       .replace(/(\*\*|__|~~)([\s\S]*?)\1/g, '$2')
       .replace(/(\*|_)([^\s*_](?:[\s\S]*?[^\s*_])?)\1/g, '$2')
@@ -60,32 +62,32 @@ function clearInlineFormatting(text) {
 
 export function formatMarkdownSelection(source, start, end, command, value) {
   const selected = source.slice(start, end);
-  if (toggleWrappers[command] && (!['spoiler', 'inlineCode'].includes(command) || !selected.includes('\n'))) {
-    const delimiter = toggleWrappers[command];
-    if (isSelectedWrapped(selected, delimiter)) {
-      const inner = selected.slice(delimiter.length, -delimiter.length);
+  if (toggleWrappers[command] && (!['spoiler', 'inlineCode', 'underline'].includes(command) || !selected.includes('\n'))) {
+    const [open, close] = toggleWrappers[command];
+    if (isSelectedWrapped(selected, open, close)) {
+      const inner = selected.slice(open.length, -close.length);
       return { from: start, to: end, insert: inner, start, end: start + inner.length };
     }
-    if (isWrappedAtEdge(source, start, end, delimiter)) {
-      const from = start - delimiter.length;
-      const to = end + delimiter.length;
+    if (isWrappedAtEdge(source, start, end, open, close)) {
+      const from = start - open.length;
+      const to = end + close.length;
       return { from, to, insert: selected, start: from, end: from + selected.length };
     }
-    if (delimiter !== '`' && isWrappedAtEdge(source, start, end, '`')) {
+    if (open !== '`' && isWrappedAtEdge(source, start, end, '`')) {
       const outerFrom = start - 1;
       const outerTo = end + 1;
       const codeSpan = source.slice(outerFrom, outerTo);
-      if (isWrappedAtEdge(source, outerFrom, outerTo, delimiter)) {
-        const unwrapFrom = outerFrom - delimiter.length;
-        const unwrapTo = outerTo + delimiter.length;
+      if (isWrappedAtEdge(source, outerFrom, outerTo, open, close)) {
+        const unwrapFrom = outerFrom - open.length;
+        const unwrapTo = outerTo + close.length;
         return { from: unwrapFrom, to: unwrapTo, insert: codeSpan, start: unwrapFrom + 1, end: unwrapFrom + 1 + selected.length };
       }
-      const wrapped = delimiter + codeSpan + delimiter;
-      const innerStart = outerFrom + delimiter.length + 1;
+      const wrapped = open + codeSpan + close;
+      const innerStart = outerFrom + open.length + 1;
       return { from: outerFrom, to: outerTo, insert: wrapped, start: innerStart, end: innerStart + selected.length };
     }
-    const wrapped = delimiter + selected + delimiter;
-    const innerStart = start + delimiter.length;
+    const wrapped = open + selected + close;
+    const innerStart = start + open.length;
     return { from: start, to: end, insert: wrapped, start: innerStart, end: innerStart + selected.length };
   }
   if (command === 'unlink') {
@@ -151,7 +153,7 @@ export function formatMarkdownSelection(source, start, end, command, value) {
     replacement = `![${altText}](${value.src})`;
   } else if (wrappers[command]) replacement = wrappers[command][0] + selected + wrappers[command][1];
   else if (command === 'divider') replacement = `${start > 0 && source[start - 1] !== '\n' ? '\n\n' : ''}---\n\n`;
-  else if (command === 'toggle') replacement = '> [!note]- Toggle\n' + (selected || 'Details').split('\n').map(line => '> ' + line).join('\n');
+  else if (command === 'toggle') replacement = `<details>\n<summary>Toggle</summary>\n\n${selected || 'Details'}\n\n</details>`;
   else if (command === 'heading') {
     start = source.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
     const newline = source.indexOf('\n', end);
@@ -257,7 +259,7 @@ export function inspectMarkdownFormatting(source, start, end) {
   const styles = new Set();
   const state = {
     heading: '0',
-    bold: false, italic: false, strike: false,
+    bold: false, italic: false, underline: false, strike: false,
     task: false, table: false, callout: false,
     bullet: false, numbered: false, quote: false,
     code: false, link: false, image: false,
@@ -324,6 +326,7 @@ export function inspectMarkdownFormatting(source, start, end) {
       inlineSpanMatches(text, relStart, relEnd, /\*\*\*([^*\n]+?)\*\*\*/g).length ||
       inlineSpanMatches(text, relStart, relEnd, /(?<![\w_])_(?!_)([^_\n]+?)(?<!_)_(?![\w_])/g).length
     ) state.italic = true;
+    if (inlineSpanMatches(text, relStart, relEnd, /<u>([^\n]*?)<\/u>/gi).length) state.underline = true;
     if (inlineSpanMatches(text, relStart, relEnd, /~~([^~\n]+?)~~/g).length) state.strike = true;
     if (inlineSpanMatches(text, relStart, relEnd, /\|\|([^|\n]+?)\|\|/g).length) state.spoiler = true;
     if (inlineSpanMatches(text, relStart, relEnd, /(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)/g).length) state.code = true;
@@ -385,6 +388,293 @@ export function moveSourceLines(source, start, end, direction) {
   };
 }
 
+export function deleteSourceLines(source, start, end) {
+  if (!source) return null;
+  const clampedStart = Math.max(0, Math.min(start, source.length));
+  const clampedEnd = Math.max(clampedStart, Math.min(end, source.length));
+  const effectiveEnd = clampedEnd > clampedStart && source[clampedEnd - 1] === '\n' ? clampedEnd - 1 : clampedEnd;
+
+  const lines = [];
+  let cursor = 0;
+  for (const match of source.matchAll(/[^\r\n]*(?:\r?\n|$)/g)) {
+    const raw = match[0];
+    if (!raw) break;
+    const eol = raw.endsWith('\r\n') ? '\r\n' : raw.endsWith('\n') ? '\n' : '';
+    const text = eol ? raw.slice(0, -eol.length) : raw;
+    lines.push({ start: cursor, end: cursor + raw.length, text, eol });
+    cursor += raw.length;
+  }
+  if (!lines.length) return null;
+
+  const findLineIndex = position => {
+    for (let index = 0; index < lines.length; index++) {
+      if (position < lines[index].end) return index;
+    }
+    return lines.length - 1;
+  };
+  const firstIndex = findLineIndex(clampedStart);
+  const lastIndex = Math.max(firstIndex, findLineIndex(effectiveEnd));
+
+  const remaining = [...lines.slice(0, firstIndex), ...lines.slice(lastIndex + 1)];
+  if (!remaining.length) return { value: '', start: 0, end: 0 };
+
+  const deletedLast = lastIndex === lines.length - 1;
+  if (deletedLast && !lines[lastIndex].eol && remaining.length) {
+    remaining[remaining.length - 1] = { ...remaining[remaining.length - 1], eol: '' };
+  }
+  const value = remaining.map(line => line.text + line.eol).join('');
+  const caret = deletedLast ? remaining[remaining.length - 1].start : lines[firstIndex].start;
+  return { value, start: caret, end: caret };
+}
+
+export function duplicateSourceLines(source, start, end) {
+  if (typeof source !== 'string') return null;
+  const clampedStart = Math.max(0, Math.min(start, source.length));
+  const clampedEnd = Math.max(clampedStart, Math.min(end, source.length));
+  const effectiveEnd = clampedEnd > clampedStart && source[clampedEnd - 1] === '\n' ? clampedEnd - 1 : clampedEnd;
+
+  const lines = [];
+  let cursor = 0;
+  for (const match of source.matchAll(/[^\r\n]*(?:\r?\n|$)/g)) {
+    const raw = match[0];
+    if (!raw) break;
+    const eol = raw.endsWith('\r\n') ? '\r\n' : raw.endsWith('\n') ? '\n' : '';
+    const text = eol ? raw.slice(0, -eol.length) : raw;
+    lines.push({ start: cursor, end: cursor + raw.length, text, eol });
+    cursor += raw.length;
+  }
+  if (!lines.length) {
+    const copy = source;
+    return { value: copy + copy, start: copy.length, end: copy.length };
+  }
+
+  const findLineIndex = position => {
+    for (let index = 0; index < lines.length; index++) {
+      if (position < lines[index].end) return index;
+    }
+    return lines.length - 1;
+  };
+  const firstIndex = findLineIndex(clampedStart);
+  const lastIndex = Math.max(firstIndex, findLineIndex(effectiveEnd));
+  const defaultEol = lines.find(line => line.eol)?.eol || (source.includes('\r\n') ? '\r\n' : '\n');
+
+  const slice = lines.slice(firstIndex, lastIndex + 1).map(line => ({ ...line }));
+  const lastOriginalEol = lines[lastIndex].eol;
+  if (!lastOriginalEol) {
+    lines[lastIndex] = { ...lines[lastIndex], eol: defaultEol };
+    for (let index = 0; index < slice.length - 1; index++) slice[index].eol ||= defaultEol;
+    slice[slice.length - 1].eol = '';
+  }
+
+  const before = lines.slice(0, lastIndex + 1).map(line => line.text + line.eol).join('');
+  const duplicated = slice.map(line => line.text + line.eol).join('');
+  const after = lines.slice(lastIndex + 1).map(line => line.text + line.eol).join('');
+  const value = before + duplicated + after;
+  const dupContentLen = duplicated.replace(/\r?\n$/, '').length;
+  return {
+    value,
+    start: before.length,
+    end: clampedStart === clampedEnd ? before.length : before.length + dupContentLen,
+  };
+}
+
+// ==> Section 3B - Hybrid Container Entry And Extraction <==
+function containerBodySegments(lines, rawStartOffsets) {
+  const segments = [];
+  let segStart = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].trim()) {
+      if (segStart < 0) segStart = i;
+    } else if (segStart >= 0) {
+      segments.push({ startLine: segStart, endLine: i - 1, text: lines.slice(segStart, i), startOffset: rawStartOffsets[segStart] });
+      segStart = -1;
+    }
+  }
+  if (segStart >= 0) {
+    segments.push({ startLine: segStart, endLine: lines.length - 1, text: lines.slice(segStart), startOffset: rawStartOffsets[segStart] });
+  }
+  return segments;
+}
+
+function classifyContainerRaw(raw) {
+  const eol = raw.match(/\r?\n$/)?.[0] || '';
+  const body = eol ? raw.slice(0, -eol.length) : raw;
+  const trimmed = body.trim();
+  if (/^ {0,3}>[ \t]?\[![\w-]+\][+-]?(?:[ \t]+[^\n]*)?(?:\r?\n|$)/.test(trimmed)) return { kind: 'callout', eol, body };
+  const rawLines = body.split(/\r?\n/);
+  if (rawLines.length && rawLines.every(line => /^ {0,3}>/.test(line))) return { kind: 'blockquote', eol, body };
+  if (/^ {0,3}<details(?:\s+[^>]*?)?>[\s\S]*?<\/details\s*>$/i.test(trimmed)) return { kind: 'toggleBlock', eol, body };
+  if (/^\|\|[ \t]*\r?\n[\s\S]*\r?\n\|\|[ \t]*$/.test(trimmed)) return { kind: 'spoilerBlock', eol, body };
+  return null;
+}
+
+export function isRealContainerBlock(raw) {
+  return Boolean(raw && classifyContainerRaw(raw));
+}
+
+export function insertBlockIntoContainer(containerRaw, movedRaw, atStart, newline = '\n') {
+  const info = classifyContainerRaw(containerRaw);
+  if (!info) return null;
+  const cleanMoved = movedRaw.replace(/(?:\r?\n)+$/, '');
+  const movedLines = cleanMoved.split(/\r?\n/);
+
+  if (info.kind === 'callout' || info.kind === 'blockquote') {
+    const rawLines = info.body.split(/\r?\n/);
+    const headerLines = info.kind === 'callout' ? [rawLines[0]] : [];
+    const existingBodyLines = (info.kind === 'callout' ? rawLines.slice(1) : rawLines).map(line => line.replace(/^ {0,3}>[ \t]?/, ''));
+    const hasMeaningfulBody = existingBodyLines.some(line => line.trim().length > 0);
+    const trimmedBody = hasMeaningfulBody
+      ? existingBodyLines.slice(existingBodyLines.findIndex(l => l.trim()), existingBodyLines.findLastIndex(l => l.trim()) + 1)
+      : [];
+    const mergedBody = !trimmedBody.length
+      ? movedLines
+      : atStart
+        ? [...movedLines, '', ...trimmedBody]
+        : [...trimmedBody, '', ...movedLines];
+    const prefixed = mergedBody.map(line => (line ? `> ${line}` : '>'));
+    const nextRaw = [...headerLines, ...prefixed].join(newline) + info.eol;
+    const insertedLineIndex = headerLines.length + (atStart || !trimmedBody.length ? 0 : trimmedBody.length + 1);
+    let cursorOffset = 0;
+    const allLines = nextRaw.split(newline);
+    for (let i = 0; i < insertedLineIndex; i++) cursorOffset += allLines[i].length + newline.length;
+    return { containerRaw: nextRaw, cursorOffset: cursorOffset + 2 };
+  }
+
+  if (info.kind === 'toggleBlock') {
+    const summaryEndMatch = info.body.match(/^([\s\S]*?<\/summary\s*>)/i);
+    const detailsCloseIndex = info.body.search(/<\/details\s*>\s*$/i);
+    if (!summaryEndMatch || detailsCloseIndex < 0) return null;
+    const head = summaryEndMatch[1];
+    const tail = info.body.slice(detailsCloseIndex);
+    const inner = info.body.slice(head.length, detailsCloseIndex).replace(/^\r?\n+|\r?\n+$/g, '');
+    let nextInner;
+    let cursorOffset;
+    if (!inner) {
+      nextInner = cleanMoved;
+      cursorOffset = head.length + newline.repeat(2).length;
+    } else if (atStart) {
+      nextInner = cleanMoved + newline.repeat(2) + inner;
+      cursorOffset = head.length + newline.repeat(2).length;
+    } else {
+      nextInner = inner + newline.repeat(2) + cleanMoved;
+      cursorOffset = head.length + newline.repeat(2).length + inner.length + newline.repeat(2).length;
+    }
+    return { containerRaw: `${head}${newline.repeat(2)}${nextInner}${newline.repeat(2)}${tail}${info.eol}`, cursorOffset };
+  }
+
+  if (info.kind === 'spoilerBlock') {
+    const rawLines = info.body.split(/\r?\n/);
+    const open = rawLines[0];
+    const close = rawLines.at(-1);
+    const middle = rawLines.slice(1, -1).join(newline).replace(/^\r?\n+|\r?\n+$/g, '');
+    const nextInner = !middle ? cleanMoved : atStart ? `${cleanMoved}${newline.repeat(2)}${middle}` : `${middle}${newline.repeat(2)}${cleanMoved}`;
+    const offsetInMiddle = !middle || atStart ? 0 : middle.length + newline.repeat(2).length;
+    return {
+      containerRaw: `${open}${newline.repeat(2)}${nextInner}${newline.repeat(2)}${close}${info.eol}`,
+      cursorOffset: open.length + newline.repeat(2).length + offsetInMiddle,
+    };
+  }
+  return null;
+}
+
+export function extractBlockFromContainer(containerRaw, cursorOffset, direction, newline = '\n') {
+  const info = classifyContainerRaw(containerRaw);
+  if (!info) return null;
+  const lineStarts = [0];
+  for (let i = 0; i < info.body.length; i++) {
+    if (info.body[i] === '\n') lineStarts.push(i + 1);
+  }
+  const rawLines = info.body.split(/\r?\n/);
+  const cursorLine = Math.max(0, lineStarts.findLastIndex(start => start <= cursorOffset));
+
+  if (info.kind === 'callout' || info.kind === 'blockquote') {
+    const startLineIdx = info.kind === 'callout' ? 1 : 0;
+    if (info.kind === 'callout' && cursorLine === 0) return null;
+    const bodyLines = rawLines.slice(startLineIdx).map(line => line.replace(/^ {0,3}>[ \t]?/, ''));
+    const bodyStarts = lineStarts.slice(startLineIdx);
+    const segments = containerBodySegments(bodyLines, bodyStarts);
+    if (!segments.length) return null;
+    const relLine = cursorLine - startLineIdx;
+    const segIdx = segments.findIndex(seg => relLine >= seg.startLine && relLine <= seg.endLine);
+    if (segIdx < 0) return null;
+    const targetSegIdx = segIdx + direction;
+    const prefixFor = segLines => segLines.map(line => (line ? `> ${line}` : '>'));
+    if (targetSegIdx >= 0 && targetSegIdx < segments.length) {
+      const nextSegments = segments.map(seg => seg.text);
+      const [moved] = nextSegments.splice(segIdx, 1);
+      nextSegments.splice(targetSegIdx, 0, moved);
+      const rebuilt = [];
+      if (info.kind === 'callout') rebuilt.push(rawLines[0]);
+      nextSegments.forEach((seg, idx) => {
+        if (idx > 0) rebuilt.push('>');
+        rebuilt.push(...prefixFor(seg));
+      });
+      const nextRaw = rebuilt.join(newline) + info.eol;
+      const linesBeforeTarget = (info.kind === 'callout' ? 1 : 0) + nextSegments.slice(0, targetSegIdx).reduce((sum, seg, idx) => sum + seg.length + (idx > 0 ? 1 : 0) + 1, 0);
+      const allLines = nextRaw.split(newline);
+      let nextCursor = 0;
+      for (let i = 0; i < linesBeforeTarget; i++) nextCursor += allLines[i].length + newline.length;
+      return { internal: true, containerRaw: nextRaw, cursorOffset: nextCursor + 2 };
+    }
+    const remainingSegs = segments.filter((_, idx) => idx !== segIdx).map(seg => seg.text);
+    const movedRaw = segments[segIdx].text.join(newline);
+    let containerRemainder = null;
+    if (remainingSegs.length) {
+      const rebuilt = [];
+      if (info.kind === 'callout') rebuilt.push(rawLines[0]);
+      remainingSegs.forEach((seg, idx) => {
+        if (idx > 0) rebuilt.push('>');
+        rebuilt.push(...prefixFor(seg));
+      });
+      containerRemainder = rebuilt.join(newline);
+    } else if (info.kind === 'callout') {
+      containerRemainder = `${rawLines[0]}${newline}>`;
+    }
+    return { internal: false, extractedRaw: movedRaw, containerRemainder, beforeContainer: direction < 0 };
+  }
+
+  if (info.kind === 'toggleBlock' || info.kind === 'spoilerBlock') {
+    const startLineIdx = info.kind === 'toggleBlock'
+      ? rawLines.findIndex(line => /<\/summary\s*>/i.test(line)) + 1
+      : 1;
+    const endLineIdx = info.kind === 'toggleBlock'
+      ? rawLines.findLastIndex(line => /<\/details\s*>/i.test(line))
+      : rawLines.length - 1;
+    if (startLineIdx <= 0 || endLineIdx <= startLineIdx) return null;
+    if (cursorLine < startLineIdx || cursorLine >= endLineIdx) return null;
+    const bodyLines = rawLines.slice(startLineIdx, endLineIdx);
+    const bodyStarts = lineStarts.slice(startLineIdx, endLineIdx);
+    const segments = containerBodySegments(bodyLines, bodyStarts);
+    if (!segments.length) return null;
+    const relLine = cursorLine - startLineIdx;
+    const segIdx = segments.findIndex(seg => relLine >= seg.startLine && relLine <= seg.endLine);
+    if (segIdx < 0) return null;
+    const header = rawLines.slice(0, startLineIdx).join(newline);
+    const footer = rawLines.slice(endLineIdx).join(newline);
+    const targetSegIdx = segIdx + direction;
+    if (targetSegIdx >= 0 && targetSegIdx < segments.length) {
+      const nextSegments = segments.map(seg => seg.text.join(newline));
+      const [moved] = nextSegments.splice(segIdx, 1);
+      nextSegments.splice(targetSegIdx, 0, moved);
+      const inner = nextSegments.join(newline.repeat(2));
+      const nextRaw = `${header}${newline.repeat(2)}${inner}${newline.repeat(2)}${footer}${info.eol}`;
+      const beforeMoved = nextSegments.slice(0, targetSegIdx).join(newline.repeat(2));
+      const cursorPos = header.length + newline.repeat(2).length + (beforeMoved ? beforeMoved.length + newline.repeat(2).length : 0);
+      return { internal: true, containerRaw: nextRaw, cursorOffset: cursorPos };
+    }
+    const remainingSegs = segments.filter((_, idx) => idx !== segIdx).map(seg => seg.text.join(newline));
+    const movedRaw = segments[segIdx].text.join(newline);
+    let containerRemainder = null;
+    if (remainingSegs.length) {
+      containerRemainder = `${header}${newline.repeat(2)}${remainingSegs.join(newline.repeat(2))}${newline.repeat(2)}${footer}`;
+    } else if (info.kind === 'toggleBlock') {
+      containerRemainder = `${header}${newline}${footer}`;
+    }
+    return { internal: false, extractedRaw: movedRaw, containerRemainder, beforeContainer: direction < 0 };
+  }
+  return null;
+}
+
 // ==> Section 4 - Block Type Conversion <==
 function unwrapBlockLines(body, newline) {
   const trimmed = body.trim();
@@ -393,6 +683,17 @@ function unwrapBlockLines(body, newline) {
 
   const spoilerMatch = trimmed.match(/^\|\|[ \t]*(?:\r?\n){1,2}([\s\S]*?)(?:\r?\n){1,2}[ \t]*\|\|$/);
   if (spoilerMatch) return spoilerMatch[1].split(/\r?\n/);
+
+  const detailsMatch = trimmed.match(/^<details(?:\s+[^>]*?)?>\s*([\s\S]*?)\s*<\/details\s*>$/i);
+  if (detailsMatch) {
+    const inner = detailsMatch[1].replace(/^\s*<summary\s*>([\s\S]*?)<\/summary\s*>\s*/i, (_, title) => {
+      const heading = title.trim().match(/^<h([1-6])(?:\s[^>]*)?>([\s\S]*?)<\/h\1\s*>$/i);
+      const plainTitle = heading ? heading[2].trim() : title.trim();
+      return plainTitle ? `${plainTitle}\n` : '';
+    });
+    const result = inner.split(/\r?\n/).filter((line, idx, arr) => line.trim() || (idx > 0 && idx < arr.length - 1));
+    return result.length ? result : [''];
+  }
 
   const centerMatch = trimmed.match(/^<div\s+style=(['"])\s*text-align:\s*center\s*;?\s*\1\s*>\s*([\s\S]*?)\s*<\/div\s*>$/i);
   if (centerMatch) return centerMatch[2].split(/\r?\n/);
@@ -439,7 +740,22 @@ export function convertMarkdownBlock(raw, targetType) {
     const fence = codeFenceFor(lines.join(newline));
     converted = [fence, ...lines, fence].join(newline);
   }
-  else if (targetType === 'callout') converted = ['> [!note]', ...lines.map(line => line ? `> ${line}` : '>')].join(newline);
+  else if (targetType === 'callout' || targetType?.startsWith('callout:')) {
+    const type = targetType.includes(':') ? targetType.split(':')[1] : 'note';
+    const calloutMatch = body.match(/^ {0,3}>[ \t]?\[![\w-]+\]([+-]?(?:[ \t]+[^\r\n]*)?)((?:\r?\n[\s\S]*)?)$/);
+    if (calloutMatch) {
+      converted = `> [!${type}]${calloutMatch[1] || ''}${calloutMatch[2] || ''}`;
+    } else {
+      converted = [`> [!${type}]`, ...lines.map(line => (line ? `> ${line}` : '>'))].join(newline);
+    }
+  }
+  else if (targetType === 'toggle' || targetType === 'toggleBlock') {
+    const firstHeading = body.match(/^ {0,3}(#{1,6})[ \t]+/)?.[1]?.length || 0;
+    const [summary = 'Toggle', ...rest] = contentLines;
+    const summaryMarkup = firstHeading > 0 ? `<h${firstHeading}>${summary}</h${firstHeading}>` : summary;
+    const bodyText = rest.length ? rest.join(newline) : 'Details';
+    converted = `<details>${newline}<summary>${summaryMarkup}</summary>${newline.repeat(2)}${bodyText}${newline.repeat(2)}</details>`;
+  }
   else if (targetType === 'spoilerBlock') converted = `||${newline.repeat(2)}${lines.join(newline)}${newline.repeat(2)}||`;
   else if (targetType === 'centerBlock') converted = `<div style="text-align: center">${newline.repeat(2)}${lines.join(newline)}${newline.repeat(2)}</div>`;
 

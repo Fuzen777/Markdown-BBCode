@@ -116,6 +116,26 @@ export function extractOutlineHeadings(editor) {
   return [];
 }
 
+export function jumpToOutlineHeading(elements, editor, heading) {
+  if (!heading || !editor) return;
+  if (editor.mode === 'visual' && editor.editor && !editor.editor.isDestroyed) {
+    const dom = editor.editor.view.nodeDOM(heading.pos);
+    dom?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    const targetPos = Math.min(heading.pos + 1, editor.editor.state.doc.content.size);
+    editor.editor.chain().focus().setTextSelection(targetPos).run();
+  } else if (editor.mode === 'hybrid' && editor.hybridView) {
+    const shell = elements['hybrid-blocks'].children[heading.blockIndex];
+    shell?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    editor.hybridView.activate(heading.blockIndex, true);
+  } else if (editor.sourceMode()) {
+    const textarea = elements['markdown-source'];
+    textarea.focus();
+    textarea.setSelectionRange(heading.charStart, heading.charStart);
+    const ratio = heading.lineIndex / Math.max(1, heading.totalLines);
+    textarea.scrollTop = Math.max(0, Math.min(ratio * textarea.scrollHeight, textarea.scrollHeight - textarea.clientHeight));
+  }
+}
+
 export class DocumentOutline {
   constructor(elements, getEditor, onModeChange = () => {}) {
     this.elements = elements;
@@ -279,22 +299,7 @@ export class DocumentOutline {
     const heading = this.headings[index];
     const editor = this.getEditor();
     if (!heading || !editor) return;
-    if (editor.mode === 'visual' && editor.editor && !editor.editor.isDestroyed) {
-      const dom = editor.editor.view.nodeDOM(heading.pos);
-      dom?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-      const targetPos = Math.min(heading.pos + 1, editor.editor.state.doc.content.size);
-      editor.editor.chain().focus().setTextSelection(targetPos).run();
-    } else if (editor.mode === 'hybrid' && editor.hybridView) {
-      const shell = this.elements['hybrid-blocks'].children[heading.blockIndex];
-      shell?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-      editor.hybridView.activate(heading.blockIndex, true);
-    } else if (editor.sourceMode()) {
-      const textarea = this.elements['markdown-source'];
-      textarea.focus();
-      textarea.setSelectionRange(heading.charStart, heading.charStart);
-      const ratio = heading.lineIndex / Math.max(1, heading.totalLines);
-      textarea.scrollTop = Math.max(0, Math.min(ratio * textarea.scrollHeight, textarea.scrollHeight - textarea.clientHeight));
-    }
+    jumpToOutlineHeading(this.elements, editor, heading);
     this.activeIndex = index;
     this.elements['outline-floating-popover'].hidden = true;
     this.updateActiveHeading();

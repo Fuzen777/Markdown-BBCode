@@ -40,6 +40,7 @@ export function openPopupMenu(clientX, clientY, items, { className = '' } = {}) 
     if (item === 'divider') {
       const divider = document.createElement('hr');
       divider.className = 'block-menu-divider';
+      divider.setAttribute('role', 'separator');
       menu.append(divider);
       continue;
     }

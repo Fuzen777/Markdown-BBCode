@@ -5,7 +5,16 @@
 // prefix to the editor; nothing in the Markdown body is touched.
 import { createIcon, setButtonIcon } from '../icons.js';
 import { shortcutKey } from '../shortcuts.js';
-import { FrontMatter, PROPERTY_TYPES, propertyType, canConvert, convertValue } from './properties-model.js';
+import { FrontMatter, PROPERTY_TYPES, propertyType, canConvert, convertValue, BBCODE_FORMAT_KEY, LINT_DISABLE_KEY } from './properties-model.js';
+
+let lintRuleCatalogPromise = null;
+async function loadLintRuleCatalog() {
+  lintRuleCatalogPromise ??= Promise.all([
+    import('markdownlint-config-schema'),
+    import('../settings/lint-rule-catalog.js'),
+  ]).then(([{ default: schema }, { buildRuleCatalog }]) => buildRuleCatalog(schema));
+  return lintRuleCatalogPromise;
+}
 
 const HISTORY_LIMIT = 100;
 const COALESCE_MS = 1500;
@@ -54,6 +63,8 @@ export class PropertiesPanel {
     this.coalesce = null;
     this.menu = null;
     this.drag = null;
+    this.bbcodeFormatSlot = null;
+    this.lintDisableSlot = null;
     this.build();
   }
 
@@ -67,13 +78,15 @@ export class PropertiesPanel {
     this.copyButton = iconButton('properties-copy', 'content_copy', 'Copy as YAML');
     this.copyButton.onclick = () => this.copyYaml();
     this.header = element('div', { className: 'properties-header' }, [this.toggle, this.copyButton]);
+    this.bbcodeFormatSlot = element('div', { className: 'property-bbcode-slot', hidden: true });
+    this.lintDisableSlot = element('div', { className: 'property-lint-disable-slot', hidden: true });
     this.rows = element('div', { className: 'properties-rows', role: 'list', 'aria-label': 'Properties' });
     this.addButton = this.addPropertyButton([]);
     this.status = element('span', { className: 'properties-status', role: 'status' });
     this.undoButton = element('button', { type: 'button', className: 'properties-undo', text: 'Undo', hidden: true });
     this.undoButton.onclick = () => this.undo();
     this.footer = element('div', { className: 'properties-footer' }, [this.addButton, this.status, this.undoButton]);
-    this.content = element('div', { className: 'properties-body' }, [this.rows, this.footer]);
+    this.content = element('div', { className: 'properties-body' }, [this.bbcodeFormatSlot, this.lintDisableSlot, this.rows, this.footer]);
     this.element = element('section', { className: 'properties-panel', 'aria-label': 'Document Properties' }, [this.header, this.content]);
     this.element.addEventListener('keydown', event => this.keydown(event));
     this.boundOutside = event => { if (this.menu && !this.menu.contains(event.target)) this.closeMenu(); };
@@ -123,8 +136,206 @@ export class PropertiesPanel {
   }
 
   // ==> Section 3 - Rendering <==
+  isMdbbcodeDoc() { return Boolean(this.callbacks.isMdbbcode?.()); }
+  isLintEnabled() { return Boolean(this.callbacks.isLintEnabled?.()); }
+  showSpecialBBCodeFormat() { return Boolean(this.model && (this.isMdbbcodeDoc() || this.model.hasKey([BBCODE_FORMAT_KEY]))); }
+  showSpecialLintDisable() { return Boolean(this.model && (this.isLintEnabled() || this.model.hasKey([LINT_DISABLE_KEY]))); }
+
+  syncGlobalTarget() {
+    if (!this.bbcodeFormatSlot.hidden) this.renderBBCodeFormatRow();
+  }
+
+  renderBBCodeFormatRow() {
+    if (!this.model || !this.showSpecialBBCodeFormat()) {
+      this.bbcodeFormatSlot.hidden = true;
+      this.bbcodeFormatSlot.replaceChildren();
+      return;
+    }
+    this.bbcodeFormatSlot.hidden = false;
+    const isMdbbcode = this.isMdbbcodeDoc();
+    const state = this.model.bbcodeFormatState(isMdbbcode);
+    const activeChoice = state.unsupported ? null : (state.value || 'off');
+    const globalTarget = this.callbacks.getGlobalBBCodeTarget?.() === 'steam' ? 'Steam' : 'Nexus';
+    const iconName = activeChoice === 'steam' ? 'Steam' : activeChoice === 'nexus' ? 'NexusMods' : 'list_alt';
+    const iconWrap = element('span', { className: 'property-bbcode-icon', 'aria-hidden': 'true' }, [createIcon(iconName)]);
+    const label = element('span', { className: 'property-key property-bbcode-label', text: 'BBCode Format', title: `${BBCODE_FORMAT_KEY} YAML property` });
+    const group = element('div', { className: 'mode-switch bbcode-format-switch', role: 'group', 'aria-label': 'BBCode Format' });
+    const choices = [
+      ['nexus', 'Nexus', 'Always Generate Nexus Mods BBCode for This Document'],
+      ['steam', 'Steam', 'Always Generate Steam BBCode for This Document'],
+      ['off', 'Off', `Follow Global BBCode Dialect (Currently ${globalTarget})`],
+    ];
+    for (const [choiceId, text, title] of choices) {
+      const btn = element('button', {
+        type: 'button',
+        className: 'bbcode-format-option',
+        text,
+        title,
+        'aria-pressed': String(activeChoice === choiceId),
+      });
+      btn.onclick = () => {
+        const next = choiceId === 'off' ? null : choiceId;
+        this.apply(model => model.setBBCodeFormat(next, { isMdbbcode }), { rebuild: true });
+      };
+      group.append(btn);
+    }
+    const hint = element('span', {
+      className: `bbcode-format-hint${state.unsupported ? ' warning' : ''}`,
+      text: state.unsupported
+        ? `Unsupported: ${state.unsupported}`
+        : activeChoice === 'off'
+          ? `Global: ${globalTarget}`
+          : `${activeChoice === 'steam' ? 'Steam' : 'Nexus'} Override`,
+    });
+    const valueCell = element('div', { className: 'property-value property-bbcode-value' }, [group, hint]);
+    const row = element('div', { className: 'property-line property-bbcode-line' }, [
+      element('span', { className: 'property-bbcode-spacer', 'aria-hidden': 'true' }),
+      iconWrap,
+      label,
+      valueCell,
+      element('span', { className: 'property-bbcode-spacer', 'aria-hidden': 'true' }),
+    ]);
+    this.bbcodeFormatSlot.replaceChildren(row);
+  }
+
+  renderLintDisableRow() {
+    if (!this.model || !this.showSpecialLintDisable()) {
+      this.lintDisableSlot.hidden = true;
+      this.lintDisableSlot.replaceChildren();
+      return;
+    }
+    this.lintDisableSlot.hidden = false;
+    const disabledRules = this.model.lintDisableRules();
+    const iconWrap = element('span', { className: 'property-bbcode-icon', 'aria-hidden': 'true' }, [createIcon('visibility_off')]);
+    const label = element('span', { className: 'property-key property-bbcode-label', text: 'Disabled Linting Rules', title: `${LINT_DISABLE_KEY} YAML property` });
+    const chipsBox = element('div', { className: 'property-chips property-lint-disable-chips', role: 'list', 'aria-label': 'Disabled Linting Rules' });
+    for (const code of disabledRules) {
+      const chip = element('span', { className: 'property-chip', role: 'listitem' }, [
+        element('span', { className: 'property-chip-text', text: code }),
+      ]);
+      const remove = element('button', { type: 'button', className: 'property-chip-remove', 'aria-label': `Enable ${code} For This File`, title: `Enable ${code} For This File`, text: '×' });
+      remove.onclick = () => this.apply(model => model.setLintDisableRules(model.lintDisableRules().filter(item => item !== code)), { rebuild: true });
+      chip.append(remove);
+      chipsBox.append(chip);
+    }
+    const addRuleButton = element('button', {
+      type: 'button',
+      className: 'property-lint-add-rule',
+      text: '+ Disable Rule…',
+      'aria-haspopup': 'menu',
+      'aria-expanded': 'false',
+    });
+    addRuleButton.onclick = () => { void this.openLintRulePicker(addRuleButton); };
+    chipsBox.append(addRuleButton);
+
+    const row = element('div', { className: 'property-line property-lint-disable-line' }, [
+      element('span', { className: 'property-bbcode-spacer', 'aria-hidden': 'true' }),
+      iconWrap,
+      label,
+      chipsBox,
+      element('span', { className: 'property-bbcode-spacer', 'aria-hidden': 'true' }),
+    ]);
+    this.lintDisableSlot.replaceChildren(row);
+  }
+
+  async openLintRulePicker(anchor) {
+    if (this.readonly || !this.model) return;
+    const wasOpenFor = this.menu?.anchor === anchor;
+    this.closeMenu();
+    if (wasOpenFor) return;
+    let rules = [];
+    try {
+      rules = await loadLintRuleCatalog();
+    } catch (error) {
+      this.setStatus(error?.message || 'Could not load lint rules.', 'error');
+      return;
+    }
+    if (!anchor.isConnected || this.readonly || !this.model) return;
+    const activeSet = new Set(this.model.lintDisableRules());
+    const available = rules.filter(rule => !activeSet.has(rule.id));
+    const menu = element('div', { className: 'block-menu properties-menu lint-disable-menu', role: 'menu', 'aria-label': 'Disable Lint Rule For This File' });
+    menu.append(element('div', { className: 'block-menu-title', text: 'Disable Lint Rule' }));
+    const filterInput = element('input', {
+      type: 'search',
+      className: 'block-menu-filter',
+      placeholder: 'Search rules (e.g. MD009)…',
+      'aria-label': 'Search Linting Rules',
+      spellcheck: false,
+    });
+    menu.append(filterInput);
+    const itemsContainer = element('div', { className: 'lint-disable-options' });
+    const buttons = [];
+    for (const rule of available) {
+      const labelText = `${rule.id} — ${rule.description}`;
+      const button = element('button', {
+        type: 'button',
+        className: 'block-menu-item',
+        role: 'menuitem',
+        text: labelText,
+        title: labelText,
+      });
+      button.dataset.filterText = `${rule.id} ${rule.aliases.join(' ')} ${rule.description}`.toLowerCase();
+      button.onclick = () => {
+        this.closeMenu();
+        this.apply(model => model.setLintDisableRules([...model.lintDisableRules(), rule.id]), { rebuild: true });
+      };
+      buttons.push(button);
+      itemsContainer.append(button);
+    }
+    const empty = element('div', { className: 'block-menu-empty', text: available.length ? 'No Matching Rules' : 'All Rules Disabled', hidden: available.length > 0 });
+    menu.append(itemsContainer, empty);
+
+    const highlightVisible = (idx = 0) => {
+      const visible = buttons.filter(btn => !btn.hidden);
+      for (const btn of buttons) btn.classList.remove('selected');
+      if (!visible.length) return;
+      const clamped = ((idx % visible.length) + visible.length) % visible.length;
+      visible[clamped].classList.add('selected');
+      visible[clamped].scrollIntoView({ block: 'nearest' });
+    };
+    filterInput.oninput = () => {
+      const needle = filterInput.value.trim().toLowerCase();
+      let shown = 0;
+      for (const btn of buttons) {
+        const matched = !needle || btn.dataset.filterText.includes(needle);
+        btn.hidden = !matched;
+        if (matched) shown++;
+      }
+      empty.textContent = 'No Matching Rules';
+      empty.hidden = shown > 0;
+      highlightVisible(0);
+    };
+    menu.addEventListener('keydown', event => {
+      const visible = buttons.filter(btn => !btn.hidden);
+      if (['ArrowDown', 'ArrowUp'].includes(event.key) && visible.length) {
+        event.preventDefault();
+        const cur = Math.max(0, visible.findIndex(btn => btn.classList.contains('selected')));
+        highlightVisible(cur + (event.key === 'ArrowDown' ? 1 : -1));
+      } else if (event.key === 'Enter' && visible.length && !event.isComposing) {
+        event.preventDefault();
+        (visible.find(btn => btn.classList.contains('selected')) || visible[0]).click();
+      }
+    });
+
+    document.body.append(menu);
+    const rect = anchor.getBoundingClientRect();
+    const height = menu.offsetHeight || 260;
+    const top = rect.bottom + 4 + height <= window.innerHeight - 8 ? rect.bottom + 4 : Math.max(8, rect.top - height - 4);
+    menu.style.left = `${Math.round(Math.max(8, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 8)))}px`;
+    menu.style.top = `${Math.round(top)}px`;
+    this.menu = menu;
+    this.menu.anchor = anchor;
+    anchor.setAttribute('aria-expanded', 'true');
+    setTimeout(() => { if (this.menu === menu) document.addEventListener('pointerdown', this.boundOutside, true); }, 0);
+    document.addEventListener('keydown', this.boundWindowKey, true);
+    highlightVisible(0);
+    filterInput.focus({ preventScroll: true });
+  }
+
   render(focus = null) {
     this.closeMenu();
+    this.renderBBCodeFormatRow();
+    this.renderLintDisableRow();
     this.rows.replaceChildren();
     if (this.model) this.renderRows([], this.rows);
     this.updateCount();
@@ -134,16 +345,21 @@ export class PropertiesPanel {
   updateCount() {
     const count = this.model?.count() ?? 0;
     this.countLabel.textContent = count ? String(count) : '';
-    this.rows.hidden = !count;
+    const visibleRowCount = this.model ? this.entries([]).length : 0;
+    this.rows.hidden = !visibleRowCount;
   }
   renderRows(parentPath, container) {
     this.entries(parentPath).forEach((entry, index) => container.append(this.renderRow(parentPath, entry, index)));
   }
   entries(parentPath) {
-    return this.model.entries(parentPath).map(entry => {
-      const emptyType = entry.value === null && entry.keyEditable ? this.emptyTypes.get(pathId([...parentPath, entry.key])) : null;
-      return emptyType ? { ...entry, type: emptyType } : entry;
-    });
+    const hideSpecial = !parentPath.length && this.showSpecialBBCodeFormat();
+    const hideLintDisable = !parentPath.length && this.showSpecialLintDisable();
+    return this.model.entries(parentPath)
+      .filter(entry => !(hideSpecial && entry.key === BBCODE_FORMAT_KEY) && !(hideLintDisable && entry.key === LINT_DISABLE_KEY))
+      .map(entry => {
+        const emptyType = entry.value === null && entry.keyEditable ? this.emptyTypes.get(pathId([...parentPath, entry.key])) : null;
+        return emptyType ? { ...entry, type: emptyType } : entry;
+      });
   }
 
   renderRow(parentPath, entry, index) {
@@ -322,6 +538,12 @@ export class PropertiesPanel {
   }
 
   restoreFocus({ path, field }) {
+    if (path.length === 1 && path[0] === BBCODE_FORMAT_KEY && this.showSpecialBBCodeFormat()) {
+      const target = this.bbcodeFormatSlot.querySelector('button[aria-pressed="true"], button');
+      target?.focus();
+      target?.scrollIntoView?.({ block: 'nearest' });
+      return;
+    }
     const row = [...this.element.querySelectorAll('.property-row')].find(candidate => candidate.dataset.path === pathId(path));
     const target = row?.querySelector(`:scope > .property-line [data-field="${field}"]`) || row?.querySelector(':scope > .property-line [data-field="key"]');
     if (!target) { this.addButton.focus(); return; }
@@ -418,7 +640,14 @@ export class PropertiesPanel {
       const name = input.value.trim();
       draft.remove();
       this.updateCount();
-      if (keep && name) this.apply(model => model.add(parentPath, name), { rebuild: true, focus: { path: [...parentPath, name], field: 'value' } });
+      if (keep && name) {
+        if (!parentPath.length && name === BBCODE_FORMAT_KEY && !this.model.hasKey([BBCODE_FORMAT_KEY])) {
+          const initial = this.callbacks.getGlobalBBCodeTarget?.() === 'steam' ? 'steam' : 'nexus';
+          this.apply(model => model.setBBCodeFormat(initial, { isMdbbcode: this.isMdbbcodeDoc() }), { rebuild: true, focus: { path: [BBCODE_FORMAT_KEY], field: 'bbcodeFormat' } });
+          return;
+        }
+        this.apply(model => model.add(parentPath, name), { rebuild: true, focus: { path: [...parentPath, name], field: 'value' } });
+      }
     };
     input.onkeydown = event => {
       if (event.key === 'Enter') { event.preventDefault(); finish(true); }

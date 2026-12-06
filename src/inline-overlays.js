@@ -1,6 +1,9 @@
 // ==> Section 1 - Inline Link, Code Block And Image Overlays <==
 import { setButtonIcon, createIcon } from './icons.js';
 
+const isLocalHref = href => Boolean(href) && !/^(?:https?:\/\/|mailto:|#)/i.test(href);
+const isFolderHref = href => isLocalHref(href) && href.split(/[?#]/)[0].endsWith('/');
+
 const codeLanguages = [
   ['', 'Plain Text'],
   ['ini', 'INI'],
@@ -98,6 +101,9 @@ export class InlineOverlays {
     this.linkOpenBtn = makeBtn('open_in_new', 'Open Link', () => {
       if (this.activeLinkData?.href) this.callbacks.onOpenUrl?.(this.activeLinkData.href);
     });
+    this.linkRevealBtn = makeBtn('folder_open', 'Reveal In Explorer', () => {
+      if (this.activeLinkData?.href) this.callbacks.onRevealLocalLink?.(this.activeLinkData.href);
+    });
     this.linkCopyBtn = makeBtn('content_copy', 'Copy Link URL', () => {
       if (this.activeLinkData?.href) navigator.clipboard?.writeText(this.activeLinkData.href).catch(() => {});
     });
@@ -115,7 +121,7 @@ export class InlineOverlays {
       this.hideLink();
     });
 
-    popover.append(this.linkUrlLabel, this.linkOpenBtn, this.linkCopyBtn, this.linkEditBtn, this.linkUnlinkBtn);
+    popover.append(this.linkUrlLabel, this.linkOpenBtn, this.linkRevealBtn, this.linkCopyBtn, this.linkEditBtn, this.linkUnlinkBtn);
     popover.addEventListener('pointerenter', () => clearTimeout(this.linkHideTimer));
     popover.addEventListener('pointerleave', () => this.scheduleHideLink());
     return popover;
@@ -186,6 +192,26 @@ export class InlineOverlays {
       return button;
     };
 
+    this.imageRetryBtn = makeBtn('refresh', 'Retry Image', () => {
+      if (typeof this.activeImagePos !== 'number') return;
+      const node = this.editor.state.doc.nodeAt(this.activeImagePos);
+      if (!node || node.type.name !== 'image') return;
+      const dom = this.editor.view.nodeDOM(this.activeImagePos);
+      const img = this.hoveredImage?.isConnected ? this.hoveredImage : (dom instanceof Element ? (dom.tagName === 'IMG' ? dom : dom.querySelector('img')) : null);
+      if (!img || !node.attrs.src) return;
+      delete img.dataset.broken;
+      try {
+        const parsed = new URL(node.attrs.src, window.location.href);
+        parsed.searchParams.set('_mbb_retry', String(Date.now()));
+        img.src = parsed.toString();
+      } catch {
+        const originalSrc = node.attrs.src;
+        img.src = '';
+        requestAnimationFrame(() => { if (img.isConnected) img.src = originalSrc; });
+      }
+      this.updateImageOverlay();
+    });
+    this.imageRetryBtn.hidden = true;
     this.imageEditBtn = makeBtn('edit', 'Edit Image', () => {
       if (typeof this.activeImagePos !== 'number') return;
       const node = this.editor.state.doc.nodeAt(this.activeImagePos);
@@ -210,7 +236,7 @@ export class InlineOverlays {
       this.editor.commands.focus();
     });
 
-    pill.append(this.imageStatus, this.imageEditBtn, this.imageCopyBtn, this.imageDeleteBtn);
+    pill.append(this.imageStatus, this.imageRetryBtn, this.imageEditBtn, this.imageCopyBtn, this.imageDeleteBtn);
     pill.addEventListener('pointerenter', () => clearTimeout(this.imageHideTimer));
     pill.addEventListener('pointerleave', () => this.scheduleHideImage());
     return pill;
@@ -376,6 +402,9 @@ export class InlineOverlays {
     if (hostRect.height < 24 || hostRect.width < 100 || anchorRect.bottom < hostRect.top || anchorRect.top > hostRect.bottom) { this.hideLink(); return; }
 
     this.activeLinkData = { href, from };
+    const folderTarget = isFolderHref(href);
+    setButtonIcon(this.linkOpenBtn, folderTarget ? 'folder' : 'open_in_new', folderTarget ? 'Open Folder' : 'Open Link');
+    this.linkRevealBtn.hidden = !isLocalHref(href);
     this.linkUrlLabel.textContent = href;
     this.linkUrlLabel.title = href;
     this.linkEditBtn.disabled = !this.editor.isEditable;
@@ -386,7 +415,15 @@ export class InlineOverlays {
     const maxRight = Math.min(window.innerWidth - 8, hostRect.right - 6);
     const left = Math.max(hostRect.left + 6, Math.min(anchorRect.left, maxRight - width));
     const belowTop = anchorRect.bottom + 8;
-    const top = belowTop + height <= Math.min(window.innerHeight - 8, hostRect.bottom) ? belowTop : Math.max(hostRect.top + 4, anchorRect.top - height - 8);
+    let top = belowTop + height <= Math.min(window.innerHeight - 8, hostRect.bottom) ? belowTop : Math.max(hostRect.top + 4, anchorRect.top - height - 8);
+    const bubble = document.querySelector('.bubble-menu:not([hidden])');
+    if (bubble) {
+      const bRect = bubble.getBoundingClientRect();
+      if (left < bRect.right && left + width > bRect.left && top < bRect.bottom && top + height > bRect.top) {
+        const belowBubble = bRect.bottom + 6;
+        top = belowBubble + height <= window.innerHeight - 8 ? belowBubble : Math.max(8, bRect.top - height - 6);
+      }
+    }
     this.linkPopover.style.left = `${Math.round(left)}px`;
     this.linkPopover.style.top = `${Math.round(top)}px`;
   }
@@ -456,6 +493,7 @@ export class InlineOverlays {
     const broken = img.dataset.broken === 'true' || (img.complete && img.naturalWidth === 0 && Boolean(node.attrs.src));
     this.imageStatus.textContent = broken ? 'Broken Image' : (node.attrs.alt || 'No Alt Text');
     this.imageStatus.classList.toggle('broken', broken);
+    this.imageRetryBtn.hidden = !broken;
     this.imageEditBtn.disabled = !this.editor.isEditable;
     this.imageDeleteBtn.disabled = !this.editor.isEditable;
     this.imageOverlay.hidden = false;

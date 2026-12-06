@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-011",
+  "aliases": [],
+  "title": "Link #text to matching headings",
+  "description": "FEAT - Handle #text with a matching header as a link to that header. Caveat : what about files with same-named headers ?",
+  "type": "feature",
+  "status": "pending",
+  "priority": 5,
+  "labels": [
+    "quick-win"
+  ],
+  "order": 9000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [],
+  "created_at": "2026-11-29T02:01:18Z",
+  "updated_at": "2026-11-29T02:01:18Z",
+  "closed_at": null
+}

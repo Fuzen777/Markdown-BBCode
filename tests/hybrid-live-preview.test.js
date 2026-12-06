@@ -6,6 +6,8 @@ import {
   toggleMarkdownTaskCheckbox,
   continueMarkdownListOrQuote,
   indentMarkdownListLines,
+  isListBlockMarkdown,
+  parseMarkdownListItems,
 } from '../src/hybrid-live-preview.js';
 import { convertMarkdownBlock, formatMarkdownSelection } from '../src/source-formatting.js';
 
@@ -86,4 +88,26 @@ test('mapRenderedOffsetToRaw and convertMarkdownBlock handle 4+ backtick fences 
 
   const rewrapped = convertMarkdownBlock(`Code\n${b3}Code inside code${b3}\nMore Code`, 'codeBlock');
   assert.equal(rewrapped, block);
+});
+
+test('parseMarkdownListItems splits depth-first items cleanly and mapRenderedOffsetToRaw handles wiki backlinks', () => {
+  assert.equal(isListBlockMarkdown('- [ ] One\n- [x] Two'), true);
+  assert.equal(isListBlockMarkdown('1. First\n2. Second'), true);
+  assert.equal(isListBlockMarkdown('# Heading'), false);
+
+  const nested = '- Parent\n  - Child 1\n  - Child 2\n- Sibling\n';
+  const items = parseMarkdownListItems(nested);
+  assert.equal(items.length, 4);
+  assert.equal(nested.slice(items[0].startOffset, items[0].ownEndOffset), '- Parent\n');
+  assert.equal(nested.slice(items[0].startOffset, items[0].endOffset), '- Parent\n  - Child 1\n  - Child 2\n');
+  assert.equal(nested.slice(items[3].startOffset, items[3].endOffset), '- Sibling\n');
+
+  const withCode = '- Item A\n  ```md\n  - Not An Item\n  ```\n- Item B';
+  assert.equal(parseMarkdownListItems(withCode).length, 2);
+
+  assert.equal(convertMarkdownBlock('Plain text\n', 'toggle'), '<details>\n<summary>Plain text</summary>\n\nDetails\n\n</details>\n');
+  assert.equal(convertMarkdownBlock('## Heading\n', 'toggle'), '<details>\n<summary><h2>Heading</h2></summary>\n\nDetails\n\n</details>\n');
+  assert.equal(mapRenderedOffsetToRaw('See [[Folder/Page|Alias]] now', 6), 20);
+  assert.equal(mapRenderedOffsetToRaw('See [[Page]] now', 6), 8);
+  assert.equal(mapRenderedOffsetToRaw('See <u>under</u> now', 6), 9);
 });

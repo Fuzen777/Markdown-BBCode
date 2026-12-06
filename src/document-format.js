@@ -2,9 +2,31 @@
 import { isMap, parseDocument } from 'yaml';
 import { markdownToBBCodeWithWarnings } from './markdown.js';
 
+export const BBCODE_FORMAT_KEY = 'bbcodeFormat';
+export const LINT_DISABLE_KEY = 'lintDisable';
+const LINT_RULE_ID = /^MD\d{3}$/;
+
+export function normalizeLintDisableList(value) {
+  const source = typeof value?.toJSON === 'function' ? value.toJSON() : value;
+  const rawItems = Array.isArray(source)
+    ? source
+    : typeof source === 'string'
+      ? source.split(/[\s,]+/)
+      : [];
+  const normalized = [];
+  const seen = new Set();
+  for (const item of rawItems) {
+    const code = typeof item === 'string' || typeof item === 'number' ? String(item).trim().toUpperCase() : '';
+    if (!LINT_RULE_ID.test(code) || seen.has(code)) continue;
+    seen.add(code);
+    normalized.push(code);
+  }
+  return normalized;
+}
+
 export function isMdbbcode(path) { return /\.mdbbcode$/i.test(path || ''); }
 export function readDocumentSource(source, legacy = false) {
-  const plainDocument = { prefix: '', body: source, target: 'nexus', yaml: null, legacyMetadata: false, explicitTarget: false };
+  const plainDocument = { prefix: '', body: source, target: 'nexus', yaml: null, legacyMetadata: false, explicitTarget: false, hasBBCodeFormat: false };
   const opening = source.match(/^\uFEFF?---[ \t]*\r?\n/);
   if (!opening) return plainDocument;
   const remaining = source.slice(opening[0].length);
@@ -19,11 +41,12 @@ export function readDocumentSource(source, legacy = false) {
   if (yaml.errors.length || yaml.warnings.length) throw new Error(`Invalid YAML: ${(yaml.errors[0] || yaml.warnings[0]).message}`);
   if (!isMap(yaml.contents)) throw new Error('Document properties must be a YAML mapping. Correct the header in Source.');
   const legacyMetadata = legacy || yaml.get('format') === 'mdbbcode';
-  const explicitTarget = Boolean(legacyMetadata && yaml.has('target'));
-  const storedTarget = legacyMetadata ? yaml.get('target') : undefined;
-  const target = typeof storedTarget === 'string' && storedTarget.trim() ? storedTarget.trim() : 'nexus';
+  const hasBBCodeFormat = yaml.has(BBCODE_FORMAT_KEY);
+  const explicitTarget = Boolean(hasBBCodeFormat || (legacyMetadata && yaml.has('target')));
+  const storedTarget = hasBBCodeFormat ? yaml.get(BBCODE_FORMAT_KEY) : (legacyMetadata ? yaml.get('target') : undefined);
+  const target = typeof storedTarget === 'string' && storedTarget.trim() ? storedTarget.trim().toLowerCase() : 'nexus';
   const end = opening[0].length + closing.index + closing[0].length;
-  return { prefix: source.slice(0, end), body: source.slice(end), target, yaml, legacyMetadata, explicitTarget };
+  return { prefix: source.slice(0, end), body: source.slice(end), target, yaml, legacyMetadata, explicitTarget, hasBBCodeFormat };
 }
 
 export function withDocumentMetadata(source, target) {
@@ -37,9 +60,36 @@ export function withDocumentMetadata(source, target) {
   return `---\nformat: mdbbcode\nversion: 1\ntarget: ${target || 'nexus'}\n---\n\n${source.replace(/^\uFEFF/, '')}`;
 }
 
-// ==> Section 1B - App-Reserved bbcodeLint Property <==
+function withReservedYamlKey(source, key, value, validator) {
+  const bom = source.startsWith('\uFEFF') ? '\uFEFF' : '';
+  const text = source.slice(bom.length);
+  const documentSource = readDocumentSource(source);
+  const newline = text.includes('\r\n') ? '\r\n' : '\n';
+  if (!documentSource.yaml) {
+    if (value === null) return source;
+    return `${bom}---${newline}${key}: ${value}${newline}---${newline}${text}`;
+  }
+  const opening = text.match(/^---[ \t]*\r?\n/)[0];
+  const remaining = text.slice(opening.length);
+  const closing = /^---[ \t]*(?:\r?\n|$)(?:\r?\n)?/m.exec(remaining);
+  let yamlText = remaining.slice(0, closing.index);
+  const after = remaining.slice(closing.index);
+  const yamlNewline = yamlText.includes('\r\n') ? '\r\n' : newline;
+  const keyLine = new RegExp(`^${key}[ \\t]*:[^\\r\\n]*(?:\\r?\\n|$)`, 'm');
+  if (value === null) yamlText = yamlText.replace(keyLine, '');
+  else if (keyLine.test(yamlText)) yamlText = yamlText.replace(keyLine, match => `${key}: ${value}${match.match(/\r?\n$/)?.[0] ?? ''}`);
+  else yamlText = `${yamlText}${yamlText && !/\n$/.test(yamlText) ? yamlNewline : ''}${key}: ${value}${yamlNewline}`;
+  if (!yamlText.trim()) return `${bom}${after.replace(/^---[ \t]*(?:\r?\n|$)/, '')}`;
+  const updated = `${bom}${opening}${yamlText}${after}`;
+  if (validator(updated) === value || (value === null && readDocumentSource(updated).yaml?.has(key) === false)) return updated;
+  const yaml = documentSource.yaml;
+  if (value === null) yaml.delete(key); else yaml.set(key, value);
+  return `${bom}${opening}${yaml.toString().replace(/\n/g, yamlNewline)}${after}`;
+}
+
+// ==> Section 1B - App-Reserved bbcodeLint And bbcodeFormat Properties <==
 // `bbcodeLint: true | false` in ordinary front matter overrides the global BBCode warning scope
-// for that file. It is the only app-reserved key outside legacy metadata.
+// for that file. `bbcodeFormat: nexus | steam` selects the BBCode dialect for that document.
 export function readBBCodeLintProperty(source) {
   if (!/bbcodeLint/.test(source.slice(0, 8192))) return null;
   try {
@@ -48,35 +98,67 @@ export function readBBCodeLintProperty(source) {
   } catch { return null; }
 }
 
-// Sets (true/false) or removes (null) the key, touching only its own line so every other byte of
-// the front matter (unknown keys, comments, order, quoting, CRLF) stays as it was. A front matter
-// block is created when needed and dropped again when removing the key leaves it empty.
+export function readBBCodeFormatProperty(source) {
+  if (!/bbcodeFormat/.test(source.slice(0, 8192))) return null;
+  try {
+    const value = readDocumentSource(source).yaml?.get(BBCODE_FORMAT_KEY);
+    if (typeof value !== 'string') return null;
+    const normalized = value.trim().toLowerCase();
+    return normalized === 'nexus' || normalized === 'steam' ? normalized : null;
+  } catch { return null; }
+}
+
+// Sets (true/false) or removes (null) bbcodeLint, touching only its own line.
 export function withBBCodeLintProperty(source, value) {
-  const bom = source.startsWith('﻿') ? '﻿' : '';
+  return withReservedYamlKey(source, 'bbcodeLint', value, readBBCodeLintProperty);
+}
+
+// Sets ('nexus' | 'steam') or removes (null) bbcodeFormat, touching only its own line.
+export function withBBCodeFormatProperty(source, value) {
+  const next = value === 'nexus' || value === 'steam' ? value : null;
+  return withReservedYamlKey(source, BBCODE_FORMAT_KEY, next, readBBCodeFormatProperty);
+}
+
+export function readLintDisableProperty(source) {
+  if (!source || !/lintDisable/.test(source.slice(0, 8192))) return [];
+  try {
+    return normalizeLintDisableList(readDocumentSource(source).yaml?.get(LINT_DISABLE_KEY));
+  } catch { return []; }
+}
+
+// Updates or removes `lintDisable` list in front matter while keeping unrelated YAML fields/comments.
+export function withLintDisableProperty(source, codes) {
+  const next = normalizeLintDisableList(codes);
+  const bom = source.startsWith('\uFEFF') ? '\uFEFF' : '';
   const text = source.slice(bom.length);
   const documentSource = readDocumentSource(source);
   const newline = text.includes('\r\n') ? '\r\n' : '\n';
   if (!documentSource.yaml) {
-    if (value === null) return source;
-    return `${bom}---${newline}bbcodeLint: ${value}${newline}---${newline}${text}`;
+    if (!next.length) return source;
+    const doc = parseDocument('');
+    const listNode = doc.createNode(next);
+    listNode.flow = true;
+    doc.contents = doc.createNode({});
+    doc.set(LINT_DISABLE_KEY, listNode);
+    const yamlText = doc.toString({ lineWidth: 0 }).replace(/\r?\n/g, newline);
+    return `${bom}---${newline}${yamlText}---${newline}${text}`;
   }
   const opening = text.match(/^---[ \t]*\r?\n/)[0];
   const remaining = text.slice(opening.length);
   const closing = /^---[ \t]*(?:\r?\n|$)(?:\r?\n)?/m.exec(remaining);
-  let yamlText = remaining.slice(0, closing.index);
+  const yamlText = remaining.slice(0, closing.index);
   const after = remaining.slice(closing.index);
   const yamlNewline = yamlText.includes('\r\n') ? '\r\n' : newline;
-  const keyLine = /^bbcodeLint[ \t]*:[^\r\n]*(?:\r?\n|$)/m;
-  if (value === null) yamlText = yamlText.replace(keyLine, '');
-  else if (keyLine.test(yamlText)) yamlText = yamlText.replace(keyLine, match => `bbcodeLint: ${value}${match.match(/\r?\n$/)?.[0] ?? ''}`);
-  else yamlText = `${yamlText}${yamlText && !/\n$/.test(yamlText) ? yamlNewline : ''}bbcodeLint: ${value}${yamlNewline}`;
-  if (!yamlText.trim()) return `${bom}${after.replace(/^---[ \t]*(?:\r?\n|$)/, '')}`;
-  const updated = `${bom}${opening}${yamlText}${after}`;
-  // Verify with the YAML Document API; unusual layouts (flow maps, indented keys) fall back to it.
-  if (readBBCodeLintProperty(updated) === value || (value === null && readDocumentSource(updated).yaml?.has('bbcodeLint') === false)) return updated;
   const yaml = documentSource.yaml;
-  if (value === null) yaml.delete('bbcodeLint'); else yaml.set('bbcodeLint', value);
-  return `${bom}${opening}${yaml.toString().replace(/\n/g, yamlNewline)}${after}`;
+  if (!next.length) {
+    yaml.delete(LINT_DISABLE_KEY);
+    if (!yaml.contents?.items?.length) return `${bom}${after.replace(/^---[ \t]*(?:\r?\n|$)/, '')}`;
+  } else {
+    const listNode = yaml.createNode(next);
+    listNode.flow = true;
+    yaml.set(LINT_DISABLE_KEY, listNode);
+  }
+  return `${bom}${opening}${yaml.toString({ lineWidth: 0 }).replace(/\r?\n/g, yamlNewline)}${after}`;
 }
 
 export function hasDocumentContent(source) {
@@ -87,7 +169,12 @@ export function hasDocumentContent(source) {
 // ==> Section 2 - On-Demand BBCode Export <==
 export function documentToBBCodeWithWarnings(source, path, defaultTarget = 'nexus') {
   const documentSource = readDocumentSource(source, isMdbbcode(path));
-  if (documentSource.legacyMetadata && documentSource.yaml) {
+  if (documentSource.hasBBCodeFormat && documentSource.yaml) {
+    const bbcodeFormat = documentSource.yaml.get(BBCODE_FORMAT_KEY);
+    if (typeof bbcodeFormat !== 'string' || !bbcodeFormat.trim()) {
+      throw new Error('Invalid BBCode Format. Set bbcodeFormat: nexus or bbcodeFormat: steam in Source.');
+    }
+  } else if (documentSource.legacyMetadata && documentSource.yaml) {
     const format = documentSource.yaml.get('format');
     const version = documentSource.yaml.get('version');
     const target = documentSource.yaml.get('target');

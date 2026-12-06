@@ -1,9 +1,19 @@
 // ==> Section 1 - Source Formatting And Inspection Tests <==
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formatMarkdownSelection, inspectMarkdownFormatting, moveSourceLines } from '../src/source-formatting.js';
-import { findTextMatches } from '../src/find-replace.js';
-import { shortcutKey, isMismatchedCtrlLetter } from '../src/shortcuts.js';
+import {
+  formatMarkdownSelection,
+  inspectMarkdownFormatting,
+  moveSourceLines,
+  deleteSourceLines,
+  duplicateSourceLines,
+  isRealContainerBlock,
+  insertBlockIntoContainer,
+  extractBlockFromContainer,
+  convertMarkdownBlock,
+} from '../src/source-formatting.js';
+import { findTextMatches, findDetailedMatches, compileSearchPattern, expandRegexReplacement } from '../src/find-replace.js';
+import { shortcutKey, isMismatchedCtrlLetter, isTurnIntoShortcut, isSettingsShortcut, isAddPropertyShortcut, isPlainPasteShortcut } from '../src/shortcuts.js';
 
 test('inline wrappers toggle on, off, and place empty-selection caret inside delimiters', () => {
   const wrapped = formatMarkdownSelection('Hello world', 6, 11, 'bold');
@@ -120,6 +130,16 @@ test('moveSourceLines reorders lines cleanly with CRLF and preserves boundaries'
   assert.equal(moveSourceLines('Only\nLine', 6, 6, 1), null);
 });
 
+test('deleteSourceLines removes current or selected lines while preserving CRLF and trailing newlines', () => {
+  assert.deepEqual(deleteSourceLines('First\nSecond\nThird', 1, 1), { value: 'Second\nThird', start: 0, end: 0 });
+  assert.deepEqual(deleteSourceLines('First\nSecond\nThird', 8, 8), { value: 'First\nThird', start: 6, end: 6 });
+  assert.deepEqual(deleteSourceLines('First\nSecond\nThird', 14, 14), { value: 'First\nSecond', start: 6, end: 6 });
+  assert.deepEqual(deleteSourceLines('First\nSecond\n', 8, 8), { value: 'First\n', start: 0, end: 0 });
+  assert.deepEqual(deleteSourceLines('One\r\nTwo\r\nThree\r\n', 0, 8), { value: 'Three\r\n', start: 0, end: 0 });
+  assert.deepEqual(deleteSourceLines('Only', 2, 2), { value: '', start: 0, end: 0 });
+  assert.equal(deleteSourceLines('', 0, 0), null);
+});
+
 test('shortcutKey prioritizes VK_A-VK_Z and flags mismatched Ctrl letter events', () => {
   assert.equal(shortcutKey({ key: 'd', keyCode: 73 }), 'i');
   assert.equal(shortcutKey({ key: 'i', keyCode: 68 }), 'd');
@@ -127,14 +147,22 @@ test('shortcutKey prioritizes VK_A-VK_Z and flags mismatched Ctrl letter events'
   assert.equal(shortcutKey({ key: 'é', keyCode: 90 }), 'z');
   assert.equal(shortcutKey({ key: 'K', keyCode: 66 }), 'b');
   assert.equal(shortcutKey({ key: 'P', keyCode: 0 }), 'p');
-  assert.equal(shortcutKey({ key: '?', keyCode: 191 }), '?');
+  assert.equal(shortcutKey({ key: 'h', keyCode: 191 }), '');
+  assert.equal(shortcutKey({ key: 'f', keyCode: 223 }), '');
+  assert.equal(shortcutKey({ key: 'z', keyCode: 221 }), '');
+  assert.equal(shortcutKey({ key: 'W', keyCode: 186 }), '');
+  assert.equal(shortcutKey({ key: '?', keyCode: 191 }), '');
 
   assert.equal(isMismatchedCtrlLetter({ ctrlKey: true, metaKey: false, altKey: false, key: 'y', keyCode: 67 }), true);
   assert.equal(isMismatchedCtrlLetter({ ctrlKey: false, metaKey: true, altKey: false, key: 'b', keyCode: 65 }), true);
+  assert.equal(isMismatchedCtrlLetter({ ctrlKey: true, metaKey: false, altKey: false, key: 'z', keyCode: 221 }), true);
+  assert.equal(isMismatchedCtrlLetter({ ctrlKey: true, metaKey: false, altKey: false, key: 'h', keyCode: 191 }), true);
+  assert.equal(isMismatchedCtrlLetter({ ctrlKey: true, metaKey: false, altKey: false, key: 'f', keyCode: 223 }), true);
   assert.equal(isMismatchedCtrlLetter({ ctrlKey: true, metaKey: false, altKey: false, key: 'C', keyCode: 67 }), false);
   assert.equal(isMismatchedCtrlLetter({ ctrlKey: false, metaKey: false, altKey: false, key: 'd', keyCode: 73 }), false);
   assert.equal(isMismatchedCtrlLetter({ ctrlKey: true, metaKey: false, altKey: true, key: 'é', keyCode: 50 }), false);
   assert.equal(isMismatchedCtrlLetter({ ctrlKey: true, metaKey: false, altKey: false, key: '!', keyCode: 223 }), false);
+  assert.equal(isMismatchedCtrlLetter({ ctrlKey: true, metaKey: false, altKey: false, getModifierState: name => name === 'AltGraph', key: 'z', keyCode: 221 }), false);
 });
 
 test('variable-length fences wrap inner backticks safely and inspect code state accurately', () => {
@@ -172,4 +200,104 @@ test('variable-length fences wrap inner backticks safely and inspect code state 
   const afterFenceState = inspectMarkdownFormatting(doc, doc.indexOf('Real Heading'), doc.indexOf('Real Heading'));
   assert.equal(afterFenceState.code, false);
   assert.equal(afterFenceState.heading, '1');
+});
+
+test('layout-safe punctuation helpers handle QWERTY, AZERTY, and BEPO azerty-ctrl without collisions', () => {
+  assert.equal(isTurnIntoShortcut({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, key: '/', code: 'Slash', keyCode: 191 }), true);
+  assert.equal(isTurnIntoShortcut({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: true, key: '?', code: 'Slash', keyCode: 191 }), true);
+  assert.equal(isTurnIntoShortcut({ ctrlKey: false, metaKey: true, altKey: false, shiftKey: false, key: '/', code: 'NumpadDivide', keyCode: 111 }), true);
+  assert.equal(isTurnIntoShortcut({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, key: ':', code: 'Period', keyCode: 191 }), true);
+  assert.equal(isTurnIntoShortcut({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: true, key: '/', code: 'Period', keyCode: 191 }), true);
+  assert.equal(isTurnIntoShortcut({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, key: 'h', code: 'Period', keyCode: 191 }), true);
+  assert.equal(isTurnIntoShortcut({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: true, key: 'H', code: 'Period', keyCode: 191 }), true);
+  assert.equal(isTurnIntoShortcut({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: true, key: '/', code: 'Digit7', keyCode: 55 }), true);
+  assert.equal(isTurnIntoShortcut({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, key: '!', code: 'Slash', keyCode: 223 }), false);
+  assert.equal(isTurnIntoShortcut({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, key: 'f', code: 'Slash', keyCode: 223 }), false);
+  assert.equal(isTurnIntoShortcut({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, key: '/', code: 'Digit9', keyCode: 57 }), false);
+  assert.equal(isTurnIntoShortcut({ ctrlKey: true, metaKey: false, altKey: true, shiftKey: false, key: '/', code: 'Slash', keyCode: 191 }), false);
+
+  assert.equal(isSettingsShortcut({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, key: ',', code: 'Comma', keyCode: 188 }), true);
+  assert.equal(isSettingsShortcut({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, key: ',', code: 'KeyM', keyCode: 188 }), true);
+  assert.equal(isSettingsShortcut({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, key: 'q', code: 'KeyM', keyCode: 188 }), true);
+  assert.equal(isSettingsShortcut({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, key: ',', code: 'KeyG', keyCode: 71 }), false);
+  assert.equal(isSettingsShortcut({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: true, key: 'Q', code: 'KeyM', keyCode: 188 }), false);
+
+  assert.equal(isAddPropertyShortcut({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, key: ';', code: 'Semicolon', keyCode: 186 }), true);
+  assert.equal(isAddPropertyShortcut({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, key: ';', code: 'Comma', keyCode: 190 }), true);
+  assert.equal(isAddPropertyShortcut({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, key: 'g', code: 'Comma', keyCode: 190 }), true);
+  assert.equal(isAddPropertyShortcut({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, key: '.', code: 'Period', keyCode: 190 }), false);
+  assert.equal(isAddPropertyShortcut({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, key: '$', code: 'BracketRight', keyCode: 186 }), false);
+  assert.equal(isAddPropertyShortcut({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, key: 'w', code: 'BracketRight', keyCode: 186 }), false);
+});
+
+test('isPlainPasteShortcut matches Ctrl+Shift+V (layout-safe) and Ctrl+Shift+Insert only', () => {
+  assert.equal(isPlainPasteShortcut({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: true, key: 'V', keyCode: 86 }), true);
+  assert.equal(isPlainPasteShortcut({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: true, key: '!', keyCode: 86 }), true);
+  assert.equal(isPlainPasteShortcut({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: true, key: 'Insert', keyCode: 45 }), true);
+  assert.equal(isPlainPasteShortcut({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, key: 'v', keyCode: 86 }), false);
+  assert.equal(isPlainPasteShortcut({ ctrlKey: false, metaKey: false, altKey: false, shiftKey: true, key: 'Insert', keyCode: 45 }), false);
+  assert.equal(isPlainPasteShortcut({ ctrlKey: true, metaKey: false, altKey: true, shiftKey: true, key: 'V', keyCode: 86 }), false);
+});
+
+test('regex search and replacement expand captures, anchors, multiline, escapes, and reject invalid patterns', () => {
+  const compiled = compileSearchPattern('([', { regex: true });
+  assert.equal(compiled.pattern, null);
+  assert.ok(compiled.error);
+  assert.deepEqual(findTextMatches('abc', '([', false, { regex: true }), []);
+
+  const text = 'item-10\nitem-205\nother';
+  const { matches } = findDetailedMatches(text, '^(item)-(\\d+)$', { regex: true });
+  assert.equal(matches.length, 2);
+  assert.equal(matches[0].matchText, 'item-10');
+  assert.deepEqual(matches[0].groups, ['item', '10']);
+  assert.equal(expandRegexReplacement('[$2:$1] $& $$ \\t\\n', matches[0], '\n'), '[10:item] item-10 $ \t\n');
+
+  // Zero-length patterns must not hang or emit empty matches.
+  assert.deepEqual(findTextMatches('ab', '.*', false, { regex: true }), [{ from: 0, to: 2 }]);
+  assert.deepEqual(findTextMatches('ab', '^', false, { regex: true }), []);
+
+  const named = findDetailedMatches('foo=42', '(?<k>\\w+)=(?<v>\\d+)', { regex: true }).matches[0];
+  assert.equal(expandRegexReplacement('$<v> -> $<k>', named), '42 -> foo');
+});
+
+test('formatMarkdownSelection, clear, and inspectMarkdownFormatting support <u>underline</u>', () => {
+  const wrapped = formatMarkdownSelection('Hello world', 6, 11, 'underline');
+  assert.equal(wrapped.insert, '<u>world</u>');
+  const full = 'Hello <u>world</u>';
+  assert.equal(inspectMarkdownFormatting(full, 9, 14).underline, true);
+  assert.equal(formatMarkdownSelection(full, 6, 18, 'underline').insert, 'world');
+  assert.equal(formatMarkdownSelection(full, 9, 14, 'underline').insert, 'world');
+  assert.equal(formatMarkdownSelection(full, 0, full.length, 'clear').insert, 'Hello world');
+});
+
+test('duplicateSourceLines duplicates single or multi-line selections while preserving CRLF and trailing newlines', () => {
+  const single = duplicateSourceLines('Alpha\nBeta\nGamma', 7, 7);
+  assert.equal(single.value, 'Alpha\nBeta\nBeta\nGamma');
+  assert.equal(single.start, 11);
+
+  const eofNoNl = duplicateSourceLines('First\r\nLast', 8, 11);
+  assert.equal(eofNoNl.value, 'First\r\nLast\r\nLast');
+
+  const multi = duplicateSourceLines('A\nB\nC\n', 0, 3);
+  assert.equal(multi.value, 'A\nB\nA\nB\nC\n');
+});
+
+test('real container enter/extract helpers and typed callout conversions work across callout, quote, toggle, and spoiler', () => {
+  assert.equal(isRealContainerBlock('> [!note]\n> Inside\n'), true);
+  assert.equal(isRealContainerBlock('> Quoted\n'), true);
+  assert.equal(isRealContainerBlock('<details>\n<summary>T</summary>\n\nBody\n\n</details>\n'), true);
+  assert.equal(isRealContainerBlock('||\n\nHidden\n\n||\n'), true);
+  assert.equal(isRealContainerBlock('<div style="text-align: center">\n\nCenter\n\n</div>'), false);
+
+  const inToggle = insertBlockIntoContainer('<details>\n<summary>T</summary>\n\nExisting\n\n</details>', 'New block', true);
+  assert.equal(inToggle.containerRaw, '<details>\n<summary>T</summary>\n\nNew block\n\nExisting\n\n</details>');
+
+  const extracted = extractBlockFromContainer('> [!warning] Alert\n> First\n>\n> Second\n', '> [!warning] Alert\n'.length + 1, -1);
+  assert.equal(extracted.internal, false);
+  assert.equal(extracted.beforeContainer, true);
+  assert.equal(extracted.extractedRaw, 'First');
+  assert.equal(extracted.containerRemainder, '> [!warning] Alert\n> Second');
+
+  assert.equal(convertMarkdownBlock('Plain text\n', 'callout:warning'), '> [!warning]\n> Plain text\n');
+  assert.equal(convertMarkdownBlock('> [!note]- Folded\n> Body\n', 'callout:tip'), '> [!tip]- Folded\n> Body\n');
 });

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-010",
+  "aliases": [],
+  "title": "Prevent Turn Into from deleting blocks during nested list conversion",
+  "description": "BUG - Using Turn Into with a bullet list with sub elements and trying to turn into a different type of list (check, number) deletes the whole blocks, alongside some that weren’t even selected. See example below.\n  ```\n  # Header\n  \n  - Bullet 1\n    - Bullet 2\n  - Bullet 3\n  \n  Paragraph 1\n  \n  ## Header 2\n  \n  Paragraph 2\n  \n  Turn Into with bullet 1 and 2 selected will not only delete them but also everything until the next non-list element, which in this case would be Paragraph 1.\n  ```",
+  "type": "bug",
+  "status": "pending",
+  "priority": 5,
+  "labels": [
+    "quick-win"
+  ],
+  "order": 8000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [],
+  "created_at": "2026-11-29T02:01:16Z",
+  "updated_at": "2026-11-29T02:01:16Z",
+  "closed_at": null
+}

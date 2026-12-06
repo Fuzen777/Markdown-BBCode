@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-024",
+  "aliases": [],
+  "title": "Keep the block selected after clicking its drag handle and pressing Esc",
+  "description": "FIX - Click the drag handle then Esc should leave the user in block selection mode, with the block just interacted with selected.",
+  "type": "improvement",
+  "status": "pending",
+  "priority": 5,
+  "labels": [
+    "quick-win"
+  ],
+  "order": 2500.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "2f50ca88-0b2f-4120-8897-d8b029492785",
+      "author": "Human",
+      "author_type": "human",
+      "body": "Not fully working → If another block is already selected, the focus will not move to the new one.",
+      "created_at": "2026-11-29T07:56:37Z",
+      "updated_at": "2026-11-29T07:56:37Z"
+    }
+  ],
+  "created_at": "2026-11-29T02:01:35Z",
+  "updated_at": "2026-11-29T07:57:07Z",
+  "closed_at": null
+}

@@ -276,8 +276,8 @@ test('slash aliases insert Divider, Toggle and Spoiler Block and placeholder tra
   await editorDom.pressSequentially('/toggle');
   await expect(page.getByRole('menuitem', { name: 'Toggle', exact: true })).toBeVisible();
   await editorDom.press('Enter');
-  await expect(editorDom.locator('[data-callout]')).toHaveCount(1);
-  await expect(editorDom.getByLabel('Callout Folding')).toHaveValue('-');
+  await expect(editorDom.locator('[data-toggle-block]')).toHaveCount(1);
+  await expect(editorDom.getByRole('button', { name: 'Toggle Section', exact: true })).toBeVisible();
 
   await page.evaluate(() => { window.blockEditor.commands.setContent('<p>Alpha</p><p>Beta</p>'); window.blockEditor.commands.focus('start'); });
   await editorDom.press('Alt+ArrowDown');
@@ -345,6 +345,9 @@ test('Visual Shift+Click handles and left-gutter marquee run multi-block move, d
 
   await page.getByRole('button', { name: 'Duplicate Selected', exact: true }).click();
   await expect(page.locator('.tiptap p')).toHaveCount(5);
+  await expect(page.locator('.multi-block-bar')).toBeVisible();
+  await expect(page.locator('.multi-block-count')).toHaveText('2 Blocks');
+  await page.getByRole('button', { name: 'Clear Block Selection', exact: true }).click();
 
   await page.locator('.tiptap p').nth(0).hover();
   await handle.click({ modifiers: ['Shift'] });
@@ -353,12 +356,18 @@ test('Visual Shift+Click handles and left-gutter marquee run multi-block move, d
   await page.getByRole('button', { name: 'Wrap Selected Blocks', exact: true }).click();
   await page.locator('.multi-wrap-menu').getByRole('menuitem', { name: 'Callout', exact: true }).click();
   await expect(page.locator('.tiptap [data-callout-body] p')).toHaveCount(2);
+  await expect(page.locator('.multi-block-bar')).toBeVisible();
+  await expect(page.locator('.multi-block-count')).toHaveText('1 Block');
+  await page.getByRole('button', { name: 'Clear Block Selection', exact: true }).click();
 
   await page.locator('.tiptap p').last().hover();
   await handle.click({ modifiers: ['Shift'] });
   await page.getByRole('button', { name: 'Delete Selected', exact: true }).click();
   await expect(page.locator('.tiptap p', { hasText: 'Second' })).toHaveCount(0);
   await expect(page.locator('.tiptap > p')).toHaveCount(2);
+  await expect(page.locator('.multi-block-bar')).toBeVisible();
+  await expect(page.locator('.multi-block-count')).toHaveText('1 Block');
+  await page.getByRole('button', { name: 'Clear Block Selection', exact: true }).click();
 });
 
 test('divider handle and add button center vertically on horizontal rule', async ({ page }) => {
@@ -395,4 +404,438 @@ test('the drag handle centers on the first line of headings and task items', asy
     await page.locator(selector).hover();
     await expect.poll(async () => Math.abs(await handleCenter() - await textCenter(selector))).toBeLessThan(1.5);
   }
+});
+
+test('Shift+Delete removes the current block or list item and Esc enters block selection navigation', async ({ page }) => {
+  await page.evaluate(() => {
+    window.blockEditor.commands.setContent('<p>Alpha</p><ul><li><p>Item 1</p></li><li><p>Item 2</p></li></ul><p>Omega</p>');
+    window.blockEditor.commands.focus();
+  });
+
+  // Shift+Delete deletes the active list item, then Ctrl+Z restores it.
+  await page.locator('.tiptap li p', { hasText: 'Item 1' }).click();
+  await page.keyboard.press('Shift+Delete');
+  await expect(page.locator('.tiptap li')).toHaveCount(1);
+  await expect(page.locator('.tiptap li p')).toHaveText('Item 2');
+  await page.locator('.tiptap').press('Control+z');
+  await expect(page.locator('.tiptap li')).toHaveCount(2);
+
+  // Esc selects the current block, ArrowUp/ArrowDown navigate blocks, Enter resumes editing, second Esc clears.
+  await page.locator('.tiptap p', { hasText: 'Alpha' }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.multi-block-bar')).toBeVisible();
+  await expect(page.locator('.multi-block-count')).toHaveText('1 Block');
+  await expect(page.locator('.tiptap > p').first()).toHaveClass(/block-multi-selected/);
+
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('.tiptap li').first()).toHaveClass(/block-multi-selected/);
+  await page.keyboard.press('Shift+ArrowDown');
+  await expect(page.locator('.multi-block-count')).toHaveText('2 Blocks');
+
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('.multi-block-count')).toHaveText('1 Block');
+  await expect(page.locator('.tiptap > p').last()).toHaveClass(/block-multi-selected/);
+
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.multi-block-bar')).toBeHidden();
+  await page.keyboard.press('End');
+  await page.keyboard.type('!');
+  await expect(page.locator('.tiptap > p').last()).toHaveText('Omega!');
+
+  // Second Escape clears selection.
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.multi-block-bar')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.multi-block-bar')).toBeHidden();
+});
+
+test('marquee-selected blocks and list items move cleanly with Alt+Up and Alt+Down', async ({ page }) => {
+  await page.evaluate(() => {
+    window.blockEditor.commands.setContent('<ul><li><p>Item 1</p></li><li><p>Item 2</p></li><li><p>Item 3</p></li></ul><p>After</p>');
+  });
+  const hostBox = await page.locator('#host').boundingBox();
+  const item1Box = await page.locator('.tiptap li p').nth(0).boundingBox();
+  const item2Box = await page.locator('.tiptap li p').nth(1).boundingBox();
+
+  await page.mouse.move(hostBox.x + 3, item1Box.y + 4);
+  await page.mouse.down();
+  await page.mouse.move(hostBox.x + 4, item2Box.y + 10, { steps: 6 });
+  await expect(page.locator('.block-marquee')).toBeVisible();
+  await page.mouse.up();
+  await expect(page.locator('.multi-block-count')).toHaveText('2 Blocks');
+
+  // Move selected list items down within the list, then past the following paragraph, then back up.
+  await page.keyboard.press('Alt+ArrowDown');
+  await expect(page.locator('.tiptap li p')).toHaveText(['Item 3', 'Item 1', 'Item 2']);
+  await expect(page.locator('.multi-block-count')).toHaveText('2 Blocks');
+
+  await page.keyboard.press('Alt+ArrowDown');
+  const orderAfterListExit = await page.evaluate(() => window.blockEditor.getJSON().content.map(node => node.type === 'bulletList' ? `ul(${node.content.map(li => li.content[0].content[0].text).join(',')})` : node.content?.[0]?.text));
+  expect(orderAfterListExit).toEqual(['ul(Item 3)', 'After', 'ul(Item 1,Item 2)']);
+  await expect(page.locator('.multi-block-count')).toHaveText('2 Blocks');
+
+  await page.keyboard.press('Alt+ArrowUp');
+  await expect(page.locator('.tiptap li p')).toHaveText(['Item 3', 'Item 1', 'Item 2']);
+  await page.keyboard.press('Alt+ArrowUp');
+  await expect(page.locator('.tiptap li p')).toHaveText(['Item 1', 'Item 2', 'Item 3']);
+
+  // Also check task-list items and nested list items moving with Alt+Up/Down after marquee selection.
+  await page.evaluate(() => {
+    window.blockEditor.commands.setContent('<ul data-type="taskList"><li data-type="taskItem" data-checked="true"><p>Task 1</p></li><li data-type="taskItem" data-checked="false"><p>Task 2</p></li><li data-type="taskItem" data-checked="false"><p>Task 3</p></li></ul>');
+  });
+  const t1Box = await page.locator('.tiptap li p').nth(0).boundingBox();
+  const t2Box = await page.locator('.tiptap li p').nth(1).boundingBox();
+  await page.mouse.move(hostBox.x + 3, t1Box.y + 4);
+  await page.mouse.down();
+  await page.mouse.move(hostBox.x + 4, t2Box.y + 10, { steps: 6 });
+  await page.mouse.up();
+  await expect(page.locator('.multi-block-count')).toHaveText('2 Blocks');
+  await page.keyboard.press('Alt+ArrowDown');
+  await expect(page.locator('.tiptap li p')).toHaveText(['Task 3', 'Task 1', 'Task 2']);
+  await page.keyboard.press('Alt+ArrowUp');
+  await expect(page.locator('.tiptap li p')).toHaveText(['Task 1', 'Task 2', 'Task 3']);
+});
+
+test('moving a heading past checkboxes and lists preserves heading formatting and rejoins split lists', async ({ page }) => {
+  await page.evaluate(() => {
+    window.blockEditor.commands.setContent('<h2>Moved Heading</h2><ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p>Task 1</p></li><li data-type="taskItem" data-checked="true"><p>Task 2</p></li><li data-type="taskItem" data-checked="false"><p>Task 3</p></li></ul>');
+    window.blockEditor.commands.focus();
+  });
+  const shape = () => page.evaluate(() => window.blockEditor.getJSON().content.map(node =>
+    node.type === 'heading' ? `h${node.attrs.level}` : `${node.type}(${node.content?.length || 0})`,
+  ));
+
+  await page.locator('.tiptap h2').click();
+  await page.locator('.tiptap').press('Alt+ArrowDown');
+  expect(await shape()).toEqual(['taskList(1)', 'h2', 'taskList(2)']);
+  await page.locator('.tiptap').press('Alt+ArrowDown');
+  expect(await shape()).toEqual(['taskList(2)', 'h2', 'taskList(1)']);
+  await page.locator('.tiptap').press('Alt+ArrowDown');
+  expect(await shape()).toEqual(['taskList(3)', 'h2']);
+
+  await page.locator('.tiptap').press('Alt+ArrowUp');
+  expect(await shape()).toEqual(['taskList(2)', 'h2', 'taskList(1)']);
+  await page.locator('.tiptap').press('Alt+ArrowUp');
+  expect(await shape()).toEqual(['taskList(1)', 'h2', 'taskList(2)']);
+  await page.locator('.tiptap').press('Alt+ArrowUp');
+  expect(await shape()).toEqual(['h2', 'taskList(3)']);
+
+  // Also test pointer drag onto a bullet list item without turning the heading into a bullet item.
+  await page.evaluate(() => {
+    window.blockEditor.commands.setContent('<h3>Drag Heading</h3><ul><li><p>B1</p></li><li><p>B2</p></li></ul>');
+  });
+  await page.locator('.tiptap h3').hover();
+  const handle = page.getByRole('button', { name: 'Block Actions And Drag Handle', exact: true });
+  const handleBox = await handle.boundingBox();
+  const b2Box = await page.locator('.tiptap li p', { hasText: 'B2' }).boundingBox();
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b2Box.x + 60, b2Box.y + b2Box.height - 2, { steps: 6 });
+  await expect(page.locator('.block-drop-indicator')).toBeVisible();
+  await expect(page.locator('.block-drop-indicator.nested-drop')).toHaveCount(0);
+  await page.mouse.up();
+  expect(await shape()).toEqual(['bulletList(2)', 'h3']);
+});
+
+test('list markers convert only the current item and Tab restores continuous numbering', async ({ page }) => {
+  const types = ['orderedList', 'bulletList', 'taskList'];
+  const markers = { orderedList: '1. ', bulletList: '- ', taskList: '[x] ' };
+  const editor = page.locator('.tiptap');
+  for (const original of types) {
+    for (const target of types.filter(type => type !== original)) {
+      await page.evaluate(original => {
+        const paragraph = text => ({ type: 'paragraph', content: [{ type: 'text', text }] });
+        const child = { type: 'bulletList', content: [{ type: 'listItem', content: [paragraph('Child')] }] };
+        const items = ['Alpha', 'Beta', 'Gamma'].map(text => ({
+          type: original === 'taskList' ? 'taskItem' : 'listItem',
+          content: text === 'Beta' ? [paragraph(text), child] : [paragraph(text)],
+        }));
+        window.blockEditor.commands.setContent({ type: 'doc', content: [{ type: original, content: items }] });
+      }, original);
+      await editor.getByText('Beta', { exact: true }).click();
+      await page.keyboard.press('Home');
+      await page.keyboard.type(markers[target]);
+      const lists = await page.evaluate(() => window.blockEditor.getJSON().content.filter(node => node.type !== 'paragraph'));
+      expect(lists.map(list => list.type)).toEqual([original, target, original]);
+      expect(lists.map(list => list.content.length)).toEqual([1, 1, 1]);
+      expect(lists[1].content[0].content[0].content[0].text).toBe('Beta');
+      expect(lists[1].content[0].content[1].content[0].content[0].content[0].text).toBe('Child');
+      if (target === 'taskList') expect(lists[1].content[0].attrs.checked).toBe(true);
+      if (original === 'orderedList') expect(lists[2].attrs.start).toBe(1);
+      if (original === 'orderedList' && target === 'taskList') {
+        await page.keyboard.press('Tab');
+        await expect(editor.locator(':scope > ol')).toHaveCount(1);
+        await expect(editor.locator(':scope > ol > li')).toHaveCount(2);
+        await expect(editor.locator(':scope > ol > li').first().locator('ul[data-type="taskList"]')).toContainText('Beta');
+        await expect(editor.locator(':scope > ol > li').last()).toHaveText('Gamma');
+        await page.keyboard.press('Control+z');
+        await expect(editor.locator(':scope > ol')).toHaveCount(2);
+      }
+    }
+  }
+});
+
+test('nested first, middle and last list items convert independently through typing and menus', async ({ page }) => {
+  const editor = page.locator('.tiptap');
+  for (const [index, action] of ['[] ', '[ ] ', '/checkbox', 'Turn Into', 'shortcut'].entries()) {
+    const position = index % 3;
+    await page.evaluate(() => {
+      window.blockEditor.commands.setContent('<ol start="4"><li><p>Parent</p><ul><li><p>A</p></li><li><p>B</p></li><li><p>C</p></li></ul></li><li><p>Sibling</p></li></ol>');
+    });
+    const text = ['A', 'B', 'C'][position];
+    await editor.getByText(text, { exact: true }).click();
+    await page.keyboard.press('Home');
+    if (action === 'Turn Into') {
+      await page.keyboard.press('Control+/');
+      await page.getByRole('menuitem', { name: 'Task List', exact: true }).click();
+    } else if (action === 'shortcut') {
+      await page.keyboard.press('Control+Shift+9');
+    } else {
+      await page.keyboard.type(action);
+      if (action.startsWith('/')) await page.getByRole('menuitem', { name: 'Task List', exact: true }).click();
+    }
+    const parent = editor.locator(':scope > ol > li').first();
+    await expect(parent.locator(':scope > ul[data-type="taskList"] > li p')).toHaveText(text);
+    await expect(parent.locator(':scope > ul:not([data-type]) > li')).toHaveCount(2);
+    await expect(editor.locator(':scope > ol')).toHaveAttribute('start', '4');
+    await page.keyboard.press('Control+z');
+    await expect(parent.locator(':scope > ul:not([data-type]) > li')).toHaveCount(3);
+  }
+});
+
+test('typing markdown heading markers inside bullet, ordered, or task list items converts to a heading cleanly', async ({ page }) => {
+  await page.evaluate(() => {
+    window.blockEditor.commands.setContent('<ul><li><p></p></li><li><p>Keep bullet</p></li></ul><ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p>Task title</p></li></ul><ol><li><p></p></li></ol>');
+    window.blockEditor.commands.focus();
+  });
+
+  await page.locator('.tiptap ul:not([data-type="taskList"]) li p').first().click();
+  await page.locator('.tiptap').pressSequentially('## Bullet Header');
+  await expect(page.locator('.tiptap > h2')).toHaveText('Bullet Header');
+  await expect(page.locator('.tiptap > ul:not([data-type="taskList"]) li')).toHaveCount(1);
+
+  await page.locator('.tiptap ul[data-type="taskList"] li p').click();
+  await page.locator('.tiptap').press('Home');
+  await page.locator('.tiptap').pressSequentially('### ');
+  await expect(page.locator('.tiptap > h3')).toHaveText('Task title');
+
+  await page.locator('.tiptap ol li p').click();
+  await page.locator('.tiptap').pressSequentially('# Ordered Header');
+  await expect(page.locator('.tiptap > h1')).toHaveText('Ordered Header');
+});
+
+test('Ctrl+/ opens the Turn Into menu and block selection highlight adds clear padding without hugging gutter controls', async ({ page }) => {
+  await page.evaluate(() => {
+    window.blockEditor.commands.setContent('<p>First paragraph line</p><ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p>Checkbox item</p></li></ul><ul><li><p>Bullet item</p></li></ul>');
+    window.blockEditor.commands.focus();
+  });
+
+  await page.locator('.tiptap > p').first().click();
+  await page.keyboard.press('Control+/');
+  await expect(page.locator('.block-menu')).toBeVisible();
+  await page.getByRole('menuitem', { name: 'Heading 2', exact: true }).click();
+  await expect(page.locator('.tiptap h2')).toHaveText('First paragraph line');
+
+  // Esc block selection padding & gutter clearance checks across paragraph, taskItem, and bullet listItem.
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.multi-block-bar')).toBeVisible();
+  const checkPaddingAndClearance = async selector => page.evaluate(sel => {
+    const el = document.querySelector(sel);
+    const controls = document.querySelector('.block-controls');
+    const elRect = el.getBoundingClientRect();
+    const ctrlRect = controls.getBoundingClientRect();
+    const afterStyle = getComputedStyle(el, '::after');
+    const leftExpand = Math.abs(parseFloat(afterStyle.left));
+    const rightExpand = Math.abs(parseFloat(afterStyle.right));
+    const topExpand = Math.abs(parseFloat(afterStyle.top));
+    const bottomExpand = Math.abs(parseFloat(afterStyle.bottom));
+    return {
+      leftExpand,
+      rightExpand,
+      topExpand,
+      bottomExpand,
+      clearOfControls: (elRect.left - leftExpand) > ctrlRect.right + 2,
+    };
+  }, selector);
+
+  const h2Metrics = await checkPaddingAndClearance('.tiptap h2.block-multi-selected');
+  expect(h2Metrics.leftExpand).toBeGreaterThanOrEqual(8);
+  expect(h2Metrics.rightExpand).toBeGreaterThanOrEqual(8);
+  expect(Math.abs(h2Metrics.topExpand - h2Metrics.bottomExpand)).toBeLessThanOrEqual(1);
+  expect(h2Metrics.clearOfControls).toBe(true);
+
+  await page.keyboard.press('ArrowDown');
+  const taskMetrics = await checkPaddingAndClearance('.tiptap ul[data-type="taskList"] li.block-multi-selected');
+  expect(taskMetrics.leftExpand).toBeGreaterThanOrEqual(8);
+  expect(taskMetrics.rightExpand).toBeGreaterThanOrEqual(8);
+  expect(taskMetrics.clearOfControls).toBe(true);
+  await page.screenshot({ path: 'test-results/block-selection-padding.png' });
+
+  await page.keyboard.press('ArrowDown');
+  const bulletMetrics = await checkPaddingAndClearance('.tiptap ul:not([data-type="taskList"]) li.block-multi-selected');
+  expect(bulletMetrics.leftExpand).toBeGreaterThanOrEqual(20);
+  expect(bulletMetrics.clearOfControls).toBe(true);
+});
+
+test('Insert and Turn Into filter options, universal start conversions work on headings/lists, and selection persists on actions', async ({ page }) => {
+  await page.evaluate(() => {
+    window.blockEditor.commands.setContent('<h2>Title Line</h2><ul><li><p>List Alpha</p></li></ul><p>Body One</p><p>Body Two</p>');
+    window.blockEditor.commands.focus();
+  });
+
+  // Type-to-filter in Turn Into menu.
+  await page.locator('.tiptap p', { hasText: 'Body One' }).click();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+/');
+  const filterInput = page.locator('.block-menu-filter');
+  await expect(filterInput).toBeFocused();
+  await filterInput.fill('zzz-nope');
+  await expect(page.locator('.block-menu-empty')).toBeVisible();
+  await filterInput.fill('Heading 3');
+  await filterInput.press('Enter');
+  await expect(page.locator('.tiptap h3')).toHaveText('Body One');
+  // Turn Into while in selection mode stays in selection mode.
+  await expect(page.locator('.multi-block-bar')).toBeVisible();
+
+  // Ctrl+D in selection mode duplicates and keeps selection mode; Shift+Delete deletes and keeps selection mode.
+  await page.keyboard.press('Control+d');
+  await expect(page.locator('.tiptap h3')).toHaveCount(2);
+  await expect(page.locator('.multi-block-bar')).toBeVisible();
+  await page.keyboard.press('Shift+Delete');
+  await expect(page.locator('.tiptap h3')).toHaveCount(1);
+  await expect(page.locator('.multi-block-bar')).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // Universal start conversions: heading -> bullet list -> task list -> quote -> toggle -> Backspace unwrap.
+  await page.locator('.tiptap h2', { hasText: 'Title Line' }).click();
+  await page.keyboard.press('Home');
+  await page.keyboard.type('- ');
+  await expect(page.locator('.tiptap ul li p', { hasText: 'Title Line' })).toHaveCount(1);
+  await page.keyboard.type('" ');
+  await expect(page.locator('.tiptap blockquote p', { hasText: 'Title Line' })).toHaveCount(1);
+  await page.keyboard.press('Home');
+  await page.keyboard.type('> ');
+  await expect(page.locator('.tiptap [data-toggle-block] .toggle-summary', { hasText: 'Title Line' })).toHaveCount(1);
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Backspace');
+  await expect(page.locator('.tiptap [data-toggle-block]')).toHaveCount(0);
+  await expect(page.locator('.tiptap p', { hasText: 'Title Line' })).toHaveCount(1);
+});
+
+test('multi-block Turn Into preserves scrollTop, slash searchbar filters inline, and Ctrl+Z preserves block selection', async ({ page }) => {
+  await page.evaluate(() => {
+    const paras = Array.from({ length: 28 }, (_, i) => `<p>Paragraph ${i + 1}</p>`).join('');
+    window.blockEditor.commands.setContent(paras);
+  });
+
+  const targetP = page.locator('.tiptap p', { hasText: 'Paragraph 24' });
+  await targetP.scrollIntoViewIfNeeded();
+  await page.evaluate(() => { document.querySelector('#host').scrollTop = 900; });
+  const scrollBefore = await page.evaluate(() => document.querySelector('#host').scrollTop);
+  expect(scrollBefore).toBeGreaterThan(200);
+
+  await targetP.click();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Shift+ArrowDown');
+  await expect(page.locator('.multi-block-count')).toHaveText('2 Blocks');
+  await page.keyboard.press('Control+/');
+  const filterInput = page.locator('.block-menu .block-menu-filter');
+  await expect(filterInput).toBeFocused();
+  await filterInput.fill('Heading 2');
+  await filterInput.press('Enter');
+
+  await expect(page.locator('.tiptap h2')).toHaveCount(2);
+  await expect(page.locator('.tiptap h2').nth(0)).toHaveText('Paragraph 24');
+  await expect(page.locator('.tiptap h2').nth(1)).toHaveText('Paragraph 25');
+  const scrollAfter = await page.evaluate(() => document.querySelector('#host').scrollTop);
+  expect(Math.abs(scrollAfter - scrollBefore)).toBeLessThan(80);
+  await expect(page.locator('.multi-block-bar')).toBeVisible();
+
+  // Ctrl+Z undoing a block selection action stays in block selection mode.
+  await page.keyboard.press('Control+z');
+  await expect(page.locator('.tiptap h2')).toHaveCount(0);
+  await expect(page.locator('.multi-block-bar')).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // Slash menu displays synced searchbar inside .block-menu and filters without stealing editor typing.
+  await page.evaluate(() => { window.blockEditor.commands.setContent('<p></p>'); window.blockEditor.commands.focus('start'); });
+  await page.locator('.tiptap').pressSequentially('/quote');
+  await expect(page.locator('.block-menu .block-menu-filter')).toHaveValue('quote');
+  await expect(page.locator('.block-menu [role="menuitem"]:visible')).toHaveCount(2);
+  await expect(page.getByRole('menuitem', { name: 'Quote', exact: true })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Callout: Quote', exact: true })).toBeVisible();
+  await page.locator('.tiptap').press('Enter');
+  await expect(page.locator('.tiptap blockquote')).toHaveCount(1);
+});
+
+test('Alt+Up/Down steps into and out of all real containers while Shift+Alt skips containers', async ({ page }) => {
+  await page.evaluate(() => {
+    window.blockEditor.commands.setContent([
+      '<p>Mover</p>',
+      '<aside data-callout="note"><div data-callout-body><p>Inside Callout</p></div></aside>',
+      '<details><summary>Folded Toggle</summary><p>Inside Toggle</p></details>',
+      '<blockquote><p>Inside Quote</p></blockquote>',
+      '<div data-spoiler-block="true"><p>Inside Spoiler</p></div>',
+    ].join(''));
+  });
+
+  // Alt+Down on Mover steps into Callout at start.
+  await page.locator('.tiptap > p', { hasText: 'Mover' }).click();
+  await page.keyboard.press('Alt+ArrowDown');
+  await expect(page.locator('[data-callout-body] p')).toHaveCount(2);
+  await expect(page.locator('[data-callout-body] p').first()).toHaveText('Mover');
+
+  // Alt+Down again reorders inside Callout, then steps out after Callout.
+  await page.keyboard.press('Alt+ArrowDown');
+  await expect(page.locator('[data-callout-body] p').last()).toHaveText('Mover');
+  await page.keyboard.press('Alt+ArrowDown');
+  await expect(page.locator('[data-callout-body] p')).toHaveCount(1);
+
+  // Alt+Down enters collapsed Toggle and auto-expands it.
+  await expect(page.locator('[data-toggle-block]')).toHaveAttribute('data-open', 'false');
+  await page.keyboard.press('Alt+ArrowDown');
+  await expect(page.locator('[data-toggle-block]')).toHaveAttribute('data-open', 'true');
+  await expect(page.locator('[data-toggle-block] p').first()).toHaveText('Mover');
+
+  // Shift+Alt+Down skips past Quote without entering it when placed above Quote.
+  await page.keyboard.press('Alt+ArrowDown');
+  await page.keyboard.press('Alt+ArrowDown');
+  await expect(page.locator('.tiptap blockquote p')).toHaveCount(1);
+  await page.keyboard.press('Shift+Alt+ArrowDown');
+  await expect(page.locator('.tiptap blockquote p')).toHaveCount(1);
+  await expect(page.locator('.tiptap [data-spoiler-block] p')).toHaveCount(1);
+  const blockTags = await page.evaluate(() => [...document.querySelector('.tiptap').children].map(el => el.tagName));
+  expect(blockTags.indexOf('BLOCKQUOTE')).toBeLessThan(blockTags.indexOf('P'));
+});
+
+test('handle click plus Esc enters block selection and Callout submenu/filtering work', async ({ page }) => {
+  await page.evaluate(() => {
+    window.blockEditor.commands.setContent('<p>Alpha</p><p>Beta</p>');
+  });
+  await page.locator('.tiptap p', { hasText: 'Alpha' }).hover();
+  await page.getByRole('button', { name: 'Block Actions And Drag Handle', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.multi-block-bar')).toBeVisible();
+  await expect(page.locator('.multi-block-count')).toHaveText('1 Block');
+  await expect(page.locator('.tiptap > p').first()).toHaveClass(/block-multi-selected/);
+  await page.keyboard.press('Escape');
+
+  // Unfiltered menu opens Callout submenu on hover; filtering promotes Callout: Warning directly.
+  await openBlockMenu(page, 0);
+  const calloutItem = page.locator('.block-menu').getByRole('menuitem', { name: 'Callout', exact: true });
+  await expect(calloutItem.locator('.block-menu-submenu-caret')).toBeVisible();
+  await calloutItem.hover();
+  const submenu = page.locator('.callout-submenu');
+  await expect(submenu).toBeVisible();
+  await submenu.getByRole('menuitem', { name: 'Tip', exact: true }).click();
+  await expect(page.locator('.tiptap [data-callout="tip"]')).toHaveCount(1);
+
+  await openBlockMenu(page, 1);
+  const filter = page.locator('.block-menu .block-menu-filter');
+  await filter.fill('warn');
+  await expect(page.locator('.callout-submenu')).toHaveCount(0);
+  const promoWarn = page.locator('.block-menu').getByRole('menuitem', { name: 'Callout: Warning', exact: true });
+  await expect(promoWarn).toBeVisible();
+  await promoWarn.click();
+  await expect(page.locator('.tiptap [data-callout="warning"]')).toHaveCount(1);
 });

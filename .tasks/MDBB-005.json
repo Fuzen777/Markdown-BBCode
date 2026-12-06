@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-005",
+  "aliases": [],
+  "title": "Add syntax highlighting to code blocks",
+  "description": "FEAT - Syntax highlight for Code blocks.",
+  "type": "feature",
+  "status": "pending",
+  "priority": 5,
+  "labels": [
+    "quick-win"
+  ],
+  "order": 3000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "e3f5b81a-46c5-4d39-9526-67c961b7d616",
+      "author": "Human",
+      "author_type": "human",
+      "body": "We’ll want the usual ones, but also include BBCode.",
+      "created_at": "2026-11-29T08:45:37Z",
+      "updated_at": "2026-11-29T08:45:37Z"
+    }
+  ],
+  "created_at": "2026-11-29T02:01:10Z",
+  "updated_at": "2026-11-29T08:45:37Z",
+  "closed_at": null
+}

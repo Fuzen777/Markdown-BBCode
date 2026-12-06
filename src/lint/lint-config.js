@@ -4,12 +4,13 @@
 export const APP_LINT_CONFIG = Object.freeze({
   default: true,
   MD013: false,
+  MD022: { lines_above: 1, lines_below: -1 },
   MD041: false,
   MD028: false,
   MD024: { siblings_only: true },
   MD025: { front_matter_title: '' },
   // `div` and `span` are what the editor itself writes for Center and Color.
-  MD033: { allowed_elements: ['div', 'span', 'center', 'details', 'summary', 'br', 'sup', 'sub', 'u', 'kbd', 'mark'] },
+  MD033: { allowed_elements: ['div', 'span', 'center', 'details', 'summary', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'br', 'sup', 'sub', 'u', 'kbd', 'mark'] },
 });
 
 export const LINT_DEBOUNCE_MS = 400;
@@ -100,6 +101,7 @@ export function normalizeLintSettings(value) {
   return {
     enabled: source.enabled === true,
     markers: source.markers !== false,
+    autoFixMD009: source.autoFixMD009 !== false,
     bbcodeScope: normalizeBBCodeScope(source),
     preset: normalizeLintPreset(source.preset),
     rules: normalizeRuleOverrides(source.rules),
@@ -150,16 +152,45 @@ export function mergeLintConfig(presetConfig, rules = {}) {
 // and the `__mdbbcode` flag (resolved in the worker, see mdbbcode-rules.js) makes MD041 accept an
 // H1 inside those wrappers.
 export const FILE_TYPE_RULE_NOTES = Object.freeze({
+  MD022: 'In .mdbbcode files, tight heading-to-body spacing (lines_below: -1) is allowed',
   MD033: 'Always off for .mdbbcode files',
   MD041: 'In .mdbbcode files, an H1 inside centered or colored wrappers counts',
 });
+
+const MD022_NAMES = ['MD022', 'BLANKS-AROUND-HEADINGS'];
+const MD022_TAGS = ['HEADINGS'];
+
+function md022OverrideFor(config) {
+  let effective = config?.default ?? true;
+  for (const [key, entry] of Object.entries(config || {})) {
+    const upper = key.toUpperCase();
+    if (MD022_NAMES.includes(upper) || MD022_TAGS.includes(upper)) effective = entry;
+  }
+  if (effective === false || (effective && typeof effective === 'object' && effective.enabled === false)) return null;
+  if (effective && typeof effective === 'object') return { lines_above: 1, ...effective, lines_below: -1 };
+  if (effective === 'error' || effective === 'warning') return { lines_above: 1, severity: effective, lines_below: -1 };
+  return { lines_above: 1, lines_below: -1 };
+}
 
 export function isMdbbcodePath(path) {
   return /\.mdbbcode$/i.test(String(path || '').replace(/^\\\\\?\\/, ''));
 }
 
 export function withFileTypeOverrides(config, path) {
-  return isMdbbcodePath(path) ? { ...mergeLintConfig(config, { MD033: false }), __mdbbcode: true } : config;
+  if (!isMdbbcodePath(path)) return config;
+  const overrides = { MD033: false };
+  const md022 = md022OverrideFor(config);
+  if (md022) overrides.MD022 = md022;
+  return { ...mergeLintConfig(config, overrides), __mdbbcode: true };
+}
+
+export function withDisabledRules(config, disabledCodes = []) {
+  const overrides = {};
+  for (const item of Array.isArray(disabledCodes) ? disabledCodes : []) {
+    const code = typeof item === 'string' ? item.trim().toUpperCase() : '';
+    if (RULE_ID.test(code)) overrides[code] = false;
+  }
+  return Object.keys(overrides).length ? mergeLintConfig(config, overrides) : config;
 }
 
 // Rules configured as "error" (or { severity: "error" }) report as errors; everything else is a warning.

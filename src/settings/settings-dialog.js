@@ -3,6 +3,7 @@
 import { setButtonIcon } from '../icons.js';
 import { DISMISSABLE_PROMPTS } from '../prompts.js';
 import { LINT_PRESETS, LINT_DEBOUNCE_RANGE, LINT_LARGE_FILE_RANGE, BBCODE_SCOPES, FILE_TYPE_RULE_NOTES, clampInteger, mergeLintConfig } from '../lint/lint-config.js';
+import { LINK_DEPTH_RANGE, LINK_UP_RANGE } from '../file-link-index.js';
 import {
   LINT_CATEGORIES, buildRuleCatalog, ruleMatchesSearch, resolveRuleState, overrideForState, withOverride,
   optionInputValue, parseOptionInput, withOption,
@@ -136,6 +137,9 @@ export class SettingsDialog {
   // ==> Section 2 - General Page <==
   renderGeneral() {
     const state = this.host.getState();
+    const linkSearch = state.linkSearch || { maxDepth: 5, maxUp: 1 };
+    const depthField = this.numberField('Subfolder Depth', 'levels', linkSearch.maxDepth, LINK_DEPTH_RANGE, maxDepth => this.host.setLinkSearch({ maxDepth }), 1);
+    const upField = this.numberField('Parent Folders Up', 'folders', linkSearch.maxUp, LINK_UP_RANGE, maxUp => this.host.setLinkSearch({ maxUp }), 1);
     this.content.replaceChildren(
       element('h3', { text: 'General' }),
       settingRow('Theme', segmented('Theme', [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']], state.theme, value => this.host.setTheme(value)), 'Auto follows Windows.'),
@@ -143,6 +147,11 @@ export class SettingsDialog {
       settingRow('Editor Width', segmented('Editor Width', [['page', 'Page'], ['full', 'Full']], state.viewportWidth, value => this.host.setViewportWidth(value)), 'Page caps content at 800 px.'),
       settingRow('Document Outline', segmented('Document Outline', [['off', 'Off'], ['floating', 'Float'], ['docked', 'Dock']], state.outlineMode, value => this.host.setOutlineMode(value))),
       settingRow('Properties Panel', segmented('Properties Panel', [['remember', 'Remember'], ['expanded', 'Expanded'], ['collapsed', 'Collapsed']], state.propertiesPanel, value => this.host.setPropertiesPanel(value)), 'How the front matter panel opens in Visual and Hybrid.'),
+      settingRow('Tab Close Button', segmented('Tab Close Button', [['hover', 'On Hover'], ['off', 'Off']], state.tabCloseButton || 'hover', value => this.host.setTabCloseButton(value)), 'Close tabs with the X button on hover, middle-click, Ctrl+W, or right-click.'),
+      settingRow('Ligatures', segmented('Ligatures', [['off', 'Off'], ['replace', 'Replace'], ['aesthetic', 'Aesthetic']], state.ligatures || 'aesthetic', value => this.host.setLigatures(value)), 'Render or replace sequences like ->, ---, and != (Aesthetic keeps raw Markdown; Replace converts as you type with Backspace revert).'),
+      element('div', { className: 'settings-section-header' }, [element('h3', { text: 'File Linking (@ / [[)' })]),
+      settingRow('Subfolder Depth', depthField, 'Maximum subfolders below the workspace root to index (0–12).'),
+      settingRow('Parent Folders Up', upField, 'Parent folders above the current file or unlocked root to include (0–6). Ignored when locked.'),
     );
   }
 
@@ -159,8 +168,8 @@ export class SettingsDialog {
     }
   }
 
-  numberField(label, unit, value, range, onCommit) {
-    const input = element('input', { type: 'number', min: range.min, max: range.max, step: 50, value: String(value), 'aria-label': label, className: 'settings-number' });
+  numberField(label, unit, value, range, onCommit, step = 50) {
+    const input = element('input', { type: 'number', min: range.min, max: range.max, step, value: String(value), 'aria-label': label, className: 'settings-number' });
     input.onchange = () => {
       const next = clampInteger(input.value, range, value);
       input.value = String(next);
@@ -209,6 +218,7 @@ export class SettingsDialog {
         element('span', { className: 'settings-hint', text: 'Checks the open document with markdownlint in the background.' }),
       ])]),
       this.markersCheck(lint),
+      this.trailingSpacesCheck(lint),
       this.bbcodeCheck(lint),
       settingRow('Lint Delay', this.debounceField, 'Wait after the last keystroke, 150 to 2000 ms.'),
       settingRow('Large File Threshold', this.largeFileField, 'Larger documents lint only on demand, 50 to 5000 KB.'),
@@ -231,6 +241,13 @@ export class SettingsDialog {
     ])]);
   }
 
+  trailingSpacesCheck(lint) {
+    this.trailingSpacesInput = element('input', { type: 'checkbox', checked: lint.autoFixMD009 });
+    this.trailingSpacesInput.onchange = () => this.host.updateLint({ autoFixMD009: this.trailingSpacesInput.checked });
+    return element('label', { className: 'settings-check' }, [this.trailingSpacesInput,
+      element('span', { className: 'settings-label', text: 'Fix Trailing Spaces When Leaving a Block (MD009)' })]);
+  }
+
   bbcodeCheck(lint) {
     this.bbcodeInput = element('select', { 'aria-label': 'BBCode Export Warnings', id: 'settings-lint-bbcode' }, BBCODE_SCOPES.map(scope => element('option', { value: scope.id, text: scope.label })));
     this.bbcodeInput.value = lint.bbcodeScope;
@@ -243,6 +260,7 @@ export class SettingsDialog {
     const lint = this.host.getState().lint;
     this.enabledInput.checked = lint.enabled;
     this.markersInput.checked = lint.markers;
+    this.trailingSpacesInput.checked = lint.autoFixMD009;
     this.bbcodeInput.value = lint.bbcodeScope;
     const presetChanged = this.presetSelect.value !== lint.preset;
     this.presetSelect.value = lint.preset;

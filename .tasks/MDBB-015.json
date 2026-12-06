@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-015",
+  "aliases": [],
+  "title": "Highlight search results, the current match, and regex groups",
+  "description": "FIX - Search should highlight the results, with the current one highlighted differently. In Regex mod, matches should be highlighted, with groups highlighted differently. Needs design decision.",
+  "type": "improvement",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "quick-win"
+  ],
+  "order": 2500.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [],
+  "created_at": "2026-11-29T02:01:24Z",
+  "updated_at": "2026-11-29T02:04:13Z",
+  "closed_at": "2026-11-29T02:04:13Z"
+}

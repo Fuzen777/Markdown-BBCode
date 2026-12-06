@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-030",
+  "aliases": [],
+  "title": "Evaluate image handling, especially for online images",
+  "description": "DESIGN - Figure out how to handle images, especially images that are located online. (Not tested manually yet.)",
+  "type": "task",
+  "status": "pending",
+  "priority": 5,
+  "labels": [],
+  "order": 16000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [],
+  "created_at": "2026-11-29T02:01:43Z",
+  "updated_at": "2026-11-29T02:01:43Z",
+  "closed_at": null
+}

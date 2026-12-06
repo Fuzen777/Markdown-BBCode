@@ -1,13 +1,21 @@
 // ==> Section 1 - Block Units, Aliases And Conversion <==
 import { setButtonIcon, setMenuItemLabel } from './icons.js';
-import { blockHighlightPluginKey } from './markdown.js';
-import { TextSelection } from '@tiptap/pm/state';
-import { closeHistory } from '@tiptap/pm/history';
-import { shortcutKey } from './shortcuts.js';
+import { blockHighlightPluginKey, liftListItemInTr, parseMarkdown, serializeMarkdown } from './markdown.js';
+import { installBlockClipboard } from './block-clipboard.js';
+import { Selection, TextSelection } from '@tiptap/pm/state';
+import { canJoin } from '@tiptap/pm/transform';
+import { closeHistory, isHistoryTransaction, redo, redoDepth, undo, undoDepth } from '@tiptap/pm/history';
+import { shortcutKey, isTurnIntoShortcut } from './shortcuts.js';
 import { firstLineCenter } from './first-line.js';
+import { calloutExpandPluginKey, STANDARD_CALLOUT_TYPES } from './callout.js';
+import { toggleExpandPluginKey } from './toggle-details.js';
+
+export const preserveBlockSelectionMeta = 'preserveBlockSelection';
+const blockHistoryActionMeta = 'blockHistoryAction';
 
 const listTypes = new Set(['bulletList', 'orderedList', 'taskList']);
-const containerTypes = new Set(['callout', 'blockquote', 'spoilerBlock', 'centerBlock']);
+const containerTypes = new Set(['callout', 'blockquote', 'spoilerBlock', 'centerBlock', 'toggleBlock']);
+const realContainerTypes = new Set(['callout', 'toggleBlock', 'blockquote', 'spoilerBlock']);
 
 const blockTypes = [
   { key: 'paragraph', label: 'Paragraph', aliases: ['text', 'p'] },
@@ -19,7 +27,7 @@ const blockTypes = [
   { key: 'taskList', label: 'Task List', aliases: ['todo', 'checkbox', 'check'] },
   { key: 'blockquote', label: 'Quote', aliases: ['blockquote'] },
   { key: 'codeBlock', label: 'Code Block', aliases: ['code', 'fence'] },
-  { key: 'callout', label: 'Callout', aliases: ['note', 'info', 'warn', 'warning', 'tip', 'danger', 'caution'] },
+  { key: 'callout', label: 'Callout', aliases: [] },
   { key: 'toggle', label: 'Toggle', aliases: ['collapse', 'fold', 'details'] },
   { key: 'spoilerBlock', label: 'Spoiler Block', aliases: ['spoiler', 'hidden'] },
   { key: 'centerBlock', label: 'Centered Block', aliases: ['center', 'align'] },
@@ -30,6 +38,7 @@ const blockTypes = [
 ];
 
 const wrapOptions = [
+  { key: 'toggleBlock', label: 'Toggle' },
   { key: 'callout', label: 'Callout' },
   { key: 'spoilerBlock', label: 'Spoiler Block' },
   { key: 'blockquote', label: 'Quote' },
@@ -74,6 +83,7 @@ function collectListItems(listNode, listPos, depth, units, containerAncestry) {
 function collectContainerChildren(containerNode, containerPos, depth, units) {
   const parentType = containerNode.type.name;
   containerNode.forEach((child, childOffset, childIndex) => {
+    if (parentType === 'toggleBlock' && child.type.name === 'toggleSummary') return;
     const childPos = containerPos + 1 + childOffset;
     if (listTypes.has(child.type.name)) {
       collectListItems(child, childPos, depth, units, { containerNode, containerPos, parentType });
@@ -119,10 +129,10 @@ function unitsIn(documentNode) {
 }
 
 function paragraphBlocks(node) {
-  if (node.type.name === 'paragraph') return [node.toJSON()];
+  if (node.type.name === 'paragraph' || node.type.name === 'toggleSummary') return [{ type: 'paragraph', ...(node.toJSON().content ? { content: node.toJSON().content } : {}) }];
   if (node.type.name === 'heading') return [{ type: 'paragraph', content: node.toJSON().content }];
   if (node.type.name === 'codeBlock') return node.textContent.split('\n').map(text => ({ type: 'paragraph', content: text ? [{ type: 'text', text }] : undefined }));
-  if (['bulletList', 'orderedList', 'taskList', 'listItem', 'taskItem', 'blockquote', 'callout', 'centerBlock', 'spoilerBlock'].includes(node.type.name)) {
+  if (['bulletList', 'orderedList', 'taskList', 'listItem', 'taskItem', 'blockquote', 'callout', 'centerBlock', 'spoilerBlock', 'toggleBlock'].includes(node.type.name)) {
     const children = Array.from({ length: node.childCount }, (_, index) => node.child(index)).flatMap(paragraphBlocks);
     return node.type.name === 'callout' && node.attrs.title ? [{ type: 'paragraph', content: [{ type: 'text', text: node.attrs.title, marks: [{ type: 'bold' }] }] }, ...children] : children;
   }
@@ -145,8 +155,12 @@ function blockContent(type, original, schema, extraAttrs = {}) {
     const cell = header => ({ type: header ? 'tableHeader' : 'tableCell', content: [{ type: 'paragraph' }] });
     return [{ type: 'table', content: [true, false, false].map(header => ({ type: 'tableRow', content: [cell(header), cell(header)] })) }];
   }
-  if (type === 'toggle') {
-    return [{ type: 'callout', attrs: { type: 'note', title: '', fold: '-', ...extraAttrs }, content: paragraphs }];
+  if (type === 'toggle' || type === 'toggleBlock') {
+    const headingLevel = original?.type?.name === 'heading' ? (Number(original.attrs?.level) || 0) : 0;
+    const [first, ...rest] = paragraphs;
+    const summaryContent = first?.content ? first.content : undefined;
+    const bodyNodes = rest.length ? rest : [{ type: 'paragraph' }];
+    return [{ type: 'toggleBlock', attrs: { open: false, ...extraAttrs }, content: [{ type: 'toggleSummary', ...(headingLevel > 0 ? { attrs: { headingLevel } } : {}), ...(summaryContent ? { content: summaryContent } : {}) }, ...bodyNodes] }];
   }
   if (!schema.nodes[type]) return paragraphs;
   return [{ type, attrs: type === 'callout' ? { type: 'note', title: '', fold: null, ...extraAttrs } : undefined, content: paragraphs }];
@@ -216,12 +230,26 @@ export class BlockControls {
     this.activeIndex = 0;
     this.selectedIndices = new Set();
     this.selectionAnchor = null;
+    this.selectionCursor = null;
     this.dragState = null;
     this.marqueeState = null;
     this.suppressNextClick = false;
+    this.menuOpenedFromHandle = false;
+    this.menuSlash = false;
+    this.menuInsert = false;
+    this.calloutSubmenu = null;
+    this.calloutTrigger = null;
+    this.calloutCaret = null;
+    this.calloutSubmenuAction = null;
     this.slashDismissed = null;
     this.slashQuery = '';
     this.lastHighlightKey = '';
+    this.preserveSelectionCount = 0;
+    this.activePreserveHistoryMeta = null;
+    this.undoHistoryMeta = [];
+    this.redoHistoryMeta = [];
+    this.lastUndoDepth = undoDepth(editor.state);
+    this.lastRedoDepth = redoDepth(editor.state);
 
     this.controls = document.createElement('div');
     this.controls.className = 'block-controls';
@@ -240,13 +268,13 @@ export class BlockControls {
         this.toggleSelection(this.activeIndex);
         return;
       }
-      this.openMenu(false);
+      this.openMenu(false, false, '', { fromHandle: true });
     };
     this.handle.onkeydown = event => {
-      if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
+      if (event.altKey && !event.ctrlKey && !event.metaKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
         event.preventDefault();
         event.stopPropagation();
-        this.moveByStep(event.key === 'ArrowUp' ? -1 : 1, false);
+        this.moveByStep(event.key === 'ArrowUp' ? -1 : 1, false, { skipContainers: event.shiftKey });
       }
     };
     const add = this.button('+', 'Insert Block After', 'block-add');
@@ -278,17 +306,133 @@ export class BlockControls {
     this.marquee.hidden = true;
 
     this.multiBar = this.createMultiBar();
+    this.removeClipboard = installBlockClipboard({
+      active: target => this.selectedIndices.size && this.editor.isEditable && this.menu.hidden &&
+        !document.querySelector('dialog[open]') && !this.isExternalInputTarget(target),
+      markdown: () => {
+        const units = this.selectedTopUnits().map(entry => entry.unit);
+        const nodes = wrapUnitsAsPayload(units, 'block', null, this.editor.schema);
+        return serializeMarkdown({ type: 'doc', content: nodes.map(node => node.toJSON()) });
+      },
+      cut: () => this.deleteSelected(),
+      paste: text => {
+        const nodes = this.editor.schema.nodeFromJSON(parseMarkdown(text)).content;
+        if (nodes.size) this.deleteUnits(this.selectedTopUnits(), nodes, { preserveHistorySelection: true });
+      },
+    });
     document.body.append(this.controls, this.menu, this.indicator, this.containerHighlight, this.ghost, this.marquee, this.multiBar);
 
     this.boundPointer = event => this.hover(event);
     this.boundScroll = () => { this.positionControls(); this.positionMultiBar(); };
     this.boundTransaction = ({ transaction } = {}) => {
       if (transaction?.getMeta(blockHighlightPluginKey) !== undefined) return;
-      if (transaction?.docChanged) this.clearMultiSelection(false);
-      this.update();
+      const prevUndo = this.lastUndoDepth;
+      const nextUndo = undoDepth(this.editor.state);
+      this.lastUndoDepth = nextUndo;
+      this.lastRedoDepth = redoDepth(this.editor.state);
+      const preserveSpec = transaction?.getMeta(preserveBlockSelectionMeta);
+      const blockActionMeta = transaction?.getMeta(blockHistoryActionMeta) || this.activePreserveHistoryMeta;
+      let restoreFocusToText = false;
+      let keepSelectionUpdated = false;
+
+      if (transaction?.docChanged) {
+        if (isHistoryTransaction(transaction)) {
+          let poppedMeta = null;
+          if (nextUndo < prevUndo) {
+            const count = prevUndo - nextUndo;
+            for (let i = 0; i < count; i++) {
+              poppedMeta = this.undoHistoryMeta.pop() ?? null;
+              this.redoHistoryMeta.push(poppedMeta);
+            }
+            if (poppedMeta?.isBlockAction) {
+              keepSelectionUpdated = true;
+              this.units = unitsIn(this.editor.state.doc);
+              if (poppedMeta.beforeRange) {
+                this.selectUnitsInRange(poppedMeta.beforeRange.start, poppedMeta.beforeRange.end, false);
+              } else {
+                this.clearMultiSelection(true);
+              }
+            }
+          } else if (nextUndo > prevUndo) {
+            const count = nextUndo - prevUndo;
+            for (let i = 0; i < count; i++) {
+              poppedMeta = this.redoHistoryMeta.pop() ?? null;
+              this.undoHistoryMeta.push(poppedMeta);
+            }
+            if (poppedMeta?.isBlockAction) {
+              keepSelectionUpdated = true;
+              this.units = unitsIn(this.editor.state.doc);
+              if (poppedMeta.afterRange) {
+                this.selectUnitsInRange(poppedMeta.afterRange.start, poppedMeta.afterRange.end, Boolean(poppedMeta.focusEnd));
+              } else if (typeof poppedMeta.afterNear === 'number') {
+                this.selectNavigableNear(poppedMeta.afterNear);
+              } else {
+                this.clearMultiSelection(true);
+              }
+            }
+          }
+          if (!keepSelectionUpdated) {
+            restoreFocusToText = this.selectedIndices.size > 0;
+            this.clearMultiSelection(false);
+          }
+        } else {
+          if (this.lastRedoDepth === 0) this.redoHistoryMeta = [];
+          if (nextUndo > this.undoHistoryMeta.length) {
+            while (this.undoHistoryMeta.length < nextUndo - 1) this.undoHistoryMeta.push(null);
+            this.undoHistoryMeta.push(blockActionMeta || null);
+          } else if (blockActionMeta) {
+            if (nextUndo > 0) this.undoHistoryMeta[nextUndo - 1] = blockActionMeta;
+          } else if (nextUndo < this.undoHistoryMeta.length) {
+            this.undoHistoryMeta.length = nextUndo;
+          }
+
+          if (this.preserveSelectionCount > 0 || preserveSpec) {
+            keepSelectionUpdated = true;
+            const mappedSpans = Array.isArray(preserveSpec)
+              ? preserveSpec
+              : this.selectedTopUnits().map(({ unit }) => ({
+                  start: transaction.mapping.map(unit.position, 1),
+                  end: transaction.mapping.map(unit.position + unit.node.nodeSize, -1),
+                }));
+            this.units = unitsIn(this.editor.state.doc);
+            this.selectedIndices.clear();
+            for (const span of mappedSpans) {
+              for (let i = 0; i < this.units.length; i++) {
+                const candidate = this.units[i];
+                if (candidate.position >= span.start && candidate.position < span.end) {
+                  const hasAncestor = [...this.selectedIndices].some(idx => {
+                    const earlier = this.units[idx];
+                    return earlier && candidate.position >= earlier.position && candidate.position < earlier.position + earlier.node.nodeSize;
+                  });
+                  if (!hasAncestor) this.selectedIndices.add(i);
+                }
+              }
+            }
+            const sorted = [...this.selectedIndices].sort((a, b) => a - b);
+            this.selectionAnchor = sorted[0] ?? null;
+            this.selectionCursor = sorted.at(-1) ?? null;
+            if (this.selectionCursor !== null) this.activeIndex = this.selectionCursor;
+            this.syncSelectionUI();
+          } else {
+            this.clearMultiSelection(false);
+          }
+        }
+      }
+
+      if (!keepSelectionUpdated) {
+        this.update();
+      } else {
+        if (this.menu.hidden) this.activeIndex = this.selectionCursor ?? this.activeIndex;
+        this.positionControls();
+        this.positionMultiBar();
+        this.syncHighlight();
+      }
+      if (restoreFocusToText && !this.editor.isDestroyed && !this.editor.view.hasFocus()) {
+        this.editor.view.focus();
+      }
     };
     this.boundOutside = event => {
-      if (!this.menu.contains(event.target) && !this.controls.contains(event.target)) {
+      if (!this.menu.contains(event.target) && !this.controls.contains(event.target) && !this.calloutSubmenu?.contains(event.target)) {
         if (this.menuMode === 'slash') this.slashDismissed = this.currentSlashText();
         this.closeMenu();
       }
@@ -333,7 +477,6 @@ export class BlockControls {
     }) : null;
     this.resizeObserver?.observe(host);
     editor.on('transaction', this.boundTransaction);
-    editor.on('selectionUpdate', this.boundTransaction);
     this.update();
   }
 
@@ -449,6 +592,14 @@ export class BlockControls {
       if (title && body && !body.hidden) return title.getBoundingClientRect();
       return outerRect;
     }
+    if (unit.node.type.name === 'toggleBlock') {
+      const summary = element.querySelector('.toggle-summary');
+      if (summary && element.dataset.open === 'true') {
+        const summaryRect = summary.getBoundingClientRect();
+        return { left: outerRect.left, right: outerRect.right, top: summaryRect.top, bottom: summaryRect.bottom, width: outerRect.width, height: summaryRect.height };
+      }
+      return outerRect;
+    }
     if (unit.kind !== 'listItem') return outerRect;
     let top = Infinity;
     let bottom = -Infinity;
@@ -505,6 +656,7 @@ export class BlockControls {
       );
       if (!hasAncestorInRange) this.selectedIndices.add(i);
     }
+    if (this.selectedIndices.size && !this.editor.isDestroyed && this.editor.view.hasFocus()) this.editor.view.dom.blur();
     this.syncSelectionUI();
   }
 
@@ -513,12 +665,70 @@ export class BlockControls {
     this.selectionAnchor = targetIndex;
     if (this.selectedIndices.has(targetIndex)) this.selectedIndices.delete(targetIndex);
     else this.selectedIndices.add(targetIndex);
+    if (this.selectedIndices.size && !this.editor.isDestroyed && this.editor.view.hasFocus()) this.editor.view.dom.blur();
     this.syncSelectionUI();
+  }
+
+  isExternalInputTarget(target) {
+    return target instanceof Element && Boolean(target.closest('input, textarea, select, dialog, .properties-panel, #find-bar, #folder-sidebar, #outline-docked-pane, .drafts-panel, .popup-menu'));
+  }
+
+  isNavigableUnitIndex(index) {
+    const unit = this.units[index];
+    return Boolean(unit) && this.movableUnit(unit) === unit;
+  }
+
+  selectBlock(index) {
+    const raw = this.units[index];
+    if (!raw) return;
+    const unit = this.movableUnit(raw);
+    const idx = this.units.indexOf(unit);
+    if (idx < 0) return;
+    this.selectedIndices = new Set([idx]);
+    this.selectionAnchor = idx;
+    this.selectionCursor = idx;
+    this.activeIndex = idx;
+    if (!this.editor.isDestroyed && this.editor.view.hasFocus()) this.editor.view.dom.blur();
+    this.positionControls();
+    this.syncSelectionUI();
+    this.editor.view.nodeDOM(unit.position)?.scrollIntoView?.({ block: 'nearest' });
+  }
+
+  stepBlockSelection(direction, extend = false) {
+    if (!this.units.length) return;
+    const sorted = [...this.selectedIndices].sort((a, b) => a - b);
+    const cursor = this.selectionCursor ?? (direction < 0 ? sorted[0] : sorted.at(-1)) ?? this.activeIndex;
+    let next = cursor + direction;
+    while (next >= 0 && next < this.units.length && !this.isNavigableUnitIndex(next)) next += direction;
+    if (next < 0 || next >= this.units.length) return;
+    if (extend) {
+      this.selectionCursor = next;
+      this.activeIndex = next;
+      this.extendSelection(next);
+      this.positionControls();
+      this.editor.view.nodeDOM(this.units[next].position)?.scrollIntoView?.({ block: 'nearest' });
+    } else {
+      this.selectBlock(next);
+    }
+  }
+
+  enterSelectedBlock() {
+    const idx = this.selectionCursor ?? [...this.selectedIndices].sort((a, b) => a - b)[0];
+    const unit = this.units[idx];
+    if (!unit || this.editor.isDestroyed) return;
+    this.clearMultiSelection();
+    const doc = this.editor.state.doc;
+    const selection = unit.node.type.name === 'horizontalRule'
+      ? Selection.near(doc.resolve(unit.position), 1)
+      : TextSelection.near(doc.resolve(Math.min(unit.position + 1, doc.content.size)), 1);
+    this.editor.view.dispatch(this.editor.state.tr.setSelection(selection).scrollIntoView());
+    this.editor.view.focus();
   }
 
   clearMultiSelection(sync = true) {
     this.selectedIndices.clear();
     this.selectionAnchor = null;
+    this.selectionCursor = null;
     if (this.wrapMenu) this.wrapMenu.hidden = true;
     if (sync) this.syncSelectionUI();
     else {
@@ -626,7 +836,7 @@ export class BlockControls {
     if (!rect) { this.controls.hidden = true; return; }
     const hostRect = this.host.getBoundingClientRect();
     this.controls.hidden = !this.editor.isEditable || rect.bottom < hostRect.top || rect.top > hostRect.bottom || hostRect.height === 0;
-    const offset = unit.kind === 'listItem' && unit.listType !== 'taskList' ? 78 : 60;
+    const offset = unit.kind === 'listItem' && unit.listType !== 'taskList' ? 84 : 68;
     this.controls.style.left = `${Math.max(4, rect.left - offset)}px`;
     const lineCenter = firstLineCenter(this.editor.view.nodeDOM(unit.position));
     const desiredTop = lineCenter !== null ? lineCenter - 13 : rect.height < 26 ? rect.top + (rect.height - 26) / 2 : rect.top;
@@ -642,7 +852,8 @@ export class BlockControls {
     const hostRect = this.host.getBoundingClientRect();
     const domRect = this.editor.view.dom.getBoundingClientRect();
     const topUnits = this.units.filter(u => u.depth === 0);
-    const firstBlockLeft = topUnits[0] ? this.outerRect(topUnits[0])?.left ?? domRect.left + 68 : domRect.left + 68;
+    const lefts = topUnits.map(u => this.outerRect(u)?.left).filter(Number.isFinite);
+    const firstBlockLeft = lefts.length ? Math.min(...lefts) : domRect.left + 72;
     const lastUnit = topUnits.at(-1);
     const lastBottom = lastUnit ? this.outerRect(lastUnit)?.bottom ?? domRect.top : domRect.top;
     const inLeftGutter = event.clientX < firstBlockLeft - 4 && event.clientX >= hostRect.left;
@@ -669,6 +880,8 @@ export class BlockControls {
       if (Math.hypot(dx, dy) < 6) return;
       this.marqueeState.active = true;
       this.closeMenu();
+      if (!this.editor.isDestroyed && this.editor.view.hasFocus()) this.editor.view.dom.blur();
+      window.getSelection()?.removeAllRanges();
     }
     const left = Math.min(this.marqueeState.startX, event.clientX);
     const top = Math.min(this.marqueeState.startY, event.clientY);
@@ -704,18 +917,52 @@ export class BlockControls {
     const { active } = this.marqueeState;
     this.marqueeState = null;
     this.marquee.hidden = true;
-    if (active) this.suppressNextClick = true;
+    if (active) {
+      this.suppressNextClick = true;
+      const sorted = [...this.selectedIndices].sort((a, b) => a - b);
+      this.selectionAnchor = sorted[0] ?? null;
+      this.selectionCursor = sorted.at(-1) ?? null;
+      if (this.selectionCursor !== null) this.activeIndex = this.selectionCursor;
+    }
   }
 
   editorMoveKeydown(event) {
-    if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
+    if (
+      event.key === 'Escape'
+      && !event.defaultPrevented
+      && !event.ctrlKey
+      && !event.metaKey
+      && !event.altKey
+      && !event.shiftKey
+      && this.editor.isEditable
+      && this.menu.hidden
+      && !this.selectedIndices.size
+      && !document.querySelector('dialog[open]')
+    ) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      this.selectBlock(this.unitIndexForPosition(this.editor.state.selection.$from.pos));
+      return;
+    }
+    if (event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && event.key === 'Delete') {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (this.selectedIndices.size) this.deleteSelected();
+      else {
+        this.activeIndex = this.unitIndexForPosition(this.editor.state.selection.$from.pos);
+        this.deleteBlock();
+      }
+      return;
+    }
+    if (event.altKey && !event.ctrlKey && !event.metaKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
       event.preventDefault();
       event.stopImmediatePropagation();
       const direction = event.key === 'ArrowUp' ? -1 : 1;
-      if (this.selectedIndices.size) this.moveSelectedByStep(direction);
+      const options = { skipContainers: event.shiftKey };
+      if (this.selectedIndices.size) this.moveSelectedByStep(direction, options);
       else {
         this.activeIndex = this.unitIndexForPosition(this.editor.state.selection.$from.pos);
-        this.moveByStep(direction, true);
+        this.moveByStep(direction, true, options);
       }
     }
   }
@@ -728,9 +975,10 @@ export class BlockControls {
       this.deleteSelected();
       return;
     }
-    if (this.selectedIndices.size && (event.ctrlKey || event.metaKey) && shortcutKey(event) === 'd') {
+    if (!event.defaultPrevented && this.selectedIndices.size && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && shortcutKey(event) === 'd') {
       event.preventDefault();
       event.stopPropagation();
+      event.stopImmediatePropagation();
       this.duplicateSelected();
       return;
     }
@@ -792,49 +1040,154 @@ export class BlockControls {
   }
 
   // ==> Section 3 - Menus And Keyboard Interaction <==
-  openMenu(slash, insert = false, query = '') {
+  openMenu(slash, insert = false, query = '', { fromHandle = false } = {}) {
     if (!this.editor.isEditable) return;
+    this.closeCalloutSubmenu();
     this.menuMode = slash ? 'slash' : insert ? 'insert' : 'actions';
+    this.menuSlash = Boolean(slash);
+    this.menuInsert = Boolean(insert);
+    this.menuOpenedFromHandle = Boolean(fromHandle && !slash && !insert);
     this.menu.hidden = false;
     this.menu.replaceChildren();
+    this.calloutTrigger = null;
+    this.calloutCaret = null;
+    this.calloutSubmenuAction = null;
     const title = document.createElement('div');
     title.className = 'block-menu-title';
     title.textContent = slash || insert ? 'Insert Block' : 'Turn Into';
     this.menu.append(title);
+    const filterInput = document.createElement('input');
+    filterInput.type = 'search';
+    filterInput.className = 'block-menu-filter';
+    filterInput.placeholder = 'Filter…';
+    filterInput.setAttribute('aria-label', slash || insert ? 'Filter Insert Blocks' : 'Filter Turn Into Blocks');
+    filterInput.spellcheck = false;
+    filterInput.value = query;
+    this.menu.append(filterInput);
+    const selectedEntries = (!slash && !insert && this.selectedIndices.size > 0) ? this.selectedTopUnits() : [];
+    const hasTable = node => {
+      let found = node?.type.name === 'table';
+      node?.descendants(child => { if (child.type.name === 'table') found = true; });
+      return found;
+    };
     const current = this.currentUnit();
-    let containsTable = current?.node.type.name === 'table';
-    current?.node.descendants(node => { if (node.type.name === 'table') containsTable = true; });
-    const allowConversion = current && !containsTable && current.node.type.name !== 'horizontalRule';
-    const q = query.trim().toLowerCase();
+    const allowConversion = selectedEntries.length
+      ? selectedEntries.some(entry => entry.unit && !hasTable(entry.unit.node) && entry.unit.node.type.name !== 'horizontalRule')
+      : Boolean(current && !hasTable(current.node) && current.node.type.name !== 'horizontalRule');
     const types = blockTypes.filter(type => {
-      const schemaKey = type.key.replace(/heading\d/, 'heading').replace('toggle', 'callout');
-      if (type.key !== 'properties' && !this.editor.schema.nodes[schemaKey]) return false;
-      if (!q) return true;
-      return type.label.toLowerCase().includes(q) || type.aliases.some(alias => alias.includes(q));
+      const schemaKey = type.key.replace(/heading\d/, 'heading').replace('toggle', 'toggleBlock');
+      return type.key === 'properties' || Boolean(this.editor.schema.nodes[schemaKey]);
     });
+    const typeButtons = [];
+    const promoButtons = [];
     for (const type of types) {
       if (!slash && !insert && (!allowConversion || type.insertOnly)) continue;
-      this.addMenuItem(type.label, () => this.chooseType(type.key, slash, insert), false, type.key);
+      const btn = this.addMenuItem(type.label, () => this.chooseType(type.key, slash, insert), false, type.key);
+      btn.dataset.filterText = `${type.label} ${type.key} ${type.aliases.join(' ')}`.toLowerCase();
+      if (type.key === 'callout') {
+        btn.classList.add('has-submenu');
+        const caret = document.createElement('span');
+        caret.className = 'block-menu-submenu-caret';
+        caret.setAttribute('aria-hidden', 'true');
+        caret.textContent = '▸';
+        btn.append(caret);
+        this.calloutTrigger = btn;
+        this.calloutCaret = caret;
+        this.calloutSubmenuAction = calloutType => this.chooseType('callout', slash, insert, calloutType);
+        btn.onpointerenter = () => {
+          if (!filterInput.value.trim()) this.openCalloutSubmenu(btn, this.calloutSubmenuAction);
+        };
+        typeButtons.push(btn);
+        for (const ct of STANDARD_CALLOUT_TYPES) {
+          const promo = document.createElement('button');
+          promo.type = 'button';
+          promo.className = 'block-menu-item block-type-item callout-promo-item';
+          promo.setAttribute('role', 'menuitem');
+          promo.hidden = true;
+          promo.dataset.calloutType = ct.value;
+          promo.dataset.filterText = `callout ${ct.label} ${ct.value} ${(ct.aliases || []).join(' ')}`.toLowerCase();
+          const dot = document.createElement('span');
+          dot.className = 'callout-type-dot';
+          dot.dataset.calloutTone = ct.tone;
+          promo.append(dot, document.createTextNode(`Callout: ${ct.label}`));
+          promo.onclick = () => this.chooseType('callout', slash, insert, ct.value);
+          promo.onpointerenter = () => this.closeCalloutSubmenu();
+          promoButtons.push(promo);
+        }
+      } else {
+        btn.onpointerenter = () => this.closeCalloutSubmenu();
+        typeButtons.push(btn);
+      }
     }
+    let divider = null;
+    const actionButtons = [];
     if (!slash && !insert) {
-      if (this.menu.querySelector('button')) {
-        const divider = document.createElement('hr');
+      if (typeButtons.length) {
+        divider = document.createElement('hr');
         divider.className = 'block-menu-divider';
         divider.setAttribute('role', 'separator');
         this.menu.append(divider);
       }
       const canMoveUp = this.findAdjacentTarget(-1) !== null;
       const canMoveDown = this.findAdjacentTarget(1) !== null;
-      this.addMenuItem('Duplicate Block', () => this.duplicateBlock(), false, 'duplicate');
-      this.addMenuItem('Move Up', () => this.moveByStep(-1), !canMoveUp, 'up');
-      this.addMenuItem('Move Down', () => this.moveByStep(1), !canMoveDown, 'down');
-      this.addMenuItem('Delete Block', () => this.deleteBlock(), false, 'delete');
+      for (const [label, icon, disabled, handler] of [
+        ['Duplicate Block', 'duplicate', false, () => this.duplicateBlock()],
+        ['Move Up', 'up', !canMoveUp, () => this.moveByStep(-1)],
+        ['Move Down', 'down', !canMoveDown, () => this.moveByStep(1)],
+        ['Delete Block', 'delete', false, () => this.deleteBlock()],
+      ]) {
+        const btn = this.addMenuItem(label, handler, disabled, icon);
+        btn.dataset.filterText = label.toLowerCase();
+        btn.onpointerenter = () => this.closeCalloutSubmenu();
+        actionButtons.push(btn);
+      }
     }
-    if (!this.menu.querySelector('button')) {
-      const empty = document.createElement('div');
-      empty.textContent = 'No Matching Blocks';
-      this.menu.append(empty);
-    }
+    const empty = document.createElement('div');
+    empty.className = 'block-menu-empty';
+    empty.textContent = 'No Matching Blocks';
+    empty.hidden = true;
+    this.menu.append(empty);
+
+    const applyMenuFilter = rawNeedle => {
+      const needle = rawNeedle.trim().toLowerCase();
+      let anyType = false;
+      let anyAction = false;
+      if (needle) this.closeCalloutSubmenu();
+      if (this.calloutCaret) this.calloutCaret.hidden = Boolean(needle);
+      for (const btn of typeButtons) {
+        const match = !needle || btn.dataset.filterText.includes(needle);
+        btn.hidden = !match;
+        if (match) anyType = true;
+      }
+      let afterEl = this.calloutTrigger;
+      for (const promo of promoButtons) {
+        const match = Boolean(needle) && promo.dataset.filterText.includes(needle);
+        promo.hidden = !match;
+        if (match) {
+          anyType = true;
+          if (afterEl?.parentElement === this.menu) {
+            afterEl.after(promo);
+            afterEl = promo;
+          } else {
+            this.menu.insertBefore(promo, divider || empty);
+          }
+        } else {
+          promo.remove();
+        }
+      }
+      for (const btn of actionButtons) {
+        const match = !needle || btn.dataset.filterText.includes(needle);
+        btn.hidden = !match;
+        if (match) anyAction = true;
+      }
+      if (divider) divider.hidden = !anyType || !anyAction;
+      empty.hidden = anyType || anyAction;
+      this.highlightedIndex = 0;
+      this.highlightMenu();
+    };
+    filterInput.oninput = () => applyMenuFilter(filterInput.value);
+    applyMenuFilter(query);
+
     const rectangle = this.controls.getBoundingClientRect();
     const coordinates = slash ? this.editor.view.coordsAtPos(this.editor.state.selection.from) : rectangle;
     const menuHeight = this.menu.offsetHeight || 220;
@@ -842,10 +1195,8 @@ export class BlockControls {
     const top = fitsBelow ? coordinates.bottom + 4 : Math.max(8, coordinates.top - menuHeight - 4);
     this.menu.style.left = `${Math.max(8, Math.min(coordinates.left, window.innerWidth - 240))}px`;
     this.menu.style.top = `${Math.round(top)}px`;
-    this.highlightedIndex = 0;
-    this.highlightMenu();
     this.syncHighlight();
-    if (!slash) this.menu.querySelector('button:not(:disabled)')?.focus();
+    if (!slash) filterInput.focus({ preventScroll: true });
   }
 
   addMenuItem(label, action, disabled = false, iconKey = null) {
@@ -855,10 +1206,35 @@ export class BlockControls {
     button.disabled = disabled;
     button.onclick = action;
     this.menu.append(button);
+    return button;
+  }
+
+  visibleMenuButtons() {
+    return [...this.menu.querySelectorAll('button:not(:disabled)')].filter(button => !button.hidden);
   }
 
   highlightMenu() {
-    [...this.menu.querySelectorAll('button:not(:disabled)')].forEach((button, index) => button.classList.toggle('selected', index === this.highlightedIndex));
+    const visible = this.visibleMenuButtons();
+    if (this.highlightedIndex >= visible.length) this.highlightedIndex = 0;
+    for (const button of this.menu.querySelectorAll('button')) button.classList.remove('selected');
+    visible.forEach((button, index) => button.classList.toggle('selected', index === this.highlightedIndex));
+  }
+
+  openTurnIntoMenu() {
+    if (!this.editor.isEditable || !this.units.length) return false;
+    if (!this.menu.hidden && this.menuMode === 'actions') {
+      this.closeMenu();
+      this.editor.view.focus();
+      return true;
+    }
+    const unitIdx = this.selectedIndices.size
+      ? (this.selectionCursor ?? [...this.selectedIndices].sort((a, b) => a - b)[0])
+      : this.unitIndexForPosition(this.editor.state.selection.$from.pos);
+    this.activeIndex = Math.max(0, Math.min(unitIdx ?? 0, this.units.length - 1));
+    this.controls.classList.remove('controls-hidden');
+    this.positionControls();
+    this.openMenu(false, false);
+    return true;
   }
 
   keydown(event) {
@@ -867,47 +1243,228 @@ export class BlockControls {
       this.cancelDrag();
       return;
     }
-    if (event.key === 'Escape' && this.selectedIndices.size && this.menu.hidden) {
-      event.preventDefault(); event.stopPropagation();
-      this.clearMultiSelection();
+    if (
+      isTurnIntoShortcut(event)
+      && !event.defaultPrevented
+      && this.editor.isEditable
+      && !document.querySelector('dialog[open]')
+      && !this.isExternalInputTarget(event.target)
+      && (this.editor.view.dom.contains(event.target) || this.menu.contains(event.target) || this.selectedIndices.size)
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.openTurnIntoMenu();
       return;
     }
-    if (this.menu.hidden || (this.menuMode === 'slash' ? !this.editor.view.dom.contains(event.target) : !this.menu.contains(event.target))) return;
-    if (event.key === 'Escape') {
+    if (
+      this.selectedIndices.size
+      && this.menu.hidden
+      && this.editor.isEditable
+      && !document.querySelector('dialog[open]')
+      && !this.isExternalInputTarget(event.target)
+    ) {
+      if (event.key === 'Escape') {
+        event.preventDefault(); event.stopPropagation();
+        this.clearMultiSelection();
+        return;
+      }
+      if (event.altKey && !event.ctrlKey && !event.metaKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
+        event.preventDefault(); event.stopImmediatePropagation();
+        this.moveSelectedByStep(event.key === 'ArrowUp' ? -1 : 1, { skipContainers: event.shiftKey });
+        return;
+      }
+      if (!event.altKey && !event.ctrlKey && !event.metaKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
+        event.preventDefault(); event.stopPropagation();
+        this.stepBlockSelection(event.key === 'ArrowUp' ? -1 : 1, event.shiftKey);
+        return;
+      }
+      if (!event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.key === 'Enter' && !event.target?.closest?.('.multi-block-bar button')) {
+        event.preventDefault(); event.stopPropagation();
+        this.enterSelectedBlock();
+        return;
+      }
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && (event.key === 'Delete' || event.key === 'Backspace')) {
+        event.preventDefault(); event.stopPropagation();
+        this.deleteSelected();
+        return;
+      }
+      if (!event.defaultPrevented && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && shortcutKey(event) === 'd') {
+        event.preventDefault(); event.stopPropagation(); event.stopImmediatePropagation();
+        this.duplicateSelected();
+        return;
+      }
+      const key = shortcutKey(event);
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && key === 'z') {
+        event.preventDefault(); event.stopPropagation();
+        if (undo(this.editor.state, this.editor.view.dispatch) && !this.selectedIndices.size) {
+          this.editor.commands.focus();
+        }
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && (key === 'y' || (event.shiftKey && key === 'z'))) {
+        event.preventDefault(); event.stopPropagation();
+        if (redo(this.editor.state, this.editor.view.dispatch) && !this.selectedIndices.size) {
+          this.editor.commands.focus();
+        }
+        return;
+      }
+    }
+    if (!this.menu.hidden && event.key === 'Escape' && !document.querySelector('dialog[open]')) {
       event.preventDefault(); event.stopPropagation();
-      this.slashDismissed = this.currentSlashText();
+      if (this.calloutSubmenu) {
+        this.closeCalloutSubmenu();
+        return;
+      }
+      const selectFromHandle = this.menuOpenedFromHandle && !this.selectedIndices.size;
+      const targetIndex = this.activeIndex;
+      this.slashDismissed = this.menuMode === 'slash' ? this.currentSlashText() : null;
       this.closeMenu();
-      this.editor.commands.focus();
+      if (selectFromHandle) {
+        if (targetIndex >= 0 && targetIndex < this.units.length) this.selectBlock(targetIndex);
+      } else if (!this.selectedIndices.size) {
+        this.editor.commands.focus();
+      }
       return;
     }
-    const buttons = [...this.menu.querySelectorAll('button:not(:disabled)')];
+    if (this.menu.hidden || (this.menuMode === 'slash' ? (!this.editor.view.dom.contains(event.target) && !this.menu.contains(event.target) && !this.calloutSubmenu?.contains(event.target)) : (!this.menu.contains(event.target) && !this.calloutSubmenu?.contains(event.target)))) return;
+    if (this.calloutSubmenu) {
+      const subButtons = [...this.calloutSubmenu.querySelectorAll('button:not(:disabled)')];
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault(); event.stopPropagation();
+        this.closeCalloutSubmenu();
+        return;
+      }
+      if (['ArrowDown', 'ArrowUp'].includes(event.key) && subButtons.length) {
+        event.preventDefault(); event.stopPropagation();
+        const currentIdx = subButtons.findIndex(btn => btn.classList.contains('selected'));
+        const nextIdx = ((currentIdx >= 0 ? currentIdx : 0) + (event.key === 'ArrowDown' ? 1 : -1) + subButtons.length) % subButtons.length;
+        subButtons.forEach((btn, i) => btn.classList.toggle('selected', i === nextIdx));
+        subButtons[nextIdx].scrollIntoView({ block: 'nearest' });
+        return;
+      }
+      if (event.key === 'Enter' && subButtons.length) {
+        event.preventDefault(); event.stopPropagation();
+        (subButtons.find(btn => btn.classList.contains('selected')) || subButtons[0]).click();
+        return;
+      }
+    }
+    const buttons = this.visibleMenuButtons();
+    if (
+      event.key === 'ArrowRight'
+      && this.calloutTrigger
+      && buttons[this.highlightedIndex] === this.calloutTrigger
+      && !this.calloutCaret?.hidden
+      && this.calloutSubmenuAction
+    ) {
+      event.preventDefault(); event.stopPropagation();
+      this.openCalloutSubmenu(this.calloutTrigger, this.calloutSubmenuAction);
+      return;
+    }
     if (['ArrowDown', 'ArrowUp'].includes(event.key) && buttons.length) {
       event.preventDefault(); event.stopPropagation();
       this.highlightedIndex = (this.highlightedIndex + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
       this.highlightMenu();
-      if (this.menuMode !== 'slash') buttons[this.highlightedIndex].focus();
+      buttons[this.highlightedIndex].scrollIntoView({ block: 'nearest' });
+      if (this.menuMode !== 'slash' && !this.menu.querySelector('.block-menu-filter')) buttons[this.highlightedIndex].focus();
     } else if (event.key === 'Enter' && buttons.length) {
       event.preventDefault(); event.stopPropagation();
       buttons[this.highlightedIndex].click();
     }
   }
 
+  openCalloutSubmenu(triggerBtn, onSelectType) {
+    this.closeCalloutSubmenu();
+    const submenu = document.createElement('div');
+    submenu.className = 'block-menu block-dropdown-menu callout-submenu';
+    submenu.setAttribute('role', 'menu');
+    submenu.setAttribute('aria-label', 'Callout Types');
+    submenu.style.position = 'fixed';
+    submenu.style.visibility = 'hidden';
+    submenu.onmousedown = event => event.preventDefault();
+    const subButtons = [];
+    for (const ct of STANDARD_CALLOUT_TYPES) {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'block-menu-item block-type-item';
+      item.setAttribute('role', 'menuitem');
+      item.dataset.calloutType = ct.value;
+      const dot = document.createElement('span');
+      dot.className = 'callout-type-dot';
+      dot.dataset.calloutTone = ct.tone;
+      item.append(dot, document.createTextNode(ct.label));
+      item.onpointerenter = () => subButtons.forEach(btn => btn.classList.toggle('selected', btn === item));
+      item.onclick = () => onSelectType(ct.value);
+      submenu.append(item);
+      subButtons.push(item);
+    }
+    if (subButtons[0]) subButtons[0].classList.add('selected');
+    document.body.append(submenu);
+    const rect = triggerBtn.getBoundingClientRect();
+    const width = submenu.offsetWidth || 190;
+    const height = submenu.offsetHeight || 280;
+    const left = rect.right + 4 + width <= window.innerWidth - 8
+      ? rect.right + 4
+      : Math.max(8, rect.left - width - 4);
+    const top = Math.max(8, Math.min(rect.top - 4, window.innerHeight - height - 8));
+    submenu.style.left = `${Math.round(left)}px`;
+    submenu.style.top = `${Math.round(top)}px`;
+    submenu.style.visibility = '';
+    this.calloutSubmenu = submenu;
+  }
+
+  closeCalloutSubmenu() {
+    this.calloutSubmenu?.remove();
+    this.calloutSubmenu = null;
+  }
+
   closeMenu(resetMode = true) {
+    this.closeCalloutSubmenu();
+    if (document.activeElement instanceof HTMLElement && this.menu.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
     this.menu.hidden = true;
+    this.menuOpenedFromHandle = false;
+    this.calloutTrigger = null;
+    this.calloutCaret = null;
+    this.calloutSubmenuAction = null;
     if (resetMode) this.menuMode = null;
     this.syncHighlight();
   }
 
   // ==> Section 4 - Undoable Unit & Multi-Block Operations <==
-  dispatch(transaction, position, focusControls = false) {
+  selectionRangeFromEntries(entries) {
+    if (!entries?.length) return null;
+    const first = entries[0].unit;
+    const last = entries.at(-1).unit;
+    return { start: first.position, end: last.position + last.node.nodeSize };
+  }
+
+  closeHistoryBoundary() {
+    if (!this.editor.isDestroyed) this.editor.view.dispatch(closeHistory(this.editor.state.tr));
+  }
+
+  preservingSelection(callback, historyMeta = null) {
+    this.preserveSelectionCount++;
+    const prevOverride = this.activePreserveHistoryMeta;
+    if (historyMeta) this.activePreserveHistoryMeta = historyMeta;
+    try { return callback(); }
+    finally {
+      this.preserveSelectionCount--;
+      this.activePreserveHistoryMeta = prevOverride;
+    }
+  }
+
+  dispatch(transaction, position, focusControls = false, { preserveScroll = false, historyMeta = null } = {}) {
     const safePosition = Math.min(Math.max(0, position), transaction.doc.content.size);
     transaction.setSelection(TextSelection.near(transaction.doc.resolve(safePosition)));
+    if (historyMeta) transaction.setMeta(blockHistoryActionMeta, historyMeta);
     this.closeMenu();
-    this.editor.view.dispatch(closeHistory(transaction.scrollIntoView()));
+    const prepared = preserveScroll ? transaction : transaction.scrollIntoView();
+    this.editor.view.dispatch(closeHistory(prepared));
     if (!focusControls) this.editor.commands.focus();
   }
 
-  replaceListItemWithNodes(unit, nodes, insertAfter) {
+  replaceListItemWithNodes(unit, nodes, insertAfter, keepSelection = false) {
     const schema = this.editor.schema;
     const listType = unit.listType;
     const beforeItems = [];
@@ -922,11 +1479,14 @@ export class BlockControls {
     const insertedOffset = replacement.reduce((size, node) => size + node.nodeSize, 0);
     replacement.push(...nodes);
     if (afterItems.length) replacement.push(schema.nodes[listType].create(unit.parentList.attrs, afterItems));
+    const insertAt = unit.parentListPos + insertedOffset;
+    const insertEnd = insertAt + nodes.reduce((size, node) => size + node.nodeSize, 0);
     const tr = this.editor.state.tr.replaceWith(unit.parentListPos, unit.parentListPos + unit.parentList.nodeSize, replacement);
-    this.dispatch(tr, unit.parentListPos + insertedOffset + 1);
+    this.dispatch(tr, insertAt + 1, keepSelection);
+    if (keepSelection) this.selectUnitsInRange(insertAt, insertEnd);
   }
 
-  chooseType(type, slash, insert) {
+  chooseType(type, slash, insert, explicitCalloutType = null) {
     const state = this.editor.state;
     const schema = state.schema;
     // Properties live in the front matter, not in the body: drop the typed command and open the panel.
@@ -952,34 +1512,59 @@ export class BlockControls {
       return;
     }
 
-    const calloutType = calloutTypeFromQuery(this.slashQuery);
+    const calloutType = explicitCalloutType || calloutTypeFromQuery(this.slashQuery);
     if (slash && this.slashRange) {
       const chain = this.editor.chain().focus().deleteRange(this.slashRange);
       if (!listTypes.has(type) && type !== 'paragraph') {
-        if (this.editor.isActive('taskItem')) chain.liftListItem('taskItem');
-        else if (this.editor.isActive('listItem')) chain.liftListItem('listItem');
+        chain.command(({ state: chainState, tr }) => {
+          liftListItemInTr(chainState, tr);
+          return true;
+        });
       }
       if (type === 'table') chain.insertTable({ rows: 3, cols: 2, withHeaderRow: true }).run();
       else if (type === 'horizontalRule') chain.setHorizontalRule().run();
       else if (type.startsWith('heading')) chain.setHeading({ level: Number(type.at(-1)) }).run();
       else if (type === 'paragraph') chain.setParagraph().run();
-      else if (type === 'bulletList') chain.toggleBulletList().run();
-      else if (type === 'orderedList') chain.toggleOrderedList().run();
-      else if (type === 'taskList') chain.toggleTaskList().run();
+      else if (listTypes.has(type)) chain.formatListItem(type).run();
       else if (type === 'codeBlock') chain.setCodeBlock().run();
-      else if (type === 'toggle') chain.wrapIn('callout', { type: 'note', title: '', fold: '-' }).run();
+      else if (type === 'toggle') chain.setToggleBlock().run();
       else chain.wrapIn(type, type === 'callout' ? { type: calloutType, title: '', fold: null } : undefined).run();
       this.closeMenu();
       return;
     }
 
+    const selectedEntries = (!slash && !insert && this.selectedIndices.size > 0) ? this.selectedTopUnits() : [];
+    if (selectedEntries.length) {
+      this.convertSelectedUnits(selectedEntries, type, type === 'callout' ? { type: calloutType } : {});
+      return;
+    }
+
     const unit = this.currentUnit();
     if (!unit) return;
-    if (!insert && (type === 'toggle'
-      ? unit.node.type.name === 'callout' && unit.node.attrs.fold === '-'
+    const sel = state.selection;
+    const multiTextSelection = !insert && !sel.empty && !sel.$from.sameParent(sel.$to);
+    if (!insert && !multiTextSelection && type === 'callout' && unit.node.type.name === 'callout') {
+      if (unit.node.attrs.type === calloutType) {
+        this.closeMenu();
+        this.editor.commands.focus();
+        return;
+      }
+      const tr = state.tr.setNodeMarkup(unit.position, undefined, { ...unit.node.attrs, type: calloutType });
+      this.dispatch(tr, unit.position + 2, false);
+      return;
+    }
+    if (!insert && !multiTextSelection && (type === 'toggle'
+      ? unit.node.type.name === 'toggleBlock'
       : (unit.kind === 'block' || unit.kind === 'containerChild' ? unit.node.type.name === type : unit.listType === type))) {
       this.closeMenu();
       this.editor.commands.focus();
+      return;
+    }
+    if (!insert && unit.kind === 'listItem' && listTypes.has(type)) {
+      this.closeMenu();
+      const chain = this.editor.chain().focus();
+      if (!multiTextSelection) chain.setTextSelection(unit.position + 2);
+      chain.formatListItem(type).run();
       return;
     }
     const content = blockContent(type, insert ? null : unit.node, schema, type === 'callout' ? { type: calloutType } : {}).map(node => schema.nodeFromJSON(node));
@@ -990,34 +1575,204 @@ export class BlockControls {
         this.dispatch(state.tr.insert(pos, item), pos + 1);
         return;
       }
-      this.replaceListItemWithNodes(unit, content, insert);
+      this.replaceListItemWithNodes(unit, content, insert, false);
       return;
     }
     const from = insert ? unit.position + unit.node.nodeSize : unit.position;
     const transaction = state.tr.replaceWith(from, insert ? from : from + unit.node.nodeSize, content);
-    this.dispatch(transaction, from + 1);
+    this.dispatch(transaction, from + 1, false);
+  }
+
+  convertSelectedUnits(selectedEntries, type, extraAttrs = {}) {
+    if (!selectedEntries.length) return;
+    const state = this.editor.state;
+    const schema = state.schema;
+    const hasTable = node => {
+      let found = node?.type.name === 'table';
+      node?.descendants(child => { if (child.type.name === 'table') found = true; });
+      return found;
+    };
+    const convertible = selectedEntries.filter(({ unit }) => unit && !hasTable(unit.node) && unit.node.type.name !== 'horizontalRule');
+    if (!convertible.length) {
+      this.closeMenu();
+      return;
+    }
+    const savedScrollTop = this.host.scrollTop;
+    const beforeRange = this.selectionRangeFromEntries(selectedEntries);
+    this.closeHistoryBoundary();
+
+    const listGroups = new Map();
+    const directUnits = [];
+    for (const { unit } of convertible) {
+      if (unit.kind === 'listItem') {
+        if (!listGroups.has(unit.parentListPos)) {
+          listGroups.set(unit.parentListPos, { listPos: unit.parentListPos, list: unit.parentList, indices: new Set() });
+        }
+        listGroups.get(unit.parentListPos).indices.add(unit.indexInList);
+      } else {
+        directUnits.push(unit);
+      }
+    }
+
+    const ops = [];
+    for (const group of listGroups.values()) {
+      ops.push({ from: group.listPos, to: group.listPos + group.list.nodeSize, kind: 'list', group });
+    }
+    for (const unit of directUnits) {
+      ops.push({ from: unit.position, to: unit.position + unit.node.nodeSize, kind: 'block', unit });
+    }
+    ops.sort((a, b) => b.from - a.from);
+
+    const tr = state.tr;
+    const overallFrom = Math.min(...ops.map(op => op.from));
+    const overallTo = Math.max(...ops.map(op => op.to));
+    const startStepIndex = tr.steps.length;
+    const buildConvertedNodes = node => blockContent(type, node, schema, extraAttrs).map(json => schema.nodeFromJSON(json));
+
+    for (const op of ops) {
+      if (op.kind === 'block') {
+        if (type === 'callout' && op.unit.node.type.name === 'callout') {
+          tr.setNodeMarkup(op.from, undefined, { ...op.unit.node.attrs, type: extraAttrs.type || 'note' });
+        } else {
+          tr.replaceWith(op.from, op.to, buildConvertedNodes(op.unit.node));
+        }
+        continue;
+      }
+      const { list, indices } = op.group;
+      if (listTypes.has(type) && list.type.name === type && indices.size >= list.childCount) continue;
+      const pieces = [];
+      let keptBuffer = [];
+      let convertedListBuffer = [];
+      const flushKept = () => {
+        if (keptBuffer.length) { pieces.push(list.copy(keptBuffer)); keptBuffer = []; }
+      };
+      const flushConvertedList = () => {
+        if (convertedListBuffer.length) {
+          const targetNode = schema.nodes[type];
+          if (targetNode) pieces.push(targetNode.create(null, convertedListBuffer));
+          convertedListBuffer = [];
+        }
+      };
+      list.forEach((item, _offset, idx) => {
+        if (!indices.has(idx)) {
+          flushConvertedList();
+          keptBuffer.push(item);
+        } else if (listTypes.has(type)) {
+          flushKept();
+          convertedListBuffer.push(convertToListItem({ kind: 'listItem', node: item }, type, schema));
+        } else {
+          flushKept();
+          pieces.push(...buildConvertedNodes(item));
+        }
+      });
+      flushKept();
+      flushConvertedList();
+      tr.replaceWith(op.from, op.to, pieces);
+    }
+
+    let mappedStart = tr.mapping.slice(startStepIndex).map(overallFrom, -1);
+    let mappedEnd = tr.mapping.slice(startStepIndex).map(overallTo, 1);
+
+    if (listTypes.has(type)) {
+      const joinStepIndex = tr.steps.length;
+      const boundaries = [];
+      const canContainList = name => containerTypes.has(name) || listTypes.has(name) || name === 'listItem' || name === 'taskItem';
+      const collectJoinBoundaries = (parent, parentPos) => {
+        let childPos = parentPos;
+        for (let i = 0; i < parent.childCount - 1; i++) {
+          const child = parent.child(i);
+          const boundary = childPos + child.nodeSize;
+          const next = parent.child(i + 1);
+          if (child.type.name === type && next.type.name === type && boundary >= mappedStart && boundary <= mappedEnd) {
+            boundaries.push(boundary);
+          }
+          if (canContainList(child.type.name)) collectJoinBoundaries(child, childPos + 1);
+          childPos = boundary;
+        }
+        const last = parent.lastChild;
+        if (last && canContainList(last.type.name)) collectJoinBoundaries(last, childPos + 1);
+      };
+      collectJoinBoundaries(tr.doc, 0);
+      for (const boundary of boundaries.sort((a, b) => b - a)) {
+        if (canJoin(tr.doc, boundary)) tr.join(boundary);
+      }
+      mappedStart = tr.mapping.slice(joinStepIndex).map(mappedStart, -1);
+      mappedEnd = tr.mapping.slice(joinStepIndex).map(mappedEnd, 1);
+    }
+
+    const afterRange = { start: mappedStart, end: mappedEnd };
+    if (tr.docChanged) {
+      this.clearMultiSelection(false);
+      this.dispatch(tr, mappedStart + 1, true, {
+        preserveScroll: true,
+        historyMeta: { isBlockAction: true, beforeRange, afterRange },
+      });
+      this.selectUnitsInRange(mappedStart, mappedEnd, false, { scroll: false });
+    } else {
+      this.closeMenu();
+    }
+    this.host.scrollTop = savedScrollTop;
   }
 
   duplicateBlock() {
     if (this.selectedIndices.size) return this.duplicateSelected();
-    this.activeIndex = this.menu.hidden ? this.unitIndexForPosition(this.editor.state.selection.$from.pos) : this.activeIndex;
-    const unit = this.currentUnit();
+    const sel = this.editor.state.selection;
+    if (!sel.empty && !sel.$from.sameParent(sel.$to)) {
+      const seenPos = new Set();
+      const overlapping = [];
+      for (let index = 0; index < this.units.length; index++) {
+        const entry = this.movableEntry({ index, unit: this.units[index] });
+        const unit = entry.unit;
+        if (seenPos.has(unit.position)) continue;
+        if (unit.position + unit.node.nodeSize > sel.from && unit.position < sel.to) {
+          const covered = overlapping.some(other => unit.position >= other.unit.position && unit.position < other.unit.position + other.unit.node.nodeSize);
+          if (!covered) {
+            seenPos.add(unit.position);
+            overlapping.push(entry);
+          }
+        }
+      }
+      if (overlapping.length > 1) return this.duplicateEntries(overlapping, { preserveSelection: false });
+    }
+    this.activeIndex = this.menu.hidden ? this.unitIndexForPosition(sel.$from.pos) : this.activeIndex;
+    const unit = this.movableUnit(this.currentUnit());
     if (!unit) return false;
     const position = unit.position + unit.node.nodeSize;
     this.dispatch(this.editor.state.tr.insert(position, unit.node), position + 1);
     return true;
   }
 
-  deleteUnits(topUnits) {
+  deleteUnits(topUnits, replacement = null, { selectNext = false, preserveHistorySelection = false } = {}) {
     if (!topUnits.length) return;
+    const recordBlockAction = selectNext || preserveHistorySelection;
+    const beforeRange = recordBlockAction ? this.selectionRangeFromEntries(topUnits) : null;
+    if (recordBlockAction) this.closeHistoryBoundary();
     const doc = this.editor.state.doc;
     const schema = this.editor.schema;
     const tr = this.editor.state.tr;
     const ops = this.collectDeleteOps(topUnits, doc);
     ops.sort((a, b) => b.from - a.from);
     let focusPos = ops.at(-1)?.from ?? 0;
+    const stepIdx = tr.steps.length;
     for (const op of ops) {
-      if (op.replaceWithParagraph) {
+      if (replacement && op === ops.at(-1)) {
+        const first = topUnits[0].unit;
+        if (first.kind === 'listItem' && first.position === op.from) {
+          const list = tr.doc.nodeAt(first.parentListPos);
+          const offset = first.position - first.parentListPos - 1;
+          const before = list.content.cut(0, offset);
+          const after = list.content.cut(offset + first.node.nodeSize);
+          if (replacement.childCount === 1 && replacement.firstChild.type === list.type) {
+            tr.replaceWith(op.from, op.to, replacement.firstChild.content);
+          } else {
+            const parts = [];
+            if (before.size) parts.push(list.copy(before));
+            replacement.forEach(node => parts.push(node));
+            if (after.size) parts.push(list.copy(after));
+            tr.replaceWith(first.parentListPos, first.parentListPos + list.nodeSize, parts);
+          }
+        } else tr.replaceWith(op.from, op.to, replacement);
+      } else if (op.replaceWithParagraph) {
         tr.replaceWith(op.from, op.to, schema.nodes.paragraph.create());
       } else {
         tr.delete(op.from, op.to);
@@ -1027,11 +1782,18 @@ export class BlockControls {
       tr.replaceWith(0, tr.doc.content.size, schema.nodes.paragraph.create());
       focusPos = 1;
     }
+    const afterRange = replacement && beforeRange
+      ? { start: tr.mapping.slice(stepIdx).map(beforeRange.start, -1), end: tr.mapping.slice(stepIdx).map(beforeRange.end, 1) }
+      : null;
     this.clearMultiSelection(false);
-    this.dispatch(tr, focusPos);
+    this.dispatch(tr, focusPos, selectNext, {
+      preserveScroll: selectNext,
+      historyMeta: recordBlockAction ? { isBlockAction: true, beforeRange, ...(afterRange ? { afterRange } : { afterNear: focusPos }) } : null,
+    });
+    if (selectNext) this.selectNavigableNear(focusPos);
   }
 
-  collectDeleteOps(topUnits, doc) {
+  collectDeleteOps(topUnits, doc, { keepContainerShell = false } = {}) {
     const selectedPosSet = new Set(topUnits.map(entry => entry.unit.position));
     const listGroups = new Map();
     const containerGroups = new Map();
@@ -1057,10 +1819,14 @@ export class BlockControls {
         handledListPos.add(listPos);
         const resolved = doc.resolve(listPos);
         const outerParent = resolved.parent;
-        if (containerTypes.has(outerParent.type.name) && outerParent.childCount === 1) {
+        const isSoleBodyChild = containerTypes.has(outerParent.type.name)
+          && (outerParent.type.name === 'toggleBlock' ? outerParent.childCount === 2 : outerParent.childCount === 1);
+        if (isSoleBodyChild) {
           const outerPos = resolved.before();
           if (!selectedPosSet.has(outerPos)) {
-            if (outerParent.type.name === 'callout' && outerParent.attrs.title) {
+            const keepWrapper = (outerParent.type.name === 'callout' && (keepContainerShell || outerParent.attrs.title))
+              || (outerParent.type.name === 'toggleBlock' && (keepContainerShell || outerParent.firstChild.content.size > 0));
+            if (keepWrapper) {
               ops.push({ from: listPos, to: listPos + info.parent.nodeSize, replaceWithParagraph: true });
             } else {
               ops.push({ from: outerPos, to: outerPos + outerParent.nodeSize, replaceWithParagraph: false });
@@ -1073,10 +1839,13 @@ export class BlockControls {
     }
 
     for (const [cPos, info] of containerGroups) {
-      if (info.count >= info.parent.childCount && !selectedPosSet.has(cPos)) {
+      const neededChildren = info.parent.type.name === 'toggleBlock' ? info.parent.childCount - 1 : info.parent.childCount;
+      if (info.count >= neededChildren && !selectedPosSet.has(cPos)) {
         handledContainerPos.add(cPos);
-        if (info.parent.type.name === 'callout' && info.parent.attrs.title) {
+        if (info.parent.type.name === 'callout' && (keepContainerShell || info.parent.attrs.title)) {
           ops.push({ from: cPos + 1, to: cPos + info.parent.nodeSize - 1, replaceWithParagraph: true });
+        } else if (info.parent.type.name === 'toggleBlock' && (keepContainerShell || info.parent.firstChild.content.size > 0)) {
+          ops.push({ from: cPos + 1 + info.parent.firstChild.nodeSize, to: cPos + info.parent.nodeSize - 1, replaceWithParagraph: true });
         } else {
           ops.push({ from: cPos, to: cPos + info.parent.nodeSize, replaceWithParagraph: false });
         }
@@ -1092,33 +1861,83 @@ export class BlockControls {
   }
 
   deleteBlock() {
-    if (this.selectedIndices.size) { this.deleteSelected(); return; }
+    if (this.selectedIndices.size) { this.deleteSelected(); return true; }
     const unit = this.currentUnit();
-    if (!unit) return;
+    if (!unit) return false;
     this.deleteUnits([{ index: this.activeIndex, unit }]);
+    return true;
   }
 
-  findAdjacentTarget(direction, sourceUnit = this.currentUnit()) {
+  findAdjacentTarget(direction, sourceUnit = this.currentUnit(), { skipContainers = false } = {}) {
     if (!sourceUnit) return null;
     const startIndex = this.units.indexOf(sourceUnit);
     if (startIndex < 0) return null;
     const sourceStart = sourceUnit.position;
     const sourceEnd = sourceUnit.position + sourceUnit.node.nodeSize;
+
+    const inRealContainer = sourceUnit.parentContainer && realContainerTypes.has(sourceUnit.parentContainer.type.name);
+    if (inRealContainer) {
+      const parentPos = sourceUnit.parentContainerPos;
+      const parentEnd = parentPos + sourceUnit.parentContainer.nodeSize;
+      const parentUnit = this.units.find(u => u.position === parentPos);
+      if (skipContainers && parentUnit) {
+        return { mode: 'sibling', unit: this.movableUnit(parentUnit), after: direction > 0 };
+      }
+      if (direction < 0) {
+        for (let index = startIndex - 1; index >= 0; index--) {
+          const candidate = this.units[index];
+          if (candidate.position <= parentPos) break;
+          if (candidate.depth <= sourceUnit.depth) {
+            if (!skipContainers && realContainerTypes.has(candidate.node.type.name)) {
+              return { mode: 'into-container', unit: candidate, atStart: false };
+            }
+            return { mode: 'sibling', unit: this.movableUnit(candidate), after: false };
+          }
+        }
+        if (parentUnit) return { mode: 'sibling', unit: this.movableUnit(parentUnit), after: false };
+      } else {
+        for (let index = startIndex + 1; index < this.units.length; index++) {
+          const candidate = this.units[index];
+          if (candidate.position >= parentEnd) break;
+          if (candidate.position >= sourceStart && candidate.position < sourceEnd) continue;
+          if (candidate.depth <= sourceUnit.depth) {
+            if (!skipContainers && realContainerTypes.has(candidate.node.type.name)) {
+              return { mode: 'into-container', unit: candidate, atStart: true };
+            }
+            return { mode: 'sibling', unit: this.movableUnit(candidate), after: true };
+          }
+        }
+        if (parentUnit) return { mode: 'sibling', unit: this.movableUnit(parentUnit), after: true };
+      }
+    }
+
     if (direction < 0) {
-      if (startIndex <= 0) return null;
-      return { mode: 'sibling', unit: this.movableUnit(this.units[startIndex - 1]), after: false };
+      for (let index = startIndex - 1; index >= 0; index--) {
+        const candidate = this.units[index];
+        if (candidate.depth <= sourceUnit.depth) {
+          if (!skipContainers && realContainerTypes.has(candidate.node.type.name)) {
+            return { mode: 'into-container', unit: candidate, atStart: false };
+          }
+          return { mode: 'sibling', unit: this.movableUnit(candidate), after: false };
+        }
+      }
+      return null;
     }
     for (let index = startIndex + 1; index < this.units.length; index++) {
       const candidate = this.units[index];
       if (candidate.position >= sourceStart && candidate.position < sourceEnd) continue;
+      if (candidate.depth > sourceUnit.depth) continue;
+      if (!skipContainers && realContainerTypes.has(candidate.node.type.name)) {
+        return { mode: 'into-container', unit: candidate, atStart: true };
+      }
       return { mode: 'sibling', unit: this.movableUnit(candidate), after: true };
     }
     return null;
   }
 
-  moveByStep(direction, focusEditor = true) {
+  moveByStep(direction, focusEditor = true, options = {}) {
     const source = this.movableUnit(this.currentUnit());
-    const target = this.findAdjacentTarget(direction, source);
+    const target = this.findAdjacentTarget(direction, source, options);
     if (!source || !target) { this.closeMenu(); return false; }
     this.moveUnits([{ index: this.units.indexOf(source), unit: source }], target, focusEditor);
     return true;
@@ -1130,6 +1949,7 @@ export class BlockControls {
     const sourceUnits = sourceEntries.map(entry => entry.unit);
     const target = dropTarget.unit;
     const mode = dropTarget.mode || 'sibling';
+    const allListItems = sourceUnits.every(unit => unit.kind === 'listItem');
 
     if (sourceUnits.some(s => target.position >= s.position && target.position < s.position + s.node.nodeSize)) {
       this.closeMenu();
@@ -1139,8 +1959,10 @@ export class BlockControls {
     let insertPos;
     let payloadNodes;
     let replaceRange = null;
+    let splitListPos = null;
+    let expandTarget = null;
 
-    if (mode === 'nest-list' && target.kind === 'listItem') {
+    if (mode === 'nest-list' && target.kind === 'listItem' && allListItems) {
       const items = sourceUnits.map(unit => convertToListItem(unit, target.listType, schema));
       const lastChild = target.node.lastChild;
       if (lastChild && lastChild.type.name === target.listType) {
@@ -1151,8 +1973,14 @@ export class BlockControls {
         payloadNodes = [schema.nodes[target.listType].create(target.parentList.attrs, items)];
       }
     } else if (mode === 'into-container' && containerTypes.has(target.node.type.name)) {
-      insertPos = target.position + target.node.nodeSize - 1;
+      const containerHeadSize = target.node.type.name === 'toggleBlock' ? target.node.firstChild.nodeSize : 0;
+      insertPos = dropTarget.atStart
+        ? target.position + 1 + containerHeadSize
+        : target.position + target.node.nodeSize - 1;
       payloadNodes = wrapUnitsAsPayload(this.keepCentering(sourceUnits, target, mode), 'block', null, schema);
+      if (target.node.type.name === 'toggleBlock' || target.node.type.name === 'callout') {
+        expandTarget = { pos: target.position, type: target.node.type.name };
+      }
       if (
         target.node.type.name === 'callout' &&
         target.node.childCount === 1 &&
@@ -1160,7 +1988,39 @@ export class BlockControls {
         target.node.firstChild.content.size === 0
       ) {
         replaceRange = { from: target.position + 1, to: target.position + target.node.nodeSize - 1 };
+      } else if (
+        target.node.type.name === 'toggleBlock' &&
+        target.node.childCount === 2 &&
+        target.node.child(1).type.name === 'paragraph' &&
+        target.node.child(1).content.size === 0
+      ) {
+        replaceRange = { from: target.position + 1 + target.node.firstChild.nodeSize, to: target.position + target.node.nodeSize - 1 };
       }
+    } else if (target.kind === 'listItem' && !allListItems) {
+      // Moving a non-list block (such as a heading) past a list/task item must split the list
+      // rather than absorbing the block into the list and stripping its block type.
+      let resolvedTarget = target;
+      while (resolvedTarget.kind === 'listItem') {
+        const parentName = this.editor.state.doc.resolve(resolvedTarget.parentListPos).parent.type.name;
+        if (parentName !== 'listItem' && parentName !== 'taskItem') break;
+        const enclosing = [...this.units].reverse().find(unit =>
+          unit.kind === 'listItem'
+          && unit.position <= resolvedTarget.parentListPos
+          && unit.position + unit.node.nodeSize > resolvedTarget.parentListPos,
+        );
+        if (!enclosing || enclosing === resolvedTarget) break;
+        resolvedTarget = enclosing;
+      }
+      const splitIndex = dropTarget.after ? resolvedTarget.indexInList + 1 : resolvedTarget.indexInList;
+      if (splitIndex <= 0) {
+        insertPos = resolvedTarget.parentListPos;
+      } else if (splitIndex >= resolvedTarget.parentList.childCount) {
+        insertPos = resolvedTarget.parentListPos + resolvedTarget.parentList.nodeSize;
+      } else {
+        splitListPos = dropTarget.after ? resolvedTarget.position + resolvedTarget.node.nodeSize : resolvedTarget.position;
+        insertPos = splitListPos + 1;
+      }
+      payloadNodes = wrapUnitsAsPayload(this.keepCentering(sourceUnits, { position: resolvedTarget.parentListPos }, mode), 'block', null, schema);
     } else {
       insertPos = dropTarget.after ? target.position + target.node.nodeSize : target.position;
       if (sourceUnits.some(s => insertPos >= s.position && insertPos <= s.position + s.node.nodeSize)) {
@@ -1172,8 +2032,11 @@ export class BlockControls {
         : wrapUnitsAsPayload(this.keepCentering(sourceUnits, target, mode), 'block', null, schema);
     }
 
-    const deleteOps = this.collectDeleteOps(sourceEntries, this.editor.state.doc);
+    const deleteOps = this.collectDeleteOps(sourceEntries, this.editor.state.doc, { keepContainerShell: true });
+    const beforeRange = !focusEditor || this.selectedIndices.size > 0 ? this.selectionRangeFromEntries(sourceEntries) : null;
+    if (beforeRange) this.closeHistoryBoundary();
     const tr = this.editor.state.tr;
+    if (splitListPos !== null) tr.split(splitListPos, 1);
     if (replaceRange) {
       tr.replaceWith(replaceRange.from, replaceRange.to, payloadNodes);
       insertPos = replaceRange.from;
@@ -1185,66 +2048,147 @@ export class BlockControls {
     const insertedByteSize = payloadNodes.reduce((sum, node) => sum + node.nodeSize, 0);
     const mappedDeletes = deleteOps
       .map(op => ({
-        from: tr.mapping.map(op.from),
-        to: tr.mapping.map(op.to),
+        from: tr.mapping.map(op.from, 1),
+        to: tr.mapping.map(op.to, -1),
         replaceWithParagraph: op.replaceWithParagraph,
       }))
       .sort((a, b) => b.from - a.from);
 
     for (const op of mappedDeletes) {
-      if (op.replaceWithParagraph) tr.replaceWith(op.from, op.to, schema.nodes.paragraph.create());
-      else tr.delete(op.from, op.to);
+      if (op.replaceWithParagraph) {
+        tr.replaceWith(op.from, op.to, schema.nodes.paragraph.create());
+      } else {
+        tr.delete(op.from, op.to);
+        const $boundary = tr.doc.resolve(op.from);
+        if (
+          $boundary.nodeBefore
+          && $boundary.nodeAfter
+          && $boundary.nodeBefore.type === $boundary.nodeAfter.type
+          && listTypes.has($boundary.nodeBefore.type.name)
+          && canJoin(tr.doc, op.from)
+        ) {
+          tr.join(op.from);
+        }
+      }
     }
     const finalMappedStart = tr.mapping.slice(stepIndexBeforeDeletes).map(insertPos, -1);
     const finalMappedEnd = Math.min(finalMappedStart + insertedByteSize, tr.doc.content.size);
     const caretPos = Math.min(Math.max(1, finalMappedStart + 1), tr.doc.content.size);
+    if (expandTarget) {
+      const mappedContainerPos = tr.mapping.slice(stepIndexBeforeDeletes).map(expandTarget.pos, -1);
+      tr.setMeta(expandTarget.type === 'toggleBlock' ? toggleExpandPluginKey : calloutExpandPluginKey, mappedContainerPos);
+    }
 
     this.clearMultiSelection(false);
-    this.dispatch(tr, caretPos, !focusEditor);
+    this.dispatch(tr, caretPos, !focusEditor, {
+      preserveScroll: !focusEditor,
+      historyMeta: beforeRange ? { isBlockAction: true, beforeRange, afterRange: { start: finalMappedStart, end: finalMappedEnd }, focusEnd: finalMappedStart >= beforeRange.start } : null,
+    });
     return { start: finalMappedStart, end: finalMappedEnd };
   }
 
-  moveSelectedByStep(direction) {
+  selectUnitsInRange(start, end, focusEnd = false, { scroll = true } = {}) {
+    this.selectedIndices.clear();
+    for (let i = 0; i < this.units.length; i++) {
+      const unit = this.units[i];
+      if (unit.position >= start && unit.position < end) {
+        const hasAncestor = [...this.selectedIndices].some(idx => {
+          const other = this.units[idx];
+          return other && unit.position >= other.position && unit.position < other.position + other.node.nodeSize;
+        });
+        if (!hasAncestor) this.selectedIndices.add(i);
+      }
+    }
+    const sorted = [...this.selectedIndices].sort((a, b) => a - b);
+    this.selectionAnchor = sorted[0] ?? null;
+    this.selectionCursor = focusEnd ? (sorted.at(-1) ?? null) : (sorted[0] ?? null);
+    if (this.selectionCursor !== null) {
+      this.activeIndex = this.selectionCursor;
+      if (!this.editor.isDestroyed && this.editor.view.hasFocus()) this.editor.view.dom.blur();
+      this.positionControls();
+      if (scroll) this.editor.view.nodeDOM(this.units[this.selectionCursor].position)?.scrollIntoView?.({ block: 'nearest' });
+    }
+    this.syncSelectionUI();
+  }
+
+  selectNavigableNear(pos) {
+    if (!this.units.length) return;
+    let target = this.units.findIndex((unit, index) => this.isNavigableUnitIndex(index) && unit.position + unit.node.nodeSize > pos);
+    if (target < 0) {
+      for (let i = this.units.length - 1; i >= 0; i--) {
+        if (this.isNavigableUnitIndex(i)) { target = i; break; }
+      }
+    }
+    if (target >= 0) this.selectBlock(target);
+  }
+
+  moveSelectedByStep(direction, options = {}) {
     const entries = this.selectedTopUnits().map(entry => this.movableEntry(entry));
     if (!entries.length) return false;
     const edgeUnit = direction < 0 ? entries[0].unit : entries.at(-1).unit;
-    const target = this.findAdjacentTarget(direction, edgeUnit);
+    const target = this.findAdjacentTarget(direction, edgeUnit, options);
     if (!target) return false;
-    const range = this.moveUnits(entries, target, true);
-    if (range) {
-      for (let i = 0; i < this.units.length; i++) {
-        const unit = this.units[i];
-        if (unit.position >= range.start && unit.position < range.end) {
-          const hasAncestor = [...this.selectedIndices].some(idx => {
-            const other = this.units[idx];
-            return other && unit.position >= other.position && unit.position < other.position + other.node.nodeSize;
-          });
-          if (!hasAncestor) this.selectedIndices.add(i);
-        }
+    const range = this.moveUnits(entries, target, false);
+    if (range) this.selectUnitsInRange(range.start, range.end, direction >= 0);
+    return true;
+  }
+
+  duplicateEntries(rawEntries, { preserveSelection = true } = {}) {
+    const seenPos = new Set();
+    const entries = [];
+    for (const entry of rawEntries) {
+      const normalized = this.movableEntry(entry);
+      if (normalized?.unit && !seenPos.has(normalized.unit.position)) {
+        seenPos.add(normalized.unit.position);
+        entries.push(normalized);
       }
-      this.selectionAnchor = [...this.selectedIndices][0] ?? null;
-      this.syncSelectionUI();
     }
+    if (!entries.length) return false;
+    const doc = this.editor.state.doc;
+    const schema = this.editor.schema;
+    const units = entries.map(e => e.unit);
+    const firstUnit = units[0];
+    const lastUnit = units.at(-1);
+    const sameList = units.every(u => u.kind === 'listItem' && u.parentListPos === firstUnit.parentListPos);
+
+    let payload;
+    let insertPos = lastUnit.position + lastUnit.node.nodeSize;
+    if (sameList) {
+      payload = units.map(u => u.node);
+    } else {
+      payload = wrapUnitsAsPayload(units, 'block', null, schema);
+      const containerPos = firstUnit.parentContainerPos;
+      const sameContainer = Number.isInteger(containerPos) && units.every(u => u.parentContainerPos === containerPos);
+      const resolved = doc.resolve(lastUnit.position);
+      if (sameContainer) {
+        const containerDepth = doc.resolve(containerPos).depth + 1;
+        if (resolved.depth > containerDepth) insertPos = resolved.after(containerDepth + 1);
+      } else if (resolved.depth >= 1) {
+        insertPos = resolved.after(1);
+      }
+    }
+
+    const beforeRange = preserveSelection ? this.selectionRangeFromEntries(entries) : null;
+    if (preserveSelection) this.closeHistoryBoundary();
+    const payloadSize = payload.reduce((sum, node) => sum + node.nodeSize, 0);
+    const tr = this.editor.state.tr.insert(insertPos, payload);
+    this.clearMultiSelection(false);
+    this.dispatch(tr, insertPos + 1, preserveSelection, {
+      preserveScroll: preserveSelection,
+      historyMeta: preserveSelection ? { isBlockAction: true, beforeRange, afterRange: { start: insertPos, end: insertPos + payloadSize } } : null,
+    });
+    if (preserveSelection) this.selectUnitsInRange(insertPos, insertPos + payloadSize);
     return true;
   }
 
   duplicateSelected() {
-    const entries = this.selectedTopUnits();
-    if (!entries.length) return false;
-    const schema = this.editor.schema;
-    const lastUnit = entries.at(-1).unit;
-    const payload = wrapUnitsAsPayload(entries.map(e => e.unit), lastUnit.kind === 'listItem' ? 'listItem' : 'block', lastUnit.listType, schema);
-    const insertPos = lastUnit.position + lastUnit.node.nodeSize;
-    const tr = this.editor.state.tr.insert(insertPos, payload);
-    this.clearMultiSelection(false);
-    this.dispatch(tr, insertPos + 1);
-    return true;
+    return this.duplicateEntries(this.selectedTopUnits(), { preserveSelection: true });
   }
 
   deleteSelected() {
     const entries = this.selectedTopUnits();
     if (!entries.length) return;
-    this.deleteUnits(entries);
+    this.deleteUnits(entries, null, { selectNext: true });
   }
 
   wrapSelected(wrapType) {
@@ -1258,17 +2202,28 @@ export class BlockControls {
       wrapperNode = schema.nodes[wrapType].create(null, items);
     } else {
       const innerNodes = wrapUnitsAsPayload(units, 'block', null, schema);
-      const attrs = wrapType === 'callout' ? { type: 'note', title: '', fold: null } : undefined;
-      wrapperNode = schema.nodes[wrapType]?.create(attrs, innerNodes);
+      if (wrapType === 'toggleBlock') {
+        const firstNode = innerNodes[0];
+        const useAsSummary = innerNodes.length > 1 && firstNode?.type.name === 'paragraph';
+        const summary = schema.nodes.toggleSummary.create(null, useAsSummary ? firstNode.content : undefined);
+        const body = useAsSummary ? innerNodes.slice(1) : innerNodes;
+        wrapperNode = schema.nodes.toggleBlock.create({ open: false }, [summary, ...(body.length ? body : [schema.nodes.paragraph.create()])]);
+      } else {
+        const attrs = wrapType === 'callout' ? { type: 'note', title: '', fold: null } : undefined;
+        wrapperNode = schema.nodes[wrapType]?.create(attrs, innerNodes);
+      }
     }
     if (!wrapperNode) return;
 
+    const beforeRange = this.selectionRangeFromEntries(entries);
+    this.closeHistoryBoundary();
     const firstUnit = units[0];
     const insertPos = firstUnit.kind === 'listItem' && firstUnit.parentList.childCount === entries.filter(e => e.unit.parentListPos === firstUnit.parentListPos).length
       ? firstUnit.parentListPos
       : firstUnit.position;
     const deleteOps = this.collectDeleteOps(entries, this.editor.state.doc);
     const tr = this.editor.state.tr.insert(insertPos, wrapperNode);
+    const stepIndexBeforeDeletes = tr.steps.length;
     const mappedDeletes = deleteOps
       .map(op => ({ from: tr.mapping.map(op.from), to: tr.mapping.map(op.to), replaceWithParagraph: op.replaceWithParagraph }))
       .sort((a, b) => b.from - a.from);
@@ -1276,8 +2231,14 @@ export class BlockControls {
       if (op.replaceWithParagraph) tr.replaceWith(op.from, op.to, schema.nodes.paragraph.create());
       else tr.delete(op.from, op.to);
     }
+    const finalStart = tr.mapping.slice(stepIndexBeforeDeletes).map(insertPos, -1);
+    const finalEnd = Math.min(finalStart + wrapperNode.nodeSize, tr.doc.content.size);
     this.clearMultiSelection(false);
-    this.dispatch(tr, Math.min(insertPos + 2, tr.doc.content.size));
+    this.dispatch(tr, Math.min(finalStart + 2, tr.doc.content.size), true, {
+      preserveScroll: true,
+      historyMeta: { isBlockAction: true, beforeRange, afterRange: { start: finalStart, end: finalEnd } },
+    });
+    this.selectUnitsInRange(finalStart, finalEnd);
   }
 
   // ==> Section 5 - Pointer Drag And Drop Lifecycle <==
@@ -1314,6 +2275,18 @@ export class BlockControls {
           const bodyDom = outerDom.querySelector(':scope > [data-callout-body]');
           const collapsed = bodyDom?.hidden;
           const activeBox = collapsed ? outerRect : titleRect;
+          if (clientX >= activeBox.left && clientX <= activeBox.right && clientY >= activeBox.top + 4 && clientY <= activeBox.bottom - 4) {
+            return { mode: 'into-container', unit, rect: outerRect };
+          }
+        }
+      } else if (unit.node.type.name === 'toggleBlock') {
+        const outerDom = this.editor.view.nodeDOM(unit.position);
+        const summaryDom = outerDom instanceof Element ? outerDom.querySelector('.toggle-summary') : null;
+        if (summaryDom) {
+          const summaryRect = summaryDom.getBoundingClientRect();
+          const outerRect = outerDom.getBoundingClientRect();
+          const collapsed = outerDom.dataset.open === 'false';
+          const activeBox = collapsed ? outerRect : summaryRect;
           if (clientX >= activeBox.left && clientX <= activeBox.right && clientY >= activeBox.top + 4 && clientY <= activeBox.bottom - 4) {
             return { mode: 'into-container', unit, rect: outerRect };
           }
@@ -1355,7 +2328,7 @@ export class BlockControls {
       }
     }
 
-    if (best && best.unit.kind === 'listItem' && best.after && clientX >= best.rect.left + 24) {
+    if (best && best.unit.kind === 'listItem' && best.after && clientX >= best.rect.left + 24 && sourceUnits.every(unit => unit.kind === 'listItem')) {
       return {
         mode: 'nest-list',
         unit: best.unit,
@@ -1446,9 +2419,9 @@ export class BlockControls {
   }
 
   destroy() {
+    this.removeClipboard();
     this.resizeObserver?.disconnect();
     this.editor.off('transaction', this.boundTransaction);
-    this.editor.off('selectionUpdate', this.boundTransaction);
     document.removeEventListener('pointermove', this.boundPointer);
     document.removeEventListener('pointermove', this.boundWindowPointerMove);
     document.removeEventListener('pointerup', this.boundWindowPointerUp);
@@ -1466,6 +2439,7 @@ export class BlockControls {
     this.controls.removeEventListener('pointerenter', this.boundControlsEnter);
     this.controls.removeEventListener('pointerleave', this.boundControlsLeave);
     this.controls.remove();
+    this.closeCalloutSubmenu();
     this.menu.remove();
     this.indicator.remove();
     this.containerHighlight.remove();

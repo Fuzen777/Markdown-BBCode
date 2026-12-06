@@ -1,14 +1,25 @@
 // ==> Section 1 - Obsidian Callout Syntax <==
 import { Node, mergeAttributes } from '@tiptap/core';
+import { Plugin, PluginKey } from '@tiptap/pm/state';
+
+export const calloutExpandPluginKey = new PluginKey('calloutExpand');
 
 export function calloutTitle(attributes) {
   return attributes.title || String(attributes.type || 'note').replaceAll('-', ' ').replace(/\b\w/g, character => character.toUpperCase());
 }
 
-const standardCalloutTypes = [
-  ['note', 'Note'], ['info', 'Info'], ['tip', 'Tip'], ['success', 'Success'],
-  ['warning', 'Warning'], ['caution', 'Caution'], ['danger', 'Danger'], ['error', 'Error'],
-  ['abstract', 'Abstract'], ['quote', 'Quote'], ['example', 'Example'],
+export const STANDARD_CALLOUT_TYPES = [
+  { value: 'note', label: 'Note', tone: 'info', aliases: ['callout'] },
+  { value: 'info', label: 'Info', tone: 'info', aliases: ['information'] },
+  { value: 'tip', label: 'Tip', tone: 'success', aliases: ['hint'] },
+  { value: 'success', label: 'Success', tone: 'success', aliases: ['check', 'done'] },
+  { value: 'warning', label: 'Warning', tone: 'warning', aliases: ['warn', 'attention'] },
+  { value: 'caution', label: 'Caution', tone: 'warning', aliases: ['careful'] },
+  { value: 'danger', label: 'Danger', tone: 'error', aliases: ['critical'] },
+  { value: 'error', label: 'Error', tone: 'error', aliases: ['fail', 'failure', 'bug'] },
+  { value: 'abstract', label: 'Abstract', tone: 'info', aliases: ['summary', 'tldr'] },
+  { value: 'quote', label: 'Quote', tone: 'neutral', aliases: ['cite'] },
+  { value: 'example', label: 'Example', tone: 'neutral', aliases: ['demo'] },
 ];
 
 export const Callout = Node.create({
@@ -48,10 +59,32 @@ export const Callout = Node.create({
   },
 
   // ==> Section 2 - Editable Callout Header <==
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: calloutExpandPluginKey,
+        state: {
+          init: () => null,
+          apply: tr => tr.getMeta(calloutExpandPluginKey) ?? null,
+        },
+      }),
+    ];
+  },
   addNodeView() {
     return ({ node, getPos, editor }) => {
       let currentNode = node;
-      let expanded = node.attrs.fold !== '-';
+      const shouldAutoExpand = targetNode => {
+        const state = editor?.view ? editor.state : null;
+        if (!state) return false;
+        const expandedMeta = calloutExpandPluginKey.getState(state);
+        if (typeof expandedMeta === 'number' && state.doc.nodeAt(expandedMeta) === targetNode) return true;
+        const $from = state.selection.$from;
+        for (let d = $from.depth; d >= 1; d--) {
+          if ($from.node(d) === targetNode) return true;
+        }
+        return false;
+      };
+      let expanded = node.attrs.fold !== '-' || shouldAutoExpand(node);
       const container = document.createElement('aside');
       container.className = 'callout';
       const header = document.createElement('div');
@@ -66,7 +99,7 @@ export const Callout = Node.create({
       const typeSelect = document.createElement('select');
       typeSelect.className = 'callout-type-select';
       typeSelect.setAttribute('aria-label', 'Callout Type');
-      for (const [value, label] of standardCalloutTypes) typeSelect.add(new Option(label, value));
+      for (const { value, label } of STANDARD_CALLOUT_TYPES) typeSelect.add(new Option(label, value));
       const foldSelect = document.createElement('select');
       foldSelect.className = 'callout-fold-select';
       foldSelect.setAttribute('aria-label', 'Callout Folding');
@@ -80,7 +113,7 @@ export const Callout = Node.create({
         title.placeholder = calloutTitle({ ...currentNode.attrs, title: '' });
         title.readOnly = !editor.isEditable;
         for (const option of typeSelect.querySelectorAll('[data-custom]')) option.remove();
-        if (!standardCalloutTypes.some(([value]) => value === calloutType)) {
+        if (!STANDARD_CALLOUT_TYPES.some(({ value }) => value === calloutType)) {
           const customOption = new Option(calloutTitle({ type: calloutType }), calloutType);
           customOption.dataset.custom = 'true';
           typeSelect.add(customOption);
@@ -128,6 +161,17 @@ export const Callout = Node.create({
           if (updatedNode.type !== node.type) return false;
           if (currentNode.attrs.fold !== updatedNode.attrs.fold) expanded = updatedNode.attrs.fold !== '-';
           currentNode = updatedNode;
+          if (shouldAutoExpand(updatedNode)) expanded = true;
+          if (typeof getPos === 'function') {
+            const pos = getPos();
+            if (typeof pos === 'number') {
+              const sel = editor.state.selection;
+              const expandedMeta = calloutExpandPluginKey.getState(editor.state);
+              if (expandedMeta === pos || (sel.$from.pos > pos && sel.$from.pos < pos + updatedNode.nodeSize)) {
+                expanded = true;
+              }
+            }
+          }
           updateDisplay();
           return true;
         },

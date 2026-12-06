@@ -1,7 +1,7 @@
 // ==> Section 1 - Problem Marker Mapping <==
 // Pure mapping from lint problems (1-based lines in the full source) onto Hybrid blocks,
 // Visual top-level block ordinals and floating-rail positions. Loaded with the marker chunk.
-import { lineColumnToOffset, countLines, blockIndexAtOffset, contentBlockOrdinal } from './lint-locate.js';
+import { lineColumnToOffset, countLines, blockIndexAtOffset, contentBlockOrdinal, listItemIndexInBlock, splitMixedTaskListBlocks } from './lint-locate.js';
 
 function worse(current, next) {
   return current === 'error' || next === 'error' ? 'error' : 'warning';
@@ -24,6 +24,40 @@ export function locateProblems(source, prefixLength, problems) {
   return located;
 }
 
+function collectMarkerTargets(blocks, located, mapBlockKey) {
+  const blockMarks = new Map();
+  const itemMarks = new Map();
+  for (const entry of located) {
+    const index = blockIndexAtOffset(blocks, entry.bodyOffset);
+    if (index < 0) continue;
+    const key = mapBlockKey(index);
+    const block = blocks[index];
+    const itemIndex = listItemIndexInBlock(block, entry.bodyOffset - block.start);
+    if (itemIndex >= 0) {
+      let map = itemMarks.get(key);
+      if (!map) {
+        map = new Map();
+        itemMarks.set(key, map);
+      }
+      map.set(itemIndex, worse(map.get(itemIndex), entry.problem.severity));
+    } else {
+      blockMarks.set(key, worse(blockMarks.get(key), entry.problem.severity));
+    }
+  }
+  return { blockMarks, itemMarks };
+}
+
+// Hybrid: block indices vs depth-first list item indices inside list/container blocks.
+export function hybridMarkerTargets(blocks, located) {
+  return collectMarkerTargets(blocks, located, index => index);
+}
+
+// Visual: non-space top-level block ordinals vs depth-first list item indices inside each block.
+export function visualMarkerTargets(blocks, located) {
+  const visualBlocks = splitMixedTaskListBlocks(blocks);
+  return collectMarkerTargets(visualBlocks, located, index => contentBlockOrdinal(visualBlocks, index));
+}
+
 // Hybrid: block index -> worst severity.
 export function hybridBlockSeverities(blocks, located) {
   const marks = new Map();
@@ -37,11 +71,12 @@ export function hybridBlockSeverities(blocks, located) {
 
 // Visual: n-th non-space top-level block -> worst severity (same mapping as the Lint tab's jump).
 export function visualBlockSeverities(blocks, located) {
+  const visualBlocks = splitMixedTaskListBlocks(blocks);
   const marks = new Map();
   for (const entry of located) {
-    const index = blockIndexAtOffset(blocks, entry.bodyOffset);
+    const index = blockIndexAtOffset(visualBlocks, entry.bodyOffset);
     if (index < 0) continue;
-    const ordinal = contentBlockOrdinal(blocks, index);
+    const ordinal = contentBlockOrdinal(visualBlocks, index);
     marks.set(ordinal, worse(marks.get(ordinal), entry.problem.severity));
   }
   return marks;

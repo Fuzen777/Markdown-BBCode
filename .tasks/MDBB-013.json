@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-013",
+  "aliases": [],
+  "title": "Improve color swatch contrast, names, and search",
+  "description": "FEAT - Improve the color swatches palettes : more distinct colors (e.g. we have two similar whites) with ready to use tones that work well both in dark and light mode. One color name per palette (e.g. yellow, red…) for the sake of the Ctrl + Slash search. Hover should show that name instead of the exact hex code.",
+  "type": "feature",
+  "status": "pending",
+  "priority": 5,
+  "labels": [
+    "quick-win"
+  ],
+  "order": 11000.0,
+  "parent": "MDBB-012",
+  "blocked_by": [],
+  "comments": [],
+  "created_at": "2026-11-29T02:01:20Z",
+  "updated_at": "2026-11-29T02:01:20Z",
+  "closed_at": null
+}

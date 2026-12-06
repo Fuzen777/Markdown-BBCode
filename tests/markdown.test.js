@@ -1,7 +1,10 @@
 // ==> Section 1 - Markdown Conversion Tests <==
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseMarkdown, serializeMarkdown, parsePastedMarkdown, markdownToBBCode, markdownToBBCodeWithWarnings, segmentMarkdown, isHttpUrl } from '../src/markdown.js';
+import { getSchema } from '@tiptap/core';
+import { parseMarkdown, serializeMarkdown, parsePastedMarkdown, stripMarkdownFormatting, markdownToBBCode, markdownToBBCodeWithWarnings, segmentMarkdown, isHttpUrl, isImageUrl, editorExtensions } from '../src/markdown.js';
+import { bbcodeProblems } from '../src/lint/bbcode-lint.js';
+import { WIKI_LINK_WARNING } from '../src/steam-bbcode.js';
 import { importBBCode } from '../src/bbcode-import.js';
 
 const fixtures = [
@@ -49,9 +52,10 @@ test('import converts supported formats and reports losses', () => {
   assert.match(imported.markdown, /text-align: center/);
   assert.match(imported.markdown, /\|\|Secret\|\|/);
   assert.match(imported.markdown, /color: #ff0000/);
+  assert.match(imported.markdown, /<u>Underlined<\/u>/);
   assert.match(imported.warnings.join(' '), /size/);
-  assert.match(imported.warnings.join(' '), /\[u\]/);
-  assert.match(markdownToBBCode(imported.markdown), /SizedUnderlined/);
+  assert.doesNotMatch(imported.warnings.join(' '), /\[u\]/);
+  assert.match(markdownToBBCode(imported.markdown), /Sized\[u\]Underlined\[\/u\]/);
 });
 test('import preserves literal Markdown, code, nested lists, and standalone images', () => {
   const imported = importBBCode('Literal *stars* and ||pipes||\n[list][*]One[list][*]Nested[/list][*]Two[/list]\n[code][unknown]literal[/unknown][/code]\n[img=https://example.com/image.png]');
@@ -346,6 +350,61 @@ test('Nexus BBCode keeps single newlines around [quote], callouts and [code] blo
   assert.match(imported.markdown, /^Para\n\n> Quoted\n\n```\nsnippet\n```\n\nAfter$/);
 });
 
+test('Nexus BBCode separates consecutive headings with single newlines while preserving heading-to-paragraph blank lines and extra blanks', () => {
+  const source = [
+    '# S01A — Consecutive H1 before H2',
+    '',
+    '## S01B — Consecutive H2 before H3',
+    '',
+    '### S01C — Consecutive H3 before H4',
+    '',
+    '#### S01D — Consecutive H4 before H5',
+    '',
+    '##### S01E — Consecutive H5 before H6',
+    '',
+    '###### S01F — Consecutive H6 before Paragraph',
+    '',
+    'S01G — First standalone Paragraph before second Paragraph.',
+  ].join('\n');
+  const result = markdownToBBCodeWithWarnings(source);
+  assert.equal(
+    result.bbcode,
+    [
+      '[size=6][b]S01A — Consecutive H1 before H2[/b][/size]',
+      '[size=5][b]S01B — Consecutive H2 before H3[/b][/size]',
+      '[size=4][b]S01C — Consecutive H3 before H4[/b][/size]',
+      '[size=3][b]S01D — Consecutive H4 before H5[/b][/size]',
+      '[size=2][b]S01E — Consecutive H5 before H6[/b][/size]',
+      '[size=1][b]S01F — Consecutive H6 before Paragraph[/b][/size]',
+      '',
+      'S01G — First standalone Paragraph before second Paragraph.',
+    ].join('\n'),
+  );
+  assert.deepEqual(result.blockOffsets, [
+    { startLine: 0, endLine: 1 },
+    { startLine: 1, endLine: 2 },
+    { startLine: 2, endLine: 3 },
+    { startLine: 3, endLine: 4 },
+    { startLine: 4, endLine: 5 },
+    { startLine: 5, endLine: 6 },
+    { startLine: 7, endLine: 8 },
+  ]);
+  assert.equal(result.totalLines, 8);
+
+  assert.equal(
+    markdownToBBCode('# A\n\n\n## B\n\nPara'),
+    '[size=6][b]A[/b][/size]\n\n[size=5][b]B[/b][/size]\n\nPara',
+  );
+  assert.equal(
+    markdownToBBCode('> # H1\n>\n> ## H2\n>\n> Body'),
+    '[quote][size=6][b]H1[/b][/size]\n[size=5][b]H2[/b][/size]\n\nBody[/quote]',
+  );
+  assert.equal(
+    markdownToBBCode('> [!note] Info\n> # Sub'),
+    '[quote][b]Info[/b]\n[size=6][b]Sub[/b][/size][/quote]',
+  );
+});
+
 // ==> Section 3 - Steam BBCode Conversion And Import <==
 test('Steam BBCode maps headings, inline styles, code glue, embeds, flattened lists, quotes, tables and hr', () => {
   const headings = markdownToBBCodeWithWarnings('# One\n\n## Two\n\n### Three\n\n#### Four', 'steam');
@@ -554,4 +613,198 @@ test('variable-length fenced code blocks preserve inner backtick runs across par
   assert.equal(steamOut, `[code]Code\n${b3}Code inside code${b3}\nMore Code[/code]`);
   const imported = importBBCode(nexusOut);
   assert.equal(imported.markdown, fourTick);
+});
+
+test('wiki backlinks round-trip verbatim in Markdown and warn with plain display text on BBCode export', () => {
+  const samples = [
+    'See [[Page]] now.',
+    'See [[Page|Custom Alias]] now.',
+    '**[[Bold_Page|Bold_Alias]]** and *[[Folder/Sub_Page#Heading]]*',
+    'Literal `[[Code_Not_Link]]` beside [[Real_Link]]',
+    '- [[List_Page]]\n- [[Second_Page|Alias]]',
+    '- [ ] [[Task_Page|Do Task]]\n- [x] [[Done_Page]]',
+  ];
+  for (const sample of samples) {
+    const parsed = parseMarkdown(sample);
+    assert.equal(serializeMarkdown(parsed), sample, sample);
+  }
+  assert.ok(parsePastedMarkdown('See [[Page|Alias]]'));
+
+  for (const target of ['nexus', 'steam']) {
+    const plain = markdownToBBCodeWithWarnings('See **[[Folder/Page|Alias Text]]** and [[Direct_Page]].', target);
+    assert.equal(plain.bbcode, 'See [b]Alias Text[/b] and Direct_Page.');
+    assert.ok(plain.warnings.includes(WIKI_LINK_WARNING));
+    const report = bbcodeProblems('See [[Page|Alias]]\n', null, target);
+    assert.equal(report.problems[0]?.code, target === 'steam' ? 'BB-STEAM-WIKILINK' : 'BB-NEXUS-WIKILINK');
+    assert.equal(report.problems[0]?.line, 1);
+  }
+});
+
+test('stripMarkdownFormatting removes block and inline syntax while preserving plain strings and paths', () => {
+  assert.equal(stripMarkdownFormatting('## Heading Title'), 'Heading Title');
+  assert.equal(stripMarkdownFormatting('- [x] **Urgent** ~~old~~ `code` ||hidden|| [[Page|Alias]] [Link](https://example.com)'), 'Urgent old code hidden Alias Link');
+  assert.equal(stripMarkdownFormatting('> [!warning] Watch Out\n> Line one'), 'Watch Out\nLine one');
+  assert.equal(stripMarkdownFormatting('> [!note] **Callout Title**'), 'Callout Title');
+  assert.equal(stripMarkdownFormatting('C:\\Users\\Fuzen\\Mod\\_notes.txt'), 'C:\\Users\\Fuzen\\Mod\\_notes.txt');
+  assert.equal(stripMarkdownFormatting('https://example.com/guide'), 'https://example.com/guide');
+});
+
+test('toggleBlock (<details><summary>) round-trips nested toggles, fenced code and Nexus/Steam BBCode', () => {
+  const source = [
+    '<details>',
+    '<summary>Outer Title</summary>',
+    '',
+    'First line',
+    '',
+    '<details open>',
+    '<summary>Inner Toggle</summary>',
+    '',
+    '```html',
+    '</details>',
+    '```',
+    '',
+    '</details>',
+    '',
+    '</details>',
+  ].join('\n');
+  const doc = parseMarkdown(source);
+  assert.equal(doc.content[0].type, 'toggleBlock');
+  assert.equal(doc.content[0].content[0].type, 'toggleSummary');
+  assert.equal(doc.content[0].content[2].type, 'toggleBlock');
+  assert.equal(doc.content[0].content[2].attrs.open, true);
+  assert.equal(serializeMarkdown(doc), source);
+  assert.deepEqual(segmentMarkdown(source).map(b => b.type), ['toggleBlock']);
+
+  assert.equal(
+    markdownToBBCode('<details>\n<summary>Spoiler Title</summary>\n\nHidden details\n\n</details>', 'nexus'),
+    '[spoiler][b]Spoiler Title[/b]\nHidden details[/spoiler]',
+  );
+  assert.equal(
+    markdownToBBCode('<details>\n<summary></summary>\n\nOnly body\n\n</details>', 'steam'),
+    '[spoiler]Only body[/spoiler]',
+  );
+  assert.throws(() => parseMarkdown('<details>\n<summary>Unclosed</summary>\n\nText'), /Unsupported/);
+});
+
+test('tight heading spacing preserves single newline in Markdown and Nexus BBCode', () => {
+  const mixed = '# Tight\nFollow up paragraph\n\n# Spaced\n\nSeparated paragraph';
+  const doc = parseMarkdown(mixed);
+  assert.equal(doc.content[0].type, 'heading');
+  assert.equal(doc.content[0].attrs.tightAfter, true);
+  assert.equal(doc.content[2].type, 'heading');
+  assert.equal(doc.content[2].attrs.tightAfter, false);
+  assert.equal(serializeMarkdown(doc), mixed);
+  assert.equal(
+    markdownToBBCode(mixed, 'nexus'),
+    '[size=6][b]Tight[/b][/size]\nFollow up paragraph\n\n[size=6][b]Spaced[/b][/size]\n\nSeparated paragraph',
+  );
+});
+
+test('isImageUrl identifies direct HTTP(S) image links and Image sets no-referrer', () => {
+  assert.equal(isImageUrl('https://cdn.example.com/pic.png'), true);
+  assert.equal(isImageUrl('https://cdn.example.com/photo.WEBP?size=large'), true);
+  assert.equal(isImageUrl('https://pbs.twimg.com/media/abc?format=jpg'), true);
+  assert.equal(isImageUrl('https://example.com/mod-page'), false);
+  assert.equal(isImageUrl('C:\\Images\\local.png'), false);
+
+  const imageExt = editorExtensions.find(ext => ext.name === 'image');
+  assert.equal(imageExt.options.HTMLAttributes.referrerpolicy, 'no-referrer');
+});
+
+test('heading followed by task list preserves blank line while tight heading preserves single newline', () => {
+  const spaced = '## H\n\n- [ ] Task\n';
+  const spacedDoc = parseMarkdown(spaced);
+  assert.equal(spacedDoc.content[0].type, 'heading');
+  assert.equal(spacedDoc.content[0].attrs.tightAfter, false);
+  assert.equal(serializeMarkdown(spacedDoc), '## H\n\n- [ ] Task');
+
+  const tight = '## H\n- [ ] Task\n';
+  const tightDoc = parseMarkdown(tight);
+  assert.equal(tightDoc.content[0].attrs.tightAfter, true);
+  assert.equal(serializeMarkdown(tightDoc), '## H\n- [ ] Task');
+});
+
+test('heading toggle combines <details><summary><hN>...</hN></summary> across Markdown, Nexus, and Steam', () => {
+  const source = '<details>\n<summary><h2>Section Title</h2></summary>\n\nBody paragraph\n\n</details>';
+  const doc = parseMarkdown(source);
+  assert.equal(doc.content[0].type, 'toggleBlock');
+  assert.equal(doc.content[0].content[0].attrs.headingLevel, 2);
+  assert.equal(serializeMarkdown(doc), source);
+  assert.equal(markdownToBBCode(source, 'nexus'), '[spoiler][size=5][b]Section Title[/b][/size]\nBody paragraph[/spoiler]');
+  assert.equal(markdownToBBCode(source, 'steam'), '[spoiler][h2]Section Title[/h2]\nBody paragraph[/spoiler]');
+});
+
+test('underline (<u>text</u>) round-trips, exports to Nexus/Steam [u], and keeps unclosed <u> literal', () => {
+  const md = 'Plain <u>underlined</u> text.';
+  const doc = parseMarkdown(md);
+  const uText = doc.content[0].content.find(n => n.text === 'underlined');
+  assert.deepEqual(uText.marks.map(m => m.type), ['underline']);
+  assert.equal(serializeMarkdown(doc), md);
+  assert.equal(stripMarkdownFormatting(md), 'Plain underlined text.');
+  assert.equal(markdownToBBCode(md, 'nexus'), 'Plain [u]underlined[/u] text.');
+  assert.equal(markdownToBBCode(md, 'steam'), 'Plain [u]underlined[/u] text.');
+
+  const unclosed = 'Start <u> literal';
+  const rawDoc = parseMarkdown(unclosed);
+  const rawNode = rawDoc.content[0].content.find(n => n.text === '<u>');
+  assert.deepEqual(rawNode.marks.map(m => m.type), ['rawInlineHtml']);
+  assert.equal(serializeMarkdown(rawDoc), unclosed);
+});
+
+test('tight headings preserve single-newline spacing in centered blocks, blockquotes, before tables, and BBCode exports', () => {
+  const centeredToPara = '<div style="text-align: center">\n\n## Header 2\n\n</div>\nFirst paragraph.\n\nSecond paragraph.';
+  assert.equal(serializeMarkdown(parseMarkdown(centeredToPara)), centeredToPara);
+  assert.equal(
+    markdownToBBCode(centeredToPara, 'nexus'),
+    '[center][size=5][b]Header 2[/b][/size][/center]\nFirst paragraph.\n\nSecond paragraph.',
+  );
+  assert.equal(
+    markdownToBBCode(centeredToPara, 'steam'),
+    '[h2]Header 2[/h2]\nFirst paragraph.\n\nSecond paragraph.',
+  );
+
+  const centeredToCentered = '<div style="text-align: center">\n\n## Header 3\n\n</div>\n<div style="text-align: center">\n\nCentered tight.\n\n</div>\n\nNormal.';
+  assert.equal(serializeMarkdown(parseMarkdown(centeredToCentered)), centeredToCentered);
+
+  const sharedCenter = '<div style="text-align: center">\n\n## Header\nTight\n\n</div>';
+  assert.equal(serializeMarkdown(parseMarkdown(sharedCenter)), sharedCenter);
+
+  const spacedCentered = '<div style="text-align: center">\n\n## Header 2\n\n</div>\n\nSpaced.';
+  assert.equal(serializeMarkdown(parseMarkdown(spacedCentered)), spacedCentered);
+  assert.equal(markdownToBBCode(spacedCentered, 'nexus'), '[center][size=5][b]Header 2[/b][/size][/center]\n\nSpaced.');
+
+  const quoteTight = '> # Quote Heading\n> Tight line';
+  assert.equal(serializeMarkdown(parseMarkdown(quoteTight)), quoteTight);
+  const quoteSpaced = '> # Quote Heading\n>\n> Spaced line';
+  assert.equal(serializeMarkdown(parseMarkdown(quoteSpaced)), quoteSpaced);
+
+  const tableTight = '# Table Heading\n| A   | B   |\n| --- | --- |\n| 1   | 2   |\n';
+  assert.equal(serializeMarkdown(parseMarkdown(tableTight)), tableTight);
+});
+
+test('Link and WikiLink marks emit data-local-link attributes for local files/folders and omit them for external URLs', () => {
+  const schema = getSchema(editorExtensions);
+  const linkSpec = schema.marks.link.spec;
+  const wikiSpec = schema.marks.wikiLink.spec;
+
+  const fileLinkDom = linkSpec.toDOM(schema.marks.link.create({ href: 'Sub/Guide.md' }), true);
+  assert.equal(fileLinkDom[1]['data-local-link'], 'file');
+
+  const folderLinkDom = linkSpec.toDOM(schema.marks.link.create({ href: 'Sub/' }), true);
+  assert.equal(folderLinkDom[1]['data-local-link'], 'folder');
+
+  const extLinkDom = linkSpec.toDOM(schema.marks.link.create({ href: 'https://example.com' }), true);
+  assert.equal(extLinkDom[1]['data-local-link'], undefined);
+
+  const wikiFileDom = wikiSpec.toDOM(schema.marks.wikiLink.create({ target: 'Guide', hasAlias: false }), true);
+  assert.equal(wikiFileDom[1]['data-local-link'], 'file');
+
+  const wikiFolderDom = wikiSpec.toDOM(schema.marks.wikiLink.create({ target: 'Assets/', hasAlias: false }), true);
+  assert.equal(wikiFolderDom[1]['data-local-link'], 'folder');
+});
+
+test('parsePastedMarkdown ignores single-line Windows paths containing backslash sequences like \\--', () => {
+  assert.equal(parsePastedMarkdown('C:\\Users\\Fuzen\\Coding\\Apps\\Markdown BBCode\\-- Test Docs\\Sample.md'), null);
+  assert.equal(parsePastedMarkdown('D:\\Games\\Mod_v1\\_notes\\guide.txt'), null);
+  assert.ok(parsePastedMarkdown('**Bold** after C:\\Temp\\a.txt'));
 });

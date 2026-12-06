@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-002",
+  "aliases": [],
+  "title": "\"Collapse siblings\" settings - an icon in the navigator that can be quickly toggled.",
+  "description": "So when opening a folder that’s a subfolder of the same parent, the previous one collapses. ",
+  "type": "bug",
+  "status": "pending",
+  "priority": 5,
+  "labels": [],
+  "order": 750.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [],
+  "created_at": "2026-11-29T01:56:21Z",
+  "updated_at": "2026-11-29T02:00:47Z",
+  "closed_at": null
+}

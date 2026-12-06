@@ -1,7 +1,7 @@
 // ==> Section 1 - Frontmatter Preservation And On-Demand Export <==
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readDocumentSource, withDocumentMetadata, documentToBBCode, documentToBBCodeWithWarnings, hasDocumentContent } from '../src/document-format.js';
+import { readDocumentSource, withDocumentMetadata, documentToBBCode, documentToBBCodeWithWarnings, hasDocumentContent, readBBCodeFormatProperty, withBBCodeFormatProperty } from '../src/document-format.js';
 import { DocumentStore } from '../src/documents.js';
 import { backendFixture } from './backend.js';
 
@@ -77,4 +77,30 @@ test('on-demand export returns warnings separately without changing the Markdown
   assert.equal(output.bbcode, '[b]Body[/b]');
   assert.ok(Array.isArray(output.warnings));
   assert.equal(readDocumentSource(source).prefix + readDocumentSource(source).body, source);
+});
+
+test('bbcodeFormat property switches dialects per document across .md and .mdbbcode and drops when set to Off', () => {
+  const base = '---\ntitle: Mod Guide\n---\n\n# Title\n\nBody\n';
+  const withSteam = withBBCodeFormatProperty(base, 'steam');
+  assert.equal(readBBCodeFormatProperty(withSteam), 'steam');
+  assert.equal(readDocumentSource(withSteam).explicitTarget, true);
+  assert.equal(documentToBBCode(withSteam, 'Guide.md', 'nexus'), '[h1]Title[/h1]\nBody');
+
+  const withNexus = withBBCodeFormatProperty(withSteam, 'nexus');
+  assert.equal(readBBCodeFormatProperty(withNexus), 'nexus');
+  assert.equal(documentToBBCode(withNexus, 'Guide.md', 'steam'), '[size=6][b]Title[/b][/size]\n\nBody');
+
+  const cleared = withBBCodeFormatProperty(withNexus, null);
+  assert.equal(cleared, base);
+  assert.equal(readBBCodeFormatProperty(cleared), null);
+  assert.equal(documentToBBCode(cleared, 'Guide.md', 'steam'), '[h1]Title[/h1]\nBody');
+
+  // Adding to and dropping from headerless documents creates and cleans up the frontmatter block.
+  const added = withBBCodeFormatProperty('# Title\n', 'steam');
+  assert.equal(added, '---\nbbcodeFormat: steam\n---\n# Title\n');
+  assert.equal(withBBCodeFormatProperty(added, null), '# Title\n');
+
+  const invalid = '---\nbbcodeFormat: forum\n---\nBody';
+  assert.equal(readBBCodeFormatProperty(invalid), null);
+  assert.throws(() => documentToBBCode(invalid, 'Guide.mdbbcode'), /Unsupported Target: forum/);
 });
