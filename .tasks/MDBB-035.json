@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-035",
+  "aliases": [
+    "TSUN-017"
+  ],
+  "title": "Custom Title Bar",
+  "description": "Originally filed as KOMA-048 by mistake; moved here on 2026-12-05.\n\nReplace the native Windows title bar with a stylized one so it stops wasting screen space.\n\nAlso add a Dark / Light / Auto switch in the title bar:\n\n1. Left click alternates between Dark and Light.\n2. Right click sets Auto (follow Windows).\n3. The switch is animated.\n\n> [!note]\n> The same switch was designed for Koma in KOMA-048 (icon morph plus a brief color crossfade, Auto with its own icon, a matching control in Settings). Worth keeping the two apps consistent.",
+  "type": "feature",
+  "status": "review",
+  "priority": 10,
+  "labels": [],
+  "order": 19000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "ed38c9a2-bef4-4f34-a409-617d6144f389",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Implemented in b88dc9d.\n\n- `decorations(false)` on the main window; Tauri 2 keeps native edge resizing (its undecorated resize handler) and the shadow.\n- `#title-bar` (the existing header, content wrapped in `.header-content`): mousedown on empty space → `start_dragging`, double-click → `toggle_maximize`; buttons/fields/tabs excluded.\n- Caption buttons (46×40, Segoe Fluent Icons glyphs like Koma): Minimize, Maximize/Restore Down (label synced on `tauri://resize` via `is_maximized`), Close → `plugin:window|close` → CloseRequested → existing `request-close` flush/guard. Dimmed when the window is inactive. Permissions added to capabilities/main.json.\n- Theme switch (`src/title-bar.js`), consistent with KOMA-048: left click alternates Dark/Light from the on-screen scheme, right click → Auto; SVG morph (sun / crescent / half ring) and View Transition crossfade, both off under reduced motion. `changeTheme` is the single path for the switch and Settings (appearance.json + native window theme). Startup reads the preference without awaiting it.\n- Settings Theme UI test now seeds the theme before load (the preference is read at startup now).\n- npm test 229, cargo test 23, clippy/fmt, lint, build clean, test:ui 177.\n- Not verifiable here: native dragging, edge resize, Aero Snap behaviour and the crossfade in the packaged app. Note that Windows 11's snap-layout flyout on hovering Maximize isn't available with custom caption buttons.",
+      "created_at": "2026-12-07T01:08:03Z",
+      "updated_at": "2026-12-07T01:08:03Z"
+    }
+  ],
+  "review_since": "2026-12-07T01:08:03Z",
+  "changelog_entry": "Replaced the native Windows title bar with the app header, with window buttons and a Dark/Light/Auto theme switch (left click alternates, right click returns to Auto).",
+  "created_at": "2026-12-05T15:43:38Z",
+  "updated_at": "2026-12-07T01:08:03Z",
+  "closed_at": null
+}

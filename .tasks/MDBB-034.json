@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-034",
+  "aliases": [],
+  "title": "Allow Nexus Fonts",
+  "description": "## Short Description\n\nNeeds a design talk regarding how to implement it – only Nexus actually supports it.\n",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [],
+  "order": 18000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "3230fb01-988f-429a-a995-276ce713974a",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Implemented in e6e04ff.\n\n- `src/fonts.js`: `NEXUS_FONTS` (11), `normalizeFontName` (case/quote-insensitive, canonical spelling).\n- `fontFamily` mark in markdown.js mirrors `textColor`: `<span style=\"font-family: Georgia\">`, Nexus `[font=…]`. Unknown fonts fail the tokenizer and stay literal inline HTML (raw-HTML warning on export).\n- Steam: dropped with `FONT_WARNING`. Import: `[font=…]` → mark (shared `withInlineMark` helper with color); unknown fonts removed with a warning.\n- Source/Hybrid: `font`/`clearFont` commands, `state.font`; `clear` also strips font spans. Hybrid live preview styles the active block; outline titles and `.mdbbcode` MD041 wrappers see through font spans.\n- Toolbar: `Font ▾` (`#font-menu`) opens the shared popup menu (now supports `checked` radio items and `fontFamily` previews): Default + 11 fonts, current one checked; pressed state when the selection has a font.\n- Updated the old import UI test that used `[font=Arial]` as an unsupported tag (now `[sup]` + Papyrus).\n- npm test 229, test:ui 176, lint/build clean.",
+      "created_at": "2026-12-07T00:55:26Z",
+      "updated_at": "2026-12-07T00:55:26Z"
+    }
+  ],
+  "template": "feature",
+  "review_since": "2026-12-07T00:55:25Z",
+  "changelog_entry": "Added Nexus fonts: a Font menu in the formatting bar applies any of the 11 Nexus fonts, exported as [font=…] and imported back; Steam drops fonts with a warning.",
+  "files": [
+    {
+      "path": ".tasks/files/MDBB-034/Screenshot 2026-12-06 210531.png"
+    }
+  ],
+  "created_at": "2026-12-06T20:06:05Z",
+  "updated_at": "2026-12-07T00:55:26Z",
+  "closed_at": null
+}

@@ -2,16 +2,16 @@
   "schema_version": 1,
   "name": "Markdown BBCode",
   "prefix": "MDBB",
-  "next_id": 34,
+  "next_id": 39,
   "default_template": null,
   "types": [
     {
-      "id": "bug",
-      "label": "Bug"
-    },
-    {
       "id": "feature",
       "label": "Feature"
+    },
+    {
+      "id": "bug",
+      "label": "Bug"
     },
     {
       "id": "improvement",
@@ -20,6 +20,22 @@
     {
       "id": "task",
       "label": "Task"
+    },
+    {
+      "id": "chore",
+      "label": "Chore"
+    },
+    {
+      "id": "docs",
+      "label": "Docs"
+    },
+    {
+      "id": "idea",
+      "label": "Idea"
+    },
+    {
+      "id": "concern",
+      "label": "Concern"
     }
   ],
   "statuses": [
@@ -39,7 +55,7 @@
     },
     {
       "id": "current",
-      "label": "Current",
+      "label": "In Progress",
       "group": "active",
       "visible_on_board": true,
       "order": 2
@@ -59,18 +75,11 @@
       "order": 4
     },
     {
-      "id": "later",
-      "label": "Later",
+      "id": "parked",
+      "label": "Parked",
       "group": "parked",
       "visible_on_board": false,
       "order": 5
-    },
-    {
-      "id": "in-consideration",
-      "label": "In Consideration",
-      "group": "parked",
-      "visible_on_board": false,
-      "order": 6
     }
   ],
   "labels": [
@@ -79,8 +88,28 @@
       "label": "Quick Win"
     },
     {
-      "id": "only-if-proven-necessary",
-      "label": "Only If Proven Necessary"
+      "id": "conditional",
+      "label": "Conditional"
+    },
+    {
+      "id": "design",
+      "label": "Design"
+    },
+    {
+      "id": "agent-ready",
+      "label": "Agent Ready"
+    },
+    {
+      "id": "breaking-change",
+      "label": "Breaking Change"
+    },
+    {
+      "id": "maybe",
+      "label": "Maybe"
+    },
+    {
+      "id": "later",
+      "label": "Later"
     }
   ],
   "templates": []

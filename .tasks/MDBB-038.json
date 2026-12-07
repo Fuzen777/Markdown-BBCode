@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-038",
+  "aliases": [],
+  "title": "RMB on a folder in the navigator => Create new folder (as child of the selected folder)",
+  "description": "",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [],
+  "order": 21000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "e2fee02d-d167-4c4d-a1c1-28772f666436",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Implemented in 64fa9f5.\n\n- Context menu: `New Folder Here` (folders) and `New Folder In Folder` (files), new `create_new_folder` icon.\n- Inline name row via `buildInlineInputRow`, `validateFolderName`; Rust `create_directory` (`createDirectoryImpl`, fails with `exists` if anything has that name, `missing` without parent) + unit test.\n- Deviation worth knowing: `list_directory` hides folders with no readable files, so a new folder would vanish. Added an optional `keep` list to `list_directory` (`listDirectoryKeeping`); the navigator passes its run-only `createdFolders` set, so new empty folders stay listed (and survive Refresh) for the rest of the run. Not persisted.\n- Mock backend in folder-browser.spec.js gained `create_directory` and `keep`.\n- npm test 223, cargo test 23, clippy/fmt clean, lint/build clean, test:ui 175.",
+      "created_at": "2026-12-07T00:45:11Z",
+      "updated_at": "2026-12-07T00:45:11Z"
+    }
+  ],
+  "template": "feature",
+  "review_since": "2026-12-07T00:45:11Z",
+  "changelog_entry": "Right-click a folder for New Folder Here, or a file for New Folder In Folder, to create a folder from the Folder Browser.",
+  "created_at": "2026-12-07T00:25:36Z",
+  "updated_at": "2026-12-07T00:45:11Z",
+  "closed_at": null
+}

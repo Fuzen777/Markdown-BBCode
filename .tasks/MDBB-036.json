@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-036",
+  "aliases": [],
+  "title": "Hover Folder/File in the navigator => F2 = Rename",
+  "description": "",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [],
+  "order": 20000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "0ffb8564-2d21-46d1-9308-850c4bd5514f",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Implemented in 951c83f.\n\n- `hoveredPath` tracked by delegated `pointerover`/`pointerleave` on the tree.\n- Document-level capture `F2` handler (`handleHoverRename`) renames the hovered row if it is still shown; skips text fields (except the Source editor and the navigator filter) and open dialogs.\n- Search-result rows now render the inline rename row (previously Rename from a search row showed nothing).\n- No hover → existing tree keydown F2 on the keyboard selection.\n- Shortcuts dialog label: \"Rename Hovered or Selected Item in Folder Browser\".\n- New Playwright test; npm test 223, test:ui 174, lint and build clean.",
+      "created_at": "2026-12-07T00:38:35Z",
+      "updated_at": "2026-12-07T00:38:35Z"
+    }
+  ],
+  "template": "feature",
+  "review_since": "2026-12-07T00:38:35Z",
+  "changelog_entry": "F2 renames the Folder Browser row under the mouse from anywhere in the app, including while editing and in search results.",
+  "created_at": "2026-12-07T00:24:03Z",
+  "updated_at": "2026-12-07T00:38:35Z",
+  "closed_at": null
+}
