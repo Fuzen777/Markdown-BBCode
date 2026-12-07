@@ -50,6 +50,8 @@ export class FolderBrowser {
     this.expandedPaths = new Set();
     this.selectedPath = null;
     this.hoveredPath = null;
+    // Folders created this run stay listed while empty, since the tree otherwise hides folders without readable files.
+    this.createdFolders = new Set();
     this.filterQuery = '';
     this.searchResults = [];
     this.searchTimer = null;
@@ -407,11 +409,15 @@ export class FolderBrowser {
     }
   }
 
+  listDirectory(dirPath, showAll) {
+    return this.backend.listDirectory(dirPath, showAll, [...this.createdFolders]);
+  }
+
   async loadDirectory(dirPath, isRoot = false) {
     const key = folderPathKey(dirPath);
     const seq = ++this.loadSeq;
     try {
-      const listing = await this.backend.listDirectory(dirPath, this.state().showAllFolders);
+      const listing = await this.listDirectory(dirPath, this.state().showAllFolders);
       if (isRoot && seq !== this.loadSeq && folderPathKey(this.state().rootPath) !== key) return null;
       const normalizedRoot = normalizeFolderPath(listing.root || dirPath);
       this.listingCache.set(key, listing);
@@ -456,7 +462,7 @@ export class FolderBrowser {
 
       let rootListing;
       try {
-        rootListing = await this.backend.listDirectory(currentRoot, showAll);
+        rootListing = await this.listDirectory(currentRoot, showAll);
       } catch (error) {
         if (folderPathKey(this.state().rootPath) !== currentRootKey) return;
         if (background && this.inlineAction) return;
@@ -491,7 +497,7 @@ export class FolderBrowser {
         const { path: dirPath, key: dirKey } = queue.shift();
         let subListing;
         try {
-          subListing = await this.backend.listDirectory(dirPath, showAll);
+          subListing = await this.listDirectory(dirPath, showAll);
         } catch {
           continue;
         }
@@ -923,6 +929,9 @@ export class FolderBrowser {
     if (this.inlineAction?.mode === 'new-file' && folderPathKey(this.inlineAction.parentDir) === dirKey) {
       this.treeContainer.append(this.buildInlineNewFileRow(dirPath, depth));
     }
+    if (this.inlineAction?.mode === 'new-folder' && folderPathKey(this.inlineAction.parentDir) === dirKey) {
+      this.treeContainer.append(this.buildInlineNewFolderRow(dirPath, depth));
+    }
 
     for (const entry of this.orderedEntries(dirPath, listing.entries)) {
       const entryKey = folderPathKey(entry.path);
@@ -1019,7 +1028,7 @@ export class FolderBrowser {
     const name = folderLabel(path).toLowerCase();
     const targetName = folderLabel(row.dataset.path).toLowerCase();
     const orders = state.manualOrder ??= {};
-    const listing = this.listingCache.get(parentKey) || await this.backend.listDirectory(parent, state.showAllFolders);
+    const listing = this.listingCache.get(parentKey) || await this.listDirectory(parent, state.showAllFolders);
     const order = [...new Set([...(orders[parentKey] || []), ...listing.entries.map(entry => entry.name.toLowerCase())])].filter(item => item !== name);
     const index = position === 'inside' ? order.length : order.indexOf(targetName);
     if (index < 0) return;
@@ -1055,6 +1064,7 @@ export class FolderBrowser {
         ? orders[parent].map(name => name === oldName ? folderLabel(newPath).toLowerCase() : name)
         : orders[parent].filter(name => name !== oldName);
     }
+    this.createdFolders = new Set([...this.createdFolders].map(remap));
     state.pinnedFolders = state.pinnedFolders.map(remap);
     state.recentFolders = state.recentFolders.map(remap);
     this.expandedPaths = new Set([...this.expandedPaths].map(path => folderPathKey(remap(path))));
@@ -1116,6 +1126,39 @@ export class FolderBrowser {
         await this.loadDirectory(parentDir, folderPathKey(parentDir) === folderPathKey(this.state().rootPath));
         this.selectedPath = snapshot.path;
         await this.callbacks.onOpenFile?.(snapshot.path, { forceImport: false });
+      },
+    });
+  }
+
+  async beginNewFolder(parentDir) {
+    const targetDir = normalizeFolderPath(parentDir);
+    if (!targetDir) return;
+    if (this.filterQuery) this.clearFilter();
+    this.expandedPaths.add(folderPathKey(targetDir));
+    if (!this.listingCache.has(folderPathKey(targetDir))) {
+      await this.loadDirectory(targetDir, false);
+    }
+    this.inlineAction = { mode: 'new-folder', parentDir: targetDir };
+    this.render();
+  }
+
+  buildInlineNewFolderRow(parentDir, depth) {
+    return this.buildInlineInputRow({
+      iconName: 'folder',
+      initialValue: '',
+      placeholder: 'New Folder',
+      ariaLabel: 'New Folder Name',
+      depth,
+      selectStem: false,
+      onCommit: async rawName => {
+        const folderName = validateFolderName(rawName);
+        const createdPath = await this.backend.createDirectory(joinPath(parentDir, folderName));
+        this.createdFolders.add(normalizeFolderPath(createdPath));
+        this.inlineAction = null;
+        this.clearNotice();
+        this.expandedPaths.add(folderPathKey(parentDir));
+        this.selectedPath = createdPath;
+        await this.refresh();
       },
     });
   }
@@ -1291,6 +1334,7 @@ export class FolderBrowser {
         void this.saveState();
       });
       addOption('add', 'New File Here', () => this.beginNewFile(entry.path));
+      addOption('create_new_folder', 'New Folder Here', () => this.beginNewFolder(entry.path));
       addOption('edit', 'Rename', () => this.beginRename(entry));
     } else {
       addOption(
@@ -1302,6 +1346,7 @@ export class FolderBrowser {
         addOption('file_open', 'Import As BBCode', () => this.callbacks.onOpenFile?.(entry.path, { forceImport: true, knownKind: entry.kind, explicitReimport: true }));
       }
       addOption('add', 'New File In Folder', () => this.beginNewFile(parentDirectory(entry.path)));
+      addOption('create_new_folder', 'New Folder In Folder', () => this.beginNewFolder(parentDirectory(entry.path)));
       addOption('edit', 'Rename', () => this.beginRename(entry));
     }
 

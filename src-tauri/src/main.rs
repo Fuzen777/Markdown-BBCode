@@ -744,7 +744,21 @@ fn pathInfoImpl(path: &Path) -> Result<PathKind, StorageError> {
     }
 }
 
+#[cfg(test)]
 fn listDirectoryImpl(path: &Path, showAll: bool) -> Result<DirectoryListing, StorageError> {
+    listDirectoryKeeping(path, showAll, &[])
+}
+
+// `keep` lists folder paths that stay listed even when hidden or empty, such as a folder the user just created.
+fn listDirectoryKeeping(
+    path: &Path,
+    showAll: bool,
+    keep: &[String],
+) -> Result<DirectoryListing, StorageError> {
+    let keepKeys: HashSet<String> = keep
+        .iter()
+        .map(|item| normalizeDisplayPath(Path::new(item)).to_lowercase())
+        .collect();
     let meta = fs::metadata(path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             StorageError::missing("Folder no longer exists.")
@@ -776,7 +790,9 @@ fn listDirectoryImpl(path: &Path, showAll: bool) -> Result<DirectoryListing, Sto
         match classifyEntry(&entryPath, fileType) {
             EntryTarget::Dir => {
                 let ignored = ignoredDirName(&name);
-                if ignored && !showAll {
+                let displayPath = normalizeDisplayPath(&entryPath);
+                let kept = keepKeys.contains(&displayPath.to_lowercase());
+                if ignored && !showAll && !kept {
                     continue;
                 }
                 let hasReadable = if ignored {
@@ -789,12 +805,12 @@ fn listDirectoryImpl(path: &Path, showAll: bool) -> Result<DirectoryListing, Sto
                     }
                     dirContainsReadable(&entryPath, 4, &mut budget, &mut visited)
                 };
-                if !showAll && !hasReadable {
+                if !showAll && !hasReadable && !kept {
                     continue;
                 }
                 entries.push(DirectoryEntry {
                     name,
-                    path: normalizeDisplayPath(&entryPath),
+                    path: displayPath,
                     isDir: true,
                     kind: None,
                     hasReadable,
@@ -958,6 +974,29 @@ fn createFileImpl(target: &Path, content: &str) -> Result<FileSnapshot, StorageE
     readSnapshot(target)
 }
 
+fn createDirectoryImpl(target: &Path) -> Result<String, StorageError> {
+    let folderName = target
+        .file_name()
+        .and_then(|value| value.to_str())
+        .ok_or_else(|| StorageError::io("Invalid folder path."))?;
+    validateFileNamePart(folderName)?;
+    let parent = target
+        .parent()
+        .ok_or_else(|| StorageError::io("Invalid parent folder."))?;
+    if !parent.is_dir() {
+        return Err(StorageError::missing("Parent folder does not exist."));
+    }
+    let logical = normalizeLogicalPath(target)?;
+    fs::create_dir(&logical).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            StorageError::exists("An item with that name already exists.")
+        } else {
+            StorageError::io(error)
+        }
+    })?;
+    Ok(normalizeDisplayPath(&logical))
+}
+
 #[cfg(windows)]
 fn moveWithoutOverwrite(source: &Path, destination: &Path) -> Result<(), StorageError> {
     use std::os::windows::ffi::OsStrExt;
@@ -1044,8 +1083,16 @@ fn path_info(path: String) -> Result<PathKind, StorageError> {
 }
 
 #[tauri::command]
-fn list_directory(path: String, showAll: Option<bool>) -> Result<DirectoryListing, StorageError> {
-    listDirectoryImpl(Path::new(&path), showAll.unwrap_or(false))
+fn list_directory(
+    path: String,
+    showAll: Option<bool>,
+    keep: Option<Vec<String>>,
+) -> Result<DirectoryListing, StorageError> {
+    listDirectoryKeeping(
+        Path::new(&path),
+        showAll.unwrap_or(false),
+        keep.as_deref().unwrap_or(&[]),
+    )
 }
 
 #[tauri::command]
@@ -1189,6 +1236,12 @@ fn create_file(
 ) -> Result<FileSnapshot, StorageError> {
     let _writeGuard = state.writeLock.lock().map_err(StorageError::io)?;
     createFileImpl(Path::new(&path), content.as_deref().unwrap_or(""))
+}
+
+#[tauri::command]
+fn create_directory(state: tauri::State<AppState>, path: String) -> Result<String, StorageError> {
+    let _writeGuard = state.writeLock.lock().map_err(StorageError::io)?;
+    createDirectoryImpl(Path::new(&path))
 }
 
 #[tauri::command]
@@ -1860,6 +1913,7 @@ fn main() {
             search_directory,
             index_workspace_files,
             create_file,
+            create_directory,
             rename_path,
             reveal_in_explorer,
             app_runtime_info,
@@ -1891,6 +1945,42 @@ mod tests {
         assert_eq!(windowTheme("light"), Some(tauri::Theme::Light));
         assert_eq!(windowTheme("auto"), None);
         let _ = fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn creates_directories_without_overwriting_and_keeps_them_listed() {
+        let root = tempfile::tempdir().unwrap();
+        let created = createDirectoryImpl(&root.path().join("Drafts")).unwrap();
+        assert!(root.path().join("Drafts").is_dir());
+        assert_eq!(
+            createDirectoryImpl(&root.path().join("Drafts"))
+                .unwrap_err()
+                .kind,
+            "exists"
+        );
+        fs::write(root.path().join("notes.md"), "# Notes").unwrap();
+        assert_eq!(
+            createDirectoryImpl(&root.path().join("notes.md"))
+                .unwrap_err()
+                .kind,
+            "exists"
+        );
+        assert!(createDirectoryImpl(&root.path().join("bad:name")).is_err());
+        assert!(createDirectoryImpl(&root.path().join("trailing.")).is_err());
+        assert_eq!(
+            createDirectoryImpl(&root.path().join("missing").join("child"))
+                .unwrap_err()
+                .kind,
+            "missing"
+        );
+
+        let hidden = listDirectoryImpl(root.path(), false).unwrap();
+        assert!(hidden.entries.iter().all(|entry| entry.name != "Drafts"));
+        let kept = listDirectoryKeeping(root.path(), false, &[created.to_uppercase()]).unwrap();
+        assert!(kept
+            .entries
+            .iter()
+            .any(|entry| entry.name == "Drafts" && entry.isDir));
     }
 
     #[test]

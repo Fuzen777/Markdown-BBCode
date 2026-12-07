@@ -109,7 +109,8 @@ async function installFilesystemBridge(page, { dirs = [], files = {}, session = 
               const name = dp.split('\\').at(-1);
               if (!args.showAll && ignored(name)) continue;
               const hasReadable = ignored(name) ? false : hasReadableDescendant(dp, 4);
-              if (!args.showAll && !hasReadable) continue;
+              const kept = (args.keep || []).some(item => norm(item).toLowerCase() === norm(dp).toLowerCase());
+              if (!args.showAll && !hasReadable && !kept) continue;
               entries.push({ name, path: dp, isDir: true, kind: null, hasReadable });
             }
           }
@@ -189,6 +190,13 @@ async function installFilesystemBridge(page, { dirs = [], files = {}, session = 
           const snap = { path: clean, content: args.content || '', revision: String(++revisionCounter) };
           fileMap[clean] = snap;
           return structuredClone(snap);
+        }
+        if (command === 'create_directory') {
+          const clean = norm(args.path);
+          const taken = [...dirSet, ...Object.keys(fileMap)].some(item => norm(item).toLowerCase() === clean.toLowerCase());
+          if (taken) throw { kind: 'exists', message: 'An item with that name already exists.' };
+          dirSet.add(clean);
+          return clean;
         }
         if (command === 'rename_path') {
           const oldNorm = norm(args.oldPath);
@@ -917,4 +925,48 @@ test('F2 renames the hovered navigator row from the editor and search results, f
   await page.locator('.tiptap').click();
   await page.keyboard.press('F2');
   await expect(page.locator('.folder-inline-input')).toHaveCount(0);
+});
+
+test('New Folder Here and New Folder In Folder create empty child folders that stay listed and selected', async ({ page }) => {
+  await installFilesystemBridge(page, {
+    dirs: ['C:\\Make', 'C:\\Make\\Docs'],
+    files: {
+      'C:\\Make\\root.md': '# Root',
+      'C:\\Make\\Docs\\guide.md': '# Guide',
+    },
+  });
+  await page.evaluate(() => {
+    window.fsMock.pendingPaths.push('C:\\Make');
+    window.fsMock.emit('open-files');
+  });
+  await expect(page.locator('#folder-root-name')).toHaveText('Make');
+
+  // Right-click a folder: New Folder Here creates a child of that folder.
+  await rowByPath(page, 'C:\\Make\\Docs').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'New Folder Here', exact: true }).click();
+  const folderInput = page.getByLabel('New Folder Name', { exact: true });
+  await expect(folderInput).toBeFocused();
+  await folderInput.fill('bad:name');
+  await folderInput.press('Enter');
+  await expect(page.locator('#folder-notice')).toContainText('valid name');
+  await folderInput.fill('Images');
+  await folderInput.press('Enter');
+  const imagesRow = rowByPath(page, 'C:\\Make\\Docs\\Images');
+  await expect(imagesRow).toHaveClass(/selected/);
+  await expect(rowByPath(page, 'C:\\Make\\Docs')).toHaveAttribute('aria-expanded', 'true');
+  expect(await page.evaluate(() => window.fsMock.dirs.has('C:\\Make\\Docs\\Images'))).toBe(true);
+
+  // The empty folder survives a refresh.
+  await page.getByRole('button', { name: 'Refresh Folder', exact: true }).click();
+  await expect(imagesRow).toBeVisible();
+
+  // Right-click a file: New Folder In Folder targets the file's folder and refuses duplicates.
+  await rowByPath(page, 'C:\\Make\\root.md').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'New Folder In Folder', exact: true }).click();
+  await folderInput.fill('Docs');
+  await folderInput.press('Enter');
+  await expect(page.locator('#folder-notice')).toContainText('already exists');
+  await folderInput.fill('Archive');
+  await folderInput.press('Enter');
+  await expect(rowByPath(page, 'C:\\Make\\Archive')).toHaveClass(/selected/);
 });
