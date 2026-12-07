@@ -541,6 +541,7 @@ export class MarkdownEditor {
       code: active('codeBlock') || active('code'), link: active('link'), image: active('image'),
       spoiler: active('spoiler') || active('spoilerBlock'), center: active('centerBlock'),
       color: active('textColor') ? editor.getAttributes('textColor').color : null,
+      font: active('fontFamily') ? editor.getAttributes('fontFamily').font : null,
     };
   }
   sourceMode() { return this.mode === 'source'; }
@@ -749,7 +750,8 @@ export class MarkdownEditor {
       addColumnBefore: () => chain.addColumnBefore(), addColumnAfter: () => chain.addColumnAfter(), deleteColumn: () => chain.deleteColumn(),
       toggleHeaderRow: () => chain.toggleHeaderRow(), deleteTable: () => chain.deleteTable(),
       code: () => chain.toggleCodeBlock(), inlineCode: () => chain.toggleCode(), center: () => chain.toggleCenter(),
-      color: () => chain.setMark('textColor', { color: value }), clearColor: () => chain.unsetMark('textColor'), clear: () => chain.unsetAllMarks(),
+      color: () => chain.setMark('textColor', { color: value }), clearColor: () => chain.unsetMark('textColor'),
+      font: () => chain.setMark('fontFamily', { font: value }), clearFont: () => chain.unsetMark('fontFamily'), clear: () => chain.unsetAllMarks(),
       heading: () => {
         if (Number(value)) return chain.setHeading({ level: Number(value) });
         if (this.editor.state.selection.$from.parent.type.name === 'toggleSummary') {

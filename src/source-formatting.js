@@ -1,5 +1,10 @@
 // ==> Section 1 - Markdown Selection Formatting <==
 import { codeFenceFor, matchOpeningFence, isClosingFence, unwrapFencedCodeBlock } from './code-fence.js';
+import { normalizeFontName, fontSpanOpening } from './fonts.js';
+
+// Color and font spans written by the editor; group 2 is the wrapped text.
+const COLOR_SPAN = /<span\s+style=(['"])\s*color:[^'"]+\1\s*>([\s\S]*?)<\/span>/gi;
+const FONT_SPAN = /<span\s+style=(['"])\s*font-family:[^'"]+\1\s*>([\s\S]*?)<\/span>/gi;
 
 const toggleWrappers = {
   bold: ['**', '**'],
@@ -45,7 +50,8 @@ function clearInlineFormatting(text) {
   do {
     previous = cleaned;
     cleaned = cleaned
-      .replace(/<span\s+style=(['"])\s*color:[^'"]+\1\s*>([\s\S]*?)<\/span>/gi, '$2')
+      .replace(COLOR_SPAN, '$2')
+      .replace(FONT_SPAN, '$2')
       .replace(/<u>([\s\S]*?)<\/u>/gi, '$1')
       .replace(/\|\|([^|\n]+)\|\|/g, '$1')
       .replace(/(\*\*|__|~~)([\s\S]*?)\1/g, '$2')
@@ -113,12 +119,13 @@ export function formatMarkdownSelection(source, start, end, command, value) {
     }
     return null;
   }
-  if (command === 'clearColor') {
-    if (/(?:<span\s+style=(['"])\s*color:[^'"]+\1\s*>[\s\S]*?<\/span>)/i.test(selected)) {
-      const stripped = selected.replace(/<span\s+style=(['"])\s*color:[^'"]+\1\s*>([\s\S]*?)<\/span>/gi, '$2');
+  if (command === 'clearColor' || command === 'clearFont') {
+    const span = command === 'clearColor' ? COLOR_SPAN : FONT_SPAN;
+    if (new RegExp(span.source, 'i').test(selected)) {
+      const stripped = selected.replace(span, '$2');
       return { from: start, to: end, insert: stripped, start, end: start + stripped.length };
     }
-    for (const match of source.matchAll(/<span\s+style=(['"])\s*color:[^'"]+\1\s*>([\s\S]*?)<\/span>/gi)) {
+    for (const match of source.matchAll(span)) {
       const matchStart = match.index;
       const matchEnd = matchStart + match[0].length;
       if (start >= matchStart && end <= matchEnd) {
@@ -143,6 +150,7 @@ export function formatMarkdownSelection(source, start, end, command, value) {
     spoiler: ['\n\n||\n\n', '\n\n||\n\n'],
     center: ['\n\n<div style="text-align: center">\n\n', '\n\n</div>\n\n'],
     color: [`<span style="color: ${value}">`, '</span>'],
+    font: [fontSpanOpening(normalizeFontName(value) || 'Georgia'), '</span>'],
     code: [`\n\n${codeFence}\n`, `\n${codeFence}\n\n`],
     link: ['[', `](${value})`],
     image: ['![', `](${value})`],
@@ -263,7 +271,7 @@ export function inspectMarkdownFormatting(source, start, end) {
     task: false, table: false, callout: false,
     bullet: false, numbered: false, quote: false,
     code: false, link: false, image: false,
-    spoiler: false, center: false, color: null,
+    spoiler: false, center: false, color: null, font: null,
   };
 
   for (let index = firstIndex; index <= lastIndex; index++) {
@@ -334,6 +342,9 @@ export function inspectMarkdownFormatting(source, start, end) {
     if (inlineSpanMatches(text, relStart, relEnd, /!\[[^\]]*\]\([^)]+\)/g).length) state.image = true;
     const colorMatch = inlineSpanMatches(text, relStart, relEnd, /<span\s+style=(['"])\s*color:\s*(#[\da-f]{3}(?:[\da-f]{3})?)\s*;?\s*\1\s*>[\s\S]*?<\/span>/gi);
     if (colorMatch.length) state.color = normalizeColorHex(colorMatch.at(-1)[2]);
+    const fontMatch = inlineSpanMatches(text, relStart, relEnd, /<span\s+style=(['"])\s*font-family:\s*([^'";<>]+?)\s*;?\s*\1\s*>[\s\S]*?<\/span>/gi)
+      .filter(match => normalizeFontName(match[2]));
+    if (fontMatch.length) state.font = normalizeFontName(fontMatch.at(-1)[2]);
   }
   return state;
 }

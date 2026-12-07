@@ -1089,3 +1089,6 @@ button.toast-dismiss.icon-button:hover { background: var(--control); color: var(
 .html-block-editor .cm-editor { font: 13px/1.5 var(--font-mono); }
 .html-block-editor .cm-editor.cm-focused { outline: none; }
 .html-block-editor .cm-content { padding: 6px 8px; caret-color: var(--text); }
+
+/* ==> Font Menu <== */
+.font-menu .block-type-item[aria-checked=true] { background: var(--active-fill); color: var(--text); }

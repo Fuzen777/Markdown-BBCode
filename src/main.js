@@ -23,6 +23,7 @@ import { detectTextFormat, normalizeFolderPath, parentDirectory, addRecentFolder
 import { shortcutKey, isTurnIntoShortcut, isSettingsShortcut, isAddPropertyShortcut, isPlainPasteShortcut } from './shortcuts.js';
 import { installContextMenuGuard } from './context-menu.js';
 import { openPopupMenu } from './popup-menu.js';
+import { NEXUS_FONTS } from './fonts.js';
 import { installReorderDrag } from './reorder-drag.js';
 import { showToast } from './toasts.js';
 import { hiddenDrafts, removeDocuments, restoreDocuments } from './drafts.js';
@@ -350,6 +351,8 @@ function renderFormatting() {
   elements['last-color-swatch'].style.backgroundColor = store.preferences.lastColor;
   elements['apply-color'].title = `Apply Last Color (${store.preferences.lastColor})`;
   elements['apply-color'].dataset.color = store.preferences.lastColor;
+  elements['font-menu'].setAttribute('aria-pressed', String(Boolean(state?.font)));
+  elements['font-menu'].title = state?.font ? `Font (${state.font})` : 'Font';
 }
 
 function renderUpdater() {
@@ -2377,6 +2380,21 @@ async function initialize() {
   colorPicker = new ColorPicker(elements, mode => { store.preferences.colorMode = mode; void persist().catch(() => {}); });
   for (const id of ['apply-color', 'choose-color']) elements[id].onmousedown = event => event.preventDefault();
   elements['apply-color'].onclick = () => runAction(() => applyColor(store.preferences.lastColor));
+  elements['font-menu'].onmousedown = event => event.preventDefault();
+  elements['font-menu'].onclick = () => {
+    const bookmark = editor.selectionBookmark();
+    const current = editor.formattingState()?.font || null;
+    const applyFont = font => runAction(async () => {
+      editor.restoreSelection(bookmark);
+      await formatDocument(font ? 'font' : 'clearFont', font);
+    });
+    const rect = elements['font-menu'].getBoundingClientRect();
+    openPopupMenu(rect.left, rect.bottom + 4, [
+      { label: 'Default', checked: !current, action: () => applyFont(null) },
+      'divider',
+      ...NEXUS_FONTS.map(font => ({ label: font, fontFamily: font, checked: current === font, action: () => applyFont(font) })),
+    ], { className: 'font-menu' });
+  };
   elements['choose-color'].onclick = () => runAction(async () => {
     capture();
     const bookmark = editor.selectionBookmark();

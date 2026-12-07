@@ -4,7 +4,7 @@ import { matchOpeningFence, isClosingFence } from './code-fence.js';
 
 function cleanHeadingTitle(raw) {
   return raw
-    .replace(/<span\s+style=(['"])\s*color:[^'"]+\1\s*>([\s\S]*?)<\/span>/gi, '$2')
+    .replace(/<span\s+style=(['"])\s*(?:color|font-family):[^'"]+\1\s*>([\s\S]*?)<\/span>/gi, '$2')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
     .replace(/\|\|/g, '')
     .replace(/[`*_~]/g, '')

@@ -8,7 +8,8 @@ let openMenu = null;
 export function closePopupMenu() { openMenu?.close(); }
 
 /**
- * Items are { icon, label, action, danger? } or the string 'divider'.
+ * Items are { icon?, label, action, danger?, checked?, fontFamily? } or the string 'divider'.
+ * `checked` makes the item a menuitemradio; `fontFamily` previews the label in that font.
  * Returns { element, close } for the opened menu.
  */
 export function openPopupMenu(clientX, clientY, items, { className = '' } = {}) {
@@ -48,8 +49,13 @@ export function openPopupMenu(clientX, clientY, items, { className = '' } = {}) 
     button.type = 'button';
     button.className = 'block-menu-item block-type-item';
     button.classList.toggle('danger', Boolean(item.danger));
-    button.setAttribute('role', 'menuitem');
-    button.append(createIcon(item.icon), document.createTextNode(item.label));
+    button.setAttribute('role', item.checked === undefined ? 'menuitem' : 'menuitemradio');
+    if (item.checked !== undefined) button.setAttribute('aria-checked', String(Boolean(item.checked)));
+    if (item.icon) button.append(createIcon(item.icon));
+    const label = document.createElement('span');
+    label.textContent = item.label;
+    if (item.fontFamily) label.style.fontFamily = item.fontFamily;
+    button.append(label);
     button.onclick = () => {
       handle.close();
       void item.action();

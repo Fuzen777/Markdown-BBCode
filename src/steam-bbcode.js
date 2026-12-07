@@ -9,6 +9,7 @@ const MATH_WARNING = 'Math has no Steam tag; the expression was kept as text.';
 const CALLOUT_WARNING = 'Callouts are exported as titled quotes; collapsible callouts use spoilers.';
 const TASK_LIST_WARNING = 'Task checkboxes are exported as text, not interactive controls.';
 const COLOR_WARNING = 'Text color has no Steam BBCode tag; color formatting was removed.';
+const FONT_WARNING = 'Fonts have no Steam BBCode tag; font formatting was removed.';
 const CENTER_WARNING = 'Centered alignment has no Steam BBCode tag; alignment was removed.';
 const ORDERED_START_WARNING = 'Steam ordered lists always start at 1.';
 // Shared with the Nexus exporter in src/markdown.js.
@@ -123,6 +124,10 @@ function filterSteamMarks(marks, warnings) {
   for (const mark of marks || []) {
     if (mark.type === 'textColor') {
       warnings.add(COLOR_WARNING);
+      continue;
+    }
+    if (mark.type === 'fontFamily') {
+      warnings.add(FONT_WARNING);
       continue;
     }
     active.push(mark);

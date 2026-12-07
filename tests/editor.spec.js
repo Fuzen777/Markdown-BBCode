@@ -306,11 +306,12 @@ test('unsupported export content stays saved and raises an error only on export'
 
 test('import reports unsupported tags and preserves the original file', async ({ page }) => {
   await page.evaluate(() => {
-    window.testDesktop.files['C:\\Original.bbcode'] = { path: 'C:\\Original.bbcode', content: '[b]Title[/b][u]Underlined[/u][font=Arial]Styled[/font][spoiler]Hidden[/spoiler]', revision: 'original' };
+    window.testDesktop.files['C:\\Original.bbcode'] = { path: 'C:\\Original.bbcode', content: '[b]Title[/b][u]Underlined[/u][font=Papyrus]Styled[/font][sup]Up[/sup][spoiler]Hidden[/spoiler]', revision: 'original' };
     window.testDesktop.openPaths = ['C:\\Original.bbcode'];
   });
   await page.getByRole('button', { name: 'Import BBCode', exact: true }).click();
-  await expect(page.getByRole('dialog')).toContainText('Unsupported [font]');
+  await expect(page.getByRole('dialog')).toContainText('Unsupported [sup]');
+  await expect(page.getByRole('dialog')).toContainText('Font Papyrus was removed');
   await page.getByRole('button', { name: 'Import', exact: true }).click();
   await page.getByRole('button', { name: 'Source', exact: true }).click();
   await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue(/\*\*Title\*\*<u>Underlined<\/u>/);
@@ -568,6 +569,46 @@ test('invalid input cannot apply and source selection survives the picker', asyn
   await page.getByLabel('Hex', { exact: true }).fill('00ff00');
   await page.getByRole('button', { name: 'Apply Color', exact: true }).click();
   await expect(page.locator('#markdown-source')).toHaveValue('Before <span style="color: #00ff00">Selected</span> After');
+});
+
+test('Font menu previews Nexus fonts and applies, reflects and removes them across modes', async ({ page }) => {
+  await setSource(page, 'First words\n\nSecond words');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await selectText(page, '.tiptap p:first-child', true);
+  await page.getByRole('button', { name: 'Font', exact: true }).click();
+  const menu = page.locator('.font-menu');
+  await expect(menu.getByRole('menuitemradio')).toHaveCount(12);
+  await expect(menu.getByRole('menuitemradio', { name: 'Default', exact: true })).toHaveAttribute('aria-checked', 'true');
+  await expect(menu.getByRole('menuitemradio', { name: 'Courier New', exact: true }).locator('span')).toHaveCSS('font-family', '"Courier New"');
+  await menu.getByRole('menuitemradio', { name: 'Georgia', exact: true }).click();
+  await expect(page.locator('.tiptap p:first-child span')).toHaveCSS('font-family', 'Georgia');
+  await expect(page.locator('#font-menu')).toHaveAttribute('aria-pressed', 'true');
+
+  await page.getByRole('button', { name: 'Font', exact: true }).click();
+  await expect(menu.getByRole('menuitemradio', { name: 'Georgia', exact: true })).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.locator('#markdown-source')).toHaveValue('<span style="font-family: Georgia">First words</span>\n\nSecond words');
+  await page.locator('#markdown-source').evaluate(element => element.setSelectionRange(element.value.indexOf('Second'), element.value.indexOf('Second') + 6));
+  await page.getByRole('button', { name: 'Font', exact: true }).click();
+  await page.locator('.font-menu').getByRole('menuitemradio', { name: 'Impact', exact: true }).click();
+  await expect(page.locator('#markdown-source')).toHaveValue('<span style="font-family: Georgia">First words</span>\n\n<span style="font-family: Impact">Second</span> words');
+
+  // Hybrid renders the font in previews of inactive blocks.
+  await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  await expect(page.locator('#hybrid-blocks span[style*="font-family"]').first()).toHaveCSS('font-family', 'Georgia');
+  // ...and in the live preview of the block being edited.
+  await page.locator('#hybrid-blocks span[style*="font-family"]').first().click();
+  await expect(page.locator('#hybrid-blocks .cm-content [style*="font-family: Georgia"]').first()).toHaveCSS('font-family', 'Georgia');
+
+  // Default removes the font in Visual.
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await selectText(page, '.tiptap p:first-child span', true);
+  await page.getByRole('button', { name: 'Font', exact: true }).click();
+  await page.locator('.font-menu').getByRole('menuitemradio', { name: 'Default', exact: true }).click();
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.locator('#markdown-source')).toHaveValue('First words\n\n<span style="font-family: Impact">Second</span> words');
 });
 
 test('HSL and visual sliders update the preview and picker fits light dark and narrow views', async ({ page }) => {

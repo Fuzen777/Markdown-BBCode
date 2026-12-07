@@ -46,8 +46,11 @@ Edit callout titles directly in Visual; use Hybrid or Source to change type and 
 | Multiple-Paragraph Spoiler | Standalone `||` lines around paragraphs. |
 | Center | `<div style="text-align: center">` around Markdown blocks, followed by `</div>`. |
 | Color | `<span style="color: #e6a050">Text</span>` |
+| Font (Nexus) | `<span style="font-family: Georgia">Text</span>`, limited to the fonts Nexus offers: Arial, Arial Black, Comic Sans MS, Courier New, Georgia, Impact, Sans-serif, Serif, Times New Roman, Trebuchet MS and Verdana. Any other font stays literal HTML. |
 
 The Color swatch applies the last-used color; its arrow opens Hex/RGB/HSL controls. Hex accepts an optional #. Color and input mode persist across launches. Cancel leaves content unchanged. Selection is preserved across the picker in all modes.
+
+The Font button opens a menu of the Nexus fonts, each shown in its own font, plus Default to remove it. Nexus export writes `[font=Georgia]…[/font]` and BBCode import reads it back; Steam has no font tag, so Steam export drops the font with a warning.
 
 ## YAML And Export
 

@@ -7,6 +7,7 @@ import { isHttpUrl } from './markdown.js';
 import { localLinkKind, wikiLinkKind } from './file-link-index.js';
 import { matchOpeningFence, isClosingFence } from './code-fence.js';
 import { findLigatureMatchesInMarkdown } from './ligatures.js';
+import { normalizeFontName } from './fonts.js';
 
 export const refreshLivePreviewEffect = StateEffect.define();
 
@@ -52,7 +53,7 @@ function advanceInlinePlain(line, startIndex, remainingPlain) {
       rawPos += 4;
       continue;
     }
-    const colorOpen = rest.match(/^<span\s+style=(['"])\s*color:[^'"]+\1\s*>/i);
+    const colorOpen = rest.match(/^<span\s+style=(['"])\s*(?:color|font-family):[^'"]+\1\s*>/i);
     if (colorOpen) {
       rawPos += colorOpen[0].length;
       continue;
@@ -157,7 +158,7 @@ export function mapRenderedOffsetToRaw(raw, plainOffset) {
     const prefixLen = stripBlockPrefix(line);
     const contentOffset = advanceInlinePlain(line, prefixLen, plainRemaining);
     const visibleSlice = line.slice(prefixLen)
-      .replace(/<span\s+style=(['"])\s*color:[^'"]+\1\s*>/gi, '')
+      .replace(/<span\s+style=(['"])\s*(?:color|font-family):[^'"]+\1\s*>/gi, '')
       .replace(/<\/span>/gi, '')
       .replace(/<u>([^\n]+?)<\/u>/gi, '$1')
       .replace(/\[\[([^[\]\r\n|]+?)(?:\|([^[\]\r\n]+?))?\]\]/g, (_, target, alias) => alias ?? target)
@@ -394,7 +395,14 @@ function collectInlineDecorations(lineText, lineFrom, isActive, addMark, addRepl
   }
   const inCodeSpan = (from, to) => codeSpans.some(([s, e]) => from < e && to > s);
 
-  for (const match of lineText.matchAll(/<span\s+style=(['"])\s*color:\s*(#[\da-f]{3}(?:[\da-f]{3})?|[a-z]+)\s*;?\s*\1\s*>([\s\S]*?)<\/span>/gi)) {
+  const styledSpans = [
+    ...[...lineText.matchAll(/<span\s+style=(['"])\s*color:\s*(#[\da-f]{3}(?:[\da-f]{3})?|[a-z]+)\s*;?\s*\1\s*>([\s\S]*?)<\/span>/gi)]
+      .map(match => ({ match, style: `color: ${match[2]}` })),
+    ...[...lineText.matchAll(/<span\s+style=(['"])\s*font-family:\s*([^'";<>]+?)\s*;?\s*\1\s*>([\s\S]*?)<\/span>/gi)]
+      .filter(match => normalizeFontName(match[2]))
+      .map(match => ({ match, style: `font-family: ${normalizeFontName(match[2])}` })),
+  ];
+  for (const { match, style } of styledSpans) {
     const start = lineFrom + match.index;
     const openEnd = lineFrom + match.index + match[0].indexOf('>') + 1;
     const closeStart = lineFrom + match.index + match[0].length - 7;
@@ -407,7 +415,7 @@ function collectInlineDecorations(lineText, lineFrom, isActive, addMark, addRepl
       reserveHidden(closeStart, end);
     }
     if (openEnd < closeStart) {
-      addMark(openEnd, closeStart, null, { style: `color: ${match[2]}` });
+      addMark(openEnd, closeStart, null, { style });
     }
   }
 

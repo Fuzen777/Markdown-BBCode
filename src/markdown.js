@@ -21,6 +21,7 @@ import { localLinkKind, wikiLinkKind } from './file-link-index.js';
 import { Marked } from 'marked';
 import { HtmlComment, HtmlBlock, isHtmlNodeType } from './html-block.js';
 import { isStandaloneHtmlComment } from './html-sanitize.js';
+import { normalizeFontName, FONT_SPAN_OPENING, fontSpanOpening } from './fonts.js';
 
 function closingDelimiter(source, openingLength, closingPattern, openingPattern, lineOnly = false) {
   let depth = 1;
@@ -201,6 +202,31 @@ const TextColor = Mark.create({
       const match = closingDelimiter(source, opening[0].length, /^<\/span\s*>/i, /^<span\b[^>]*>/i);
       if (!match || match.content.includes('\n\n')) return;
       return { type: 'textColor', ...match, color: normalizeColor(opening[2]), tokens: lexer.inlineTokens(match.content) };
+    },
+  },
+});
+
+// A Nexus font (src/fonts.js), stored as <span style="font-family: Georgia">…</span>. Any other
+// font fails the tokenizer and stays literal inline HTML.
+const FontFamily = Mark.create({
+  name: 'fontFamily',
+  addAttributes: () => ({ font: { default: 'Georgia' } }),
+  parseHTML: () => [{ tag: 'span[style]', getAttrs: element => {
+    const font = normalizeFontName(element.getAttribute('style')?.match(/font-family:\s*([^;]+)/i)?.[1]);
+    return font ? { font } : false;
+  } }],
+  renderHTML: ({ mark }) => ['span', { style: `font-family: ${normalizeFontName(mark.attrs.font) || 'inherit'}` }, 0],
+  parseMarkdown: (token, helpers) => helpers.applyMark('fontFamily', helpers.parseInline(token.tokens), { font: token.font }),
+  renderMarkdown: (node, helpers) => `${fontSpanOpening(normalizeFontName(node.attrs.font) || 'Georgia')}${helpers.renderChildren(node)}</span>`,
+  markdownTokenizer: {
+    name: 'fontFamily', level: 'inline', start: source => source.toLowerCase().indexOf('<span'),
+    tokenize(source, tokens, lexer) {
+      const opening = source.match(FONT_SPAN_OPENING);
+      const font = normalizeFontName(opening?.[2]);
+      if (!font) return;
+      const match = closingDelimiter(source, opening[0].length, /^<\/span\s*>/i, /^<span\b[^>]*>/i);
+      if (!match || match.content.includes('\n\n')) return;
+      return { type: 'fontFamily', ...match, font, tokens: lexer.inlineTokens(match.content) };
     },
   },
 });
@@ -1022,7 +1048,7 @@ const UniversalBlockInputRules = Extension.create({
 
 export const editorExtensions = [
   EditorStarterKit.configure({ trailingNode: false, link: { openOnClick: false, autolink: false } }),
-  Image.configure({ inline: true, allowBase64: false, HTMLAttributes: { referrerpolicy: 'no-referrer' } }), RawInlineHtml, HtmlComment, HtmlBlock, WikiLink, InlineSpoiler, SpoilerBlock, CenterBlock, TextColor, Callout, ToggleSummary, ToggleBlock,
+  Image.configure({ inline: true, allowBase64: false, HTMLAttributes: { referrerpolicy: 'no-referrer' } }), RawInlineHtml, HtmlComment, HtmlBlock, WikiLink, InlineSpoiler, SpoilerBlock, CenterBlock, TextColor, FontFamily, Callout, ToggleSummary, ToggleBlock,
   TaskList, TaskItem.configure({ nested: true }), Table, TableRow, TableCell, TableHeader, SearchHighlight, Ligatures, BlockHighlight, ActivePlaceholder, SmartUrlPaste, MarkdownPaste, ListIndentShortcuts, VisualListItems, UniversalBlockInputRules,
 ];
 // The upstream serializer does not know that literal pipes delimit our custom spoiler marks.
@@ -1224,6 +1250,7 @@ function bbcodeNode(node) {
     for (const mark of [...(withoutWikiLink(withoutRawInlineHtml(node)).marks || [])].reverse()) {
       const wrappers = { bold: ['[b]', '[/b]'], italic: ['[i]', '[/i]'], underline: ['[u]', '[/u]'], strike: ['[s]', '[/s]'], spoiler: ['[spoiler]', '[/spoiler]'], code: ['[code]', '[/code]'] };
       const wrapper = mark.type === 'textColor' ? [`[color=${normalizeColor(mark.attrs.color)}]`, '[/color]']
+        : mark.type === 'fontFamily' ? [`[font=${normalizeFontName(mark.attrs.font) || 'Georgia'}]`, '[/font]']
         : mark.type === 'link' ? [`[url=${safeUrl(mark.attrs.href)}]`, '[/url]'] : wrappers[mark.type];
       if (!wrapper) throw new Error(`Unsupported text formatting: ${mark.type}`);
       if (mark.type === 'code' && /\[\/code\]/i.test(content)) throw new Error('Code contains a closing BBCode code tag and cannot be exported safely.');

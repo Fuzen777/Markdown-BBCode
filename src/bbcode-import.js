@@ -1,6 +1,7 @@
 // ==> Section 1 - BBCode Token Tree <==
 import { parseMarkdown, serializeMarkdown, normalizeColor } from './markdown.js';
 import { codeFenceFor } from './code-fence.js';
+import { normalizeFontName } from './fonts.js';
 
 const INLINE_BLOCK_CONTAINER_TAGS = new Set(['root', 'quote', 'center', 'spoiler', '*', 'li']);
 const BLOCK_ELEMENT_TAGS = new Set(['h1', 'h2', 'h3', 'list', 'olist', 'ul', 'ol', 'quote', 'table', 'hr', 'line']);
@@ -103,6 +104,19 @@ function quotedHeading(node) {
   return bold?.tag === 'b' ? { level, bold } : null;
 }
 
+// Applies an inline mark (color, font) to every text node of converted Markdown, except code and
+// text that already carries that mark from an inner tag.
+function withInlineMark(markdown, markType, attrs) {
+  const document = parseMarkdown(markdown);
+  const apply = documentNode => {
+    if (documentNode.type === 'codeBlock') return;
+    if (documentNode.type === 'text' && !(documentNode.marks || []).some(mark => [markType, 'code'].includes(mark.type))) documentNode.marks = [...(documentNode.marks || []), { type: markType, attrs }];
+    documentNode.content?.forEach(apply);
+  };
+  apply(document);
+  return serializeMarkdown(document);
+}
+
 export function importBBCode(source) {
   const warnings = new Set();
   const quotedLevels = new Set();
@@ -129,18 +143,14 @@ export function importBBCode(source) {
       }
       case 'center': return block(`<div style="text-align: center">\n\n${content().trim()}\n\n</div>`);
       case 'color':
-        try {
-          const color = normalizeColor(node.attributes);
-          const colorDocument = parseMarkdown(content());
-          const applyColor = documentNode => {
-            if (documentNode.type === 'codeBlock') return;
-            if (documentNode.type === 'text' && !(documentNode.marks || []).some(mark => ['textColor', 'code'].includes(mark.type))) documentNode.marks = [...(documentNode.marks || []), { type: 'textColor', attrs: { color } }];
-            documentNode.content?.forEach(applyColor);
-          };
-          applyColor(colorDocument);
-          return serializeMarkdown(colorDocument);
-        }
+        try { return withInlineMark(content(), 'textColor', { color: normalizeColor(node.attributes) }); }
         catch { warnings.add(`Colour ${node.attributes || '(missing)'} was removed; supported colours use hex notation.`); return content(); }
+      case 'font': {
+        const font = normalizeFontName(node.attributes);
+        if (font) return withInlineMark(content(), 'fontFamily', { font });
+        warnings.add(`Font ${node.attributes || '(missing)'} was removed; only the fonts Nexus offers are kept.`);
+        return content();
+      }
       case 'url': {
         const url = node.attributes || text();
         if (!/^(https?:\/\/|mailto:)/i.test(url) || /[<>\r\n]/.test(url)) { warnings.add('An unsupported link address was removed.'); return content(); }
