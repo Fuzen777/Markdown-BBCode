@@ -6,6 +6,8 @@ A fast Windows x64 Markdown editor with optional Nexus Mods and Steam BBCode exp
 
 Extract the portable release folder into a writable location (or run the portable build in `D:\Apps\Fuzen\Markdown BBCode`) and launch **Markdown BBCode.exe**, or install via the signed Windows NSIS setup executable. Microsoft Edge WebView2 Runtime is required. Portable launches keep settings, recovery drafts, window size/position (`window-state.json`) and WebView2 data in `portable-data` beside the executable (enabled by `Portable.txt`); installed launches store data in `%APPDATA%\Markdown BBCode`. Keep `portable-data` intact when moving a portable folder. Window position and size restore automatically on launch (rescuing any off-screen or disconnected-monitor coordinates). Both modes check GitHub Releases silently on startup or on demand from the footer version button and provide a one-click header **Update** action that flushes clean open files first (and aborts if a file conflict exists) before verifying and applying the signed update.
 
+The header doubles as the window's title bar: drag its empty space to move the window, double-click it to maximize, and use the Minimize, Maximize and Close buttons at the top right. The sun/moon switch beside them alternates Dark and Light on left click and returns to Auto (follow Windows) on right click; Settings › General › Theme offers the same three choices.
+
 ## Documents And Saving
 
 1. Create ordinary `.md` files, or open `.md`, `.markdown`, `.mdbbcode` and Markdown/plain `.txt` documents in tabs.

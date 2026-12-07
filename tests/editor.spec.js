@@ -7,7 +7,7 @@ test.beforeEach(async ({ page }) => {
     let revisionCounter = 0;
     const callbacks = {};
     const eventHandlers = {};
-    window.testDesktop = { files: {}, pendingPaths: [], openedUrls: [], session: JSON.parse(localStorage.getItem('seedSession') || 'null'), openPaths: null, savePath: null, closed: false, failSave: false, failOutput: false,
+    window.testDesktop = { files: {}, pendingPaths: [], openedUrls: [], session: JSON.parse(localStorage.getItem('seedSession') || 'null'), theme: localStorage.getItem('seedTheme') || 'auto', openPaths: null, savePath: null, closed: false, failSave: false, failOutput: false,
       runtimeInfo: { version: '0.2.12', isPortable: true, executablePath: '' },
       updateCheckResult: { available: false, currentVersion: '0.2.12', latestVersion: '0.2.12', notes: '', isPortable: true },
       failUpdateCheck: false,
@@ -29,6 +29,15 @@ test.beforeEach(async ({ page }) => {
         if (command === 'open_external_url') { desktop.openedUrls.push(argumentsObject.url); return; }
         if (command === 'finish_close') { desktop.closed = true; return; }
         if (command === 'app_runtime_info') return structuredClone(desktop.runtimeInfo);
+        if (command.startsWith('plugin:window|')) {
+          const windowAction = command.slice('plugin:window|'.length);
+          (desktop.windowCalls ??= []).push(windowAction);
+          if (windowAction === 'toggle_maximize') desktop.maximized = !desktop.maximized;
+          if (windowAction === 'is_maximized') return Boolean(desktop.maximized);
+          // Like main.rs: closing asks the page first through `request-close`.
+          if (windowAction === 'close') setTimeout(() => desktop.emit('request-close'));
+          return;
+        }
         if (command === 'get_theme_preference') return desktop.theme ?? 'auto';
         if (command === 'set_theme_preference') { desktop.theme = ['light', 'dark'].includes(argumentsObject.theme) ? argumentsObject.theme : 'auto'; return desktop.theme; }
         if (command === 'check_for_update') {
@@ -1139,7 +1148,9 @@ test('Settings dialog opens from the gear and Ctrl+, without loading at startup,
 });
 
 test('Settings Theme choice reads and saves the native preference', async ({ page }) => {
-  await page.evaluate(() => { window.testDesktop.theme = 'dark'; });
+  await page.evaluate(() => localStorage.setItem('seedTheme', 'dark'));
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   const dialog = page.locator('#settings-dialog');
   const theme = dialog.getByRole('group', { name: 'Theme' });
   await page.keyboard.press('Control+,');
@@ -1151,6 +1162,53 @@ test('Settings Theme choice reads and saves the native preference', async ({ pag
   await expect(theme.getByRole('button', { name: 'Auto' })).toHaveAttribute('aria-pressed', 'true');
   expect(await page.evaluate(() => window.testDesktop.theme)).toBe('auto');
   expect(await page.evaluate(() => window.testDesktop.session?.theme)).toBeUndefined();
+});
+
+test('title bar drags, maximizes, minimizes and closes through the close guard, and its theme switch cycles', async ({ page }) => {
+  const windowCalls = () => page.evaluate(() => window.testDesktop.windowCalls || []);
+  const titleBar = page.locator('#title-bar');
+  await expect(titleBar.locator('.window-controls')).toBeVisible();
+
+  // Empty title bar space drags; a double-click toggles maximize; buttons in the bar do neither.
+  await page.locator('.brand').dispatchEvent('mousedown', { button: 0, detail: 1 });
+  await page.getByRole('button', { name: 'Save', exact: true }).dispatchEvent('mousedown', { button: 0, detail: 1 });
+  await page.locator('.brand').dispatchEvent('mousedown', { button: 0, detail: 2 });
+  expect(await windowCalls()).toEqual(expect.arrayContaining(['start_dragging', 'toggle_maximize']));
+  expect((await windowCalls()).filter(call => call === 'start_dragging')).toHaveLength(1);
+  await page.evaluate(() => window.testDesktop.emit('tauri://resize'));
+  await expect(page.locator('#window-maximize')).toHaveAttribute('aria-label', 'Restore Down');
+  await page.locator('#window-maximize').click();
+  await page.evaluate(() => window.testDesktop.emit('tauri://resize'));
+  await expect(page.locator('#window-maximize')).toHaveAttribute('aria-label', 'Maximize');
+  await page.getByRole('button', { name: 'Minimize', exact: true }).click();
+  expect(await windowCalls()).toContain('minimize');
+
+  // Theme switch: left click alternates from the on-screen scheme, right click returns to Auto.
+  const themeSwitch = page.locator('#theme-switch');
+  await expect(themeSwitch).toHaveAttribute('data-theme-choice', 'auto');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await themeSwitch.click();
+  await expect(themeSwitch).toHaveAttribute('data-theme-choice', 'dark');
+  await expect(themeSwitch).toHaveAttribute('aria-label', 'Dark Theme (Right-Click for Auto)');
+  expect(await page.evaluate(() => window.testDesktop.theme)).toBe('dark');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await themeSwitch.click();
+  await expect(themeSwitch).toHaveAttribute('data-theme-choice', 'light');
+  expect(await page.evaluate(() => window.testDesktop.theme)).toBe('light');
+  await themeSwitch.click({ button: 'right' });
+  await expect(themeSwitch).toHaveAttribute('data-theme-choice', 'auto');
+  expect(await page.evaluate(() => window.testDesktop.theme)).toBe('auto');
+  await page.keyboard.press('Control+,');
+  await expect(page.locator('#settings-dialog').getByRole('group', { name: 'Theme' }).getByRole('button', { name: 'Auto' })).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('#settings-dialog').getByRole('group', { name: 'Theme' }).getByRole('button', { name: 'Dark' }).click();
+  await expect(themeSwitch).toHaveAttribute('data-theme-choice', 'dark');
+  await page.getByRole('button', { name: 'Close Settings' }).click();
+
+  // Close goes through the app's close path: the unsaved draft is kept for recovery, then the window closes.
+  await setSource(page, 'Unsaved work');
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.testDesktop.session?.documents?.some(documentRecord => documentRecord.content === 'Unsaved work'))).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.testDesktop.closed)).toBe(true);
 });
 
 test('Linting settings toggle rules, set Error severity, clamp timing, open docs and persist across reload', async ({ page }) => {

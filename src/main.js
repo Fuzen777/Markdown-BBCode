@@ -24,6 +24,7 @@ import { shortcutKey, isTurnIntoShortcut, isSettingsShortcut, isAddPropertyShort
 import { installContextMenuGuard } from './context-menu.js';
 import { openPopupMenu } from './popup-menu.js';
 import { NEXUS_FONTS } from './fonts.js';
+import { installTitleBar, installThemeSwitch, renderThemeSwitch, switchTheme } from './title-bar.js';
 import { installReorderDrag } from './reorder-drag.js';
 import { showToast } from './toasts.js';
 import { hiddenDrafts, removeDocuments, restoreDocuments } from './drafts.js';
@@ -1183,10 +1184,7 @@ function settingsHost() {
       settingsDialog?.sync();
       await persist();
     }),
-    setTheme: theme => runAction(async () => {
-      themePreference = await backend.setThemePreference(theme);
-      settingsDialog?.sync();
-    }),
+    setTheme: theme => runAction(() => changeTheme(theme)),
     setBBCodeTarget: target => runAction(() => setBBCodeTarget(target)),
     setViewportWidth: mode => runAction(() => setViewportWidth(mode)),
     setOutlineMode: mode => runAction(() => setOutlineMode(mode)),
@@ -1208,6 +1206,13 @@ function settingsHost() {
     loadPresetConfig: preset => loadPresetConfig(preset),
     openUrl: url => runAction(() => invoke('open_external_url', { url })),
   };
+}
+
+// One path for the title bar switch and Settings: persists appearance.json, sets the native window theme, crossfades.
+async function changeTheme(theme) {
+  themePreference = await switchTheme(theme, backend.setThemePreference);
+  renderThemeSwitch(elements['theme-switch'], themePreference);
+  settingsDialog?.sync();
 }
 
 async function openSettings(page) {
@@ -2427,6 +2432,15 @@ async function initialize() {
   });
   if (elements['app-version']) elements['app-version'].onclick = () => runAction(() => checkForUpdates(false));
   if (elements['update-app']) elements['update-app'].onclick = () => runAction(() => applyAppUpdate());
+  installTitleBar(elements);
+  installThemeSwitch(elements['theme-switch'], {
+    getPreference: () => themePreference ?? 'auto',
+    setPreference: theme => runAction(() => changeTheme(theme)),
+  });
+  void backend.getThemePreference().then(theme => {
+    themePreference ??= theme;
+    renderThemeSwitch(elements['theme-switch'], themePreference);
+  }).catch(() => renderThemeSwitch(elements['theme-switch'], themePreference ?? 'auto'));
   await listen('request-close', () => runAction(closeWindow));
   await listen('file-drag', event => { elements['editor-host'].classList.toggle('file-drop-active', Boolean(event.payload)); });
   await listen('open-files', () => { if (startupComplete) void runAction(async () => openPaths(await invoke('take_pending_paths'))); });

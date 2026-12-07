@@ -1860,6 +1860,8 @@ fn main() {
             .title("Markdown BBCode")
             .inner_size(1120.0, 800.0)
             .min_inner_size(720.0, 480.0)
+            // The app header is the title bar (index.html `#title-bar`); Tauri keeps native edge resizing and the shadow.
+            .decorations(false)
             .visible(false)
             .theme(windowTheme(readThemePreference(&dataDirectory)))
             .data_directory(dataDirectory.join("webview"))
