@@ -68,7 +68,7 @@ export const SHORTCUT_SECTIONS = [
       { label: 'Copy BBCode', keys: ['Ctrl', 'Shift', 'C'] },
       { label: 'Toggle BBCode Preview Pane', keys: ['Ctrl', 'Shift', 'P'] },
       { label: 'Toggle Folder Browser', keys: ['Ctrl', 'Shift', 'E'] },
-      { label: 'Rename Selected File In Folder Browser', keys: ['F2'] },
+      { label: 'Rename Hovered or Selected Item in Folder Browser', keys: ['F2'] },
       { label: 'Open Settings', keys: ['Ctrl', ','] },
     ],
   },

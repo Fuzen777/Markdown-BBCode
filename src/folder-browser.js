@@ -49,6 +49,7 @@ export class FolderBrowser {
     this.listingCache = new Map();
     this.expandedPaths = new Set();
     this.selectedPath = null;
+    this.hoveredPath = null;
     this.filterQuery = '';
     this.searchResults = [];
     this.searchTimer = null;
@@ -140,6 +141,10 @@ export class FolderBrowser {
     };
 
     this.treeContainer.addEventListener('keydown', event => this.handleTreeKeydown(event));
+    this.treeContainer.addEventListener('pointerover', event => {
+      this.hoveredPath = event.target?.closest?.('.folder-tree-row[data-path]')?.dataset.path || null;
+    });
+    this.treeContainer.addEventListener('pointerleave', () => { this.hoveredPath = null; });
 
     this.bindResizer();
 
@@ -151,8 +156,10 @@ export class FolderBrowser {
     this.boundWindowKey = event => {
       if (event.key === 'Escape' && !this.switcherMenu.hidden) this.closeSwitcherMenu();
     };
+    this.boundHoverRename = event => this.handleHoverRename(event);
     document.addEventListener('pointerdown', this.boundOutside);
     document.addEventListener('keydown', this.boundWindowKey);
+    document.addEventListener('keydown', this.boundHoverRename, true);
   }
 
   bindResizer() {
@@ -848,6 +855,10 @@ export class FolderBrowser {
 
     for (const entry of this.searchResults) {
       const entryKey = folderPathKey(entry.path);
+      if (this.inlineAction?.mode === 'rename' && folderPathKey(this.inlineAction.path) === entryKey) {
+        this.treeContainer.append(this.buildInlineRenameRow(entry, 0));
+        continue;
+      }
       const isOpen = openKeySet.has(entryKey);
       const fileType = fileTypeForEntry(entry);
       const row = document.createElement('div');
@@ -1232,6 +1243,23 @@ export class FolderBrowser {
       const entry = this.findEntryByPath(targetPath);
       if (entry) this.beginRename(entry);
     }
+  }
+
+  // F2 renames the hovered navigator row from anywhere in the app. Text fields other than the Source editor and the navigator filter, and open dialogs, keep their own F2.
+  handleHoverRename(event) {
+    if (event.key !== 'F2' || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || !this.hoveredPath) return;
+    const target = event.target instanceof Element ? event.target : null;
+    const ownField = target === this.filterInput;
+    if ((!ownField && target?.matches('input, select, textarea:not(#markdown-source)')) || document.querySelector('dialog[open]')) return;
+    const hoveredKey = folderPathKey(this.hoveredPath);
+    const rowStillShown = [...this.treeContainer.querySelectorAll('.folder-tree-row[data-path]')]
+      .some(row => folderPathKey(row.dataset.path) === hoveredKey);
+    const entry = rowStillShown ? this.findEntryByPath(this.hoveredPath) : null;
+    if (!entry) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.selectedPath = entry.path;
+    this.beginRename(entry);
   }
 
   findEntryByPath(targetPath) {

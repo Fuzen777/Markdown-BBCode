@@ -865,3 +865,56 @@ test('space-insensitive @ / [[ search, smart space continuation, navigator drag 
   await expect(page.locator('#folder-sidebar')).toBeVisible();
   await expect(rowByPath(page, 'C:\\Workspace\\ModA\\Beta File.md')).toHaveClass(/selected/);
 });
+
+test('F2 renames the hovered navigator row from the editor and search results, falling back to the keyboard selection', async ({ page }) => {
+  await installFilesystemBridge(page, {
+    dirs: ['C:\\Hover'],
+    files: {
+      'C:\\Hover\\alpha.md': '# Alpha',
+      'C:\\Hover\\beta.md': '# Beta',
+      'C:\\Hover\\gamma.md': '# Gamma',
+    },
+  });
+  await page.evaluate(() => {
+    window.fsMock.pendingPaths.push('C:\\Hover');
+    window.fsMock.emit('open-files');
+  });
+  await expect(page.locator('#folder-root-name')).toHaveText('Hover');
+
+  // Hovering a row while the editor has focus renames that row.
+  await rowByPath(page, 'C:\\Hover\\alpha.md').click();
+  await page.locator('.tiptap').click();
+  await rowByPath(page, 'C:\\Hover\\beta.md').hover();
+  await page.keyboard.press('F2');
+  const betaInput = page.getByLabel('Rename beta.md', { exact: true });
+  await expect(betaInput).toBeFocused();
+  // F2 inside the inline rename field does not restart the rename.
+  await page.keyboard.press('F2');
+  await expect(betaInput).toBeFocused();
+  await betaInput.fill('beta-renamed.md');
+  await betaInput.press('Enter');
+  await expect(rowByPath(page, 'C:\\Hover\\beta-renamed.md')).toBeVisible();
+
+  // Search result rows rename in place too.
+  await page.locator('#folder-filter').fill('gamma');
+  await rowByPath(page, 'C:\\Hover\\gamma.md').hover();
+  await page.keyboard.press('F2');
+  const gammaInput = page.getByLabel('Rename gamma.md', { exact: true });
+  await expect(gammaInput).toBeFocused();
+  await gammaInput.press('Escape');
+  await page.locator('#folder-filter').fill('');
+
+  // With nothing hovered, F2 in the focused tree keeps renaming the keyboard-selected row.
+  await page.mouse.move(900, 500);
+  await rowByPath(page, 'C:\\Hover\\alpha.md').click();
+  await page.mouse.move(900, 500);
+  await page.locator('#folder-tree').focus();
+  await page.keyboard.press('F2');
+  await expect(page.getByLabel('Rename alpha.md', { exact: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+
+  // With nothing hovered and the editor focused, F2 does nothing.
+  await page.locator('.tiptap').click();
+  await page.keyboard.press('F2');
+  await expect(page.locator('.folder-inline-input')).toHaveCount(0);
+});
