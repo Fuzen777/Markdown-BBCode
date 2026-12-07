@@ -1169,6 +1169,17 @@ test('title bar drags, maximizes, minimizes and closes through the close guard, 
   const titleBar = page.locator('#title-bar');
   await expect(titleBar.locator('.window-controls')).toBeVisible();
 
+  // Caption buttons fill the title bar's height; the theme switch shares the Settings button's box and centre line.
+  const box = selector => page.locator(selector).evaluate(element => element.getBoundingClientRect().toJSON());
+  const [barBox, closeBox, settingsBox, themeBox] = await Promise.all(['#title-bar', '#window-close', '#settings-open', '#theme-switch'].map(box));
+  expect(Math.abs(closeBox.top - barBox.top)).toBeLessThanOrEqual(1);
+  expect(Math.abs(closeBox.bottom - (barBox.bottom - 1))).toBeLessThanOrEqual(1);
+  expect(Math.abs(closeBox.right - barBox.right)).toBeLessThanOrEqual(1);
+  expect(themeBox.width).toBeCloseTo(settingsBox.width, 0);
+  expect(themeBox.height).toBeCloseTo(settingsBox.height, 0);
+  expect(Math.abs((themeBox.top + themeBox.bottom) / 2 - (settingsBox.top + settingsBox.bottom) / 2)).toBeLessThanOrEqual(1);
+  expect(themeBox.left).toBeGreaterThan(settingsBox.right);
+
   // Empty title bar space drags; a double-click toggles maximize; buttons in the bar do neither.
   await page.locator('.brand').dispatchEvent('mousedown', { button: 0, detail: 1 });
   await page.getByRole('button', { name: 'Save', exact: true }).dispatchEvent('mousedown', { button: 0, detail: 1 });

@@ -127,8 +127,8 @@ button:disabled { opacity: .5; cursor: default; }
 [hidden] { display: none !important; }
 
 /* ==> Section 2 - Document Navigation <== */
-header { display: flex; align-items: flex-start; background: var(--surface); border-bottom: 1px solid var(--border); user-select: none; }
-.header-content { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 14px 8px 14px 20px; }
+header { display: flex; align-items: stretch; background: var(--surface); border-bottom: 1px solid var(--border); user-select: none; }
+.header-content { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 14px 4px 14px 20px; }
 .brand { display: flex; gap: 10px; align-items: center; }
 .brand-mark { font: bold 23px var(--font-mono); color: var(--signature-text); }
 .brand strong { font-size: 15px; color: var(--text); }
@@ -1095,20 +1095,18 @@ button.toast-dismiss.icon-button:hover { background: var(--control); color: var(
 .font-menu .block-type-item[aria-checked=true] { background: var(--active-fill); color: var(--text); }
 
 /* ==> Custom Title Bar <== */
-/* The header is the title bar: its empty space drags the window (main.js), caption buttons sit flush top-right. */
+/* The header is the title bar: its empty space drags the window (title-bar.js); caption buttons fill its height, flush top-right. The theme switch is an ordinary header icon button after Settings. */
 :root { --caption-close-fill: #c42b1c; --caption-close-pressed: #b22417; --caption-close-text: #ffffff; }
-.window-controls { flex: 0 0 auto; display: flex; align-items: flex-start; }
-.caption-button { width: 46px; height: 40px; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--text); font: 10px "Segoe Fluent Icons", "Segoe MDL2 Assets"; }
+.window-controls { flex: 0 0 auto; display: flex; align-items: stretch; }
+.caption-button { display: flex; align-items: center; justify-content: center; width: 46px; height: auto; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--text); font: 10px "Segoe Fluent Icons", "Segoe MDL2 Assets"; }
 .caption-button:hover { background: var(--control); border-color: transparent; }
 .caption-button:active { background: var(--active-fill); }
 .caption-close:hover { background: var(--caption-close-fill); color: var(--caption-close-text); }
 .caption-close:active { background: var(--caption-close-pressed); color: var(--caption-close-text); }
 #title-bar.window-inactive .caption-button:not(:hover) { color: var(--muted); }
-.theme-switch { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin: 4px 6px 0 0; padding: 6px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); }
-.theme-switch:hover { background: var(--control); color: var(--text); }
 
 /* Theme icon morph: sun (Light), crescent (Dark), half-filled ring (Auto). */
-.theme-icon { width: 20px; height: 20px; overflow: visible; fill: currentColor; stroke: currentColor; }
+.theme-icon { width: 22px; height: 22px; flex-shrink: 0; pointer-events: none; overflow: visible; fill: currentColor; stroke: currentColor; }
 .theme-icon circle, .theme-icon path, .theme-rays { transform-box: view-box; transform-origin: 12px 12px; }
 .theme-switch[data-animate] :is(.theme-icon circle, .theme-icon path, .theme-rays) { transition: r 300ms ease, cx 300ms ease, cy 300ms ease, opacity 220ms ease, transform 300ms ease; }
 .theme-core, .theme-auto-half { stroke: none; }
