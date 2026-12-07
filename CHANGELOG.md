@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+1. Fixed title bar alignment: Minimize, Maximize and Close now fill the title bar's full height in the top-right corner, and the theme switch is a regular header button right after Settings, centred with the other buttons (`index.html`, `src/style.css`).
 1. Replaced the native Windows title bar with the app header: drag its empty space to move the window, double-click to maximize, and use the Minimize, Maximize and Close buttons at the top right (Close still saves recovery first). A theme switch beside them alternates Dark and Light on left click and returns to Auto on right click, with an icon morph and a brief crossfade (`src/title-bar.js`, `src-tauri/src/main.rs`, `src-tauri/capabilities/main.json`).
 1. Added Nexus fonts: the formatting bar `Font` menu lists the 11 fonts Nexus offers, each shown in its own font, plus `Default` to remove it. Fonts are stored as `<span style="font-family: …">`, render in Visual and Hybrid, export to Nexus as `[font=…]` and import back, while Steam export drops them with a warning; any other font stays literal HTML (`src/fonts.js`, `src/markdown.js`, `src/bbcode-import.js`, `src/steam-bbcode.js`, `src/source-formatting.js`, `src/hybrid-live-preview.js`).
 1. Added `New Folder Here` (right-click a folder) and `New Folder In Folder` (right-click a file) to the Folder Browser: name the folder inline, and it is created, selected and kept visible even while empty (`create_directory` in `src-tauri/src/main.rs`, `src/folder-browser.js`).
