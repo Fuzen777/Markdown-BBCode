@@ -873,3 +873,9 @@ test('parsePastedMarkdown ignores single-line Windows paths containing backslash
   assert.equal(parsePastedMarkdown('D:\\Games\\Mod_v1\\_notes\\guide.txt'), null);
   assert.ok(parsePastedMarkdown('**Bold** after C:\\Temp\\a.txt'));
 });
+
+test('Nexus keeps single-newline spacing around quotes, callouts, code and dividers inside centered blocks', () => {
+  const center = inner => `<div style="text-align: center">\n\n${inner}\n\n</div>`;
+  const source = [center('*Tagline*'), center('> *Source* [GitHub](https://a.b)'), '---', 'Text', center('## Title'), 'After'].join('\n\n') + '\n';
+  assert.equal(markdownToBBCode(source), '[center][i]Tagline[/i][/center]\n[center][quote][i]Source[/i] [url=https://a.b]GitHub[/url][/quote][/center]\n[line]\nText\n\n[center][size=5][b]Title[/b][/size][/center]\n\nAfter');
+});

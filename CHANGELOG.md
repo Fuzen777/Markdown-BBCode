@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+1. Fixed Nexus export adding a blank line before or after a quote, callout, code block or divider wrapped in a centered block (`[center][quote]…`), which opened a large gap on Nexus. They now get the same single line break as unwrapped quotes.
 1. Fixed quoted text sitting closer to the top of its quote than the bottom in Visual: the quote's first and last lines (also inside a centered block) no longer carry paragraph or heading margins.
 1. Turning a centered block into a Quote, Callout or Spoiler Block now keeps the centering inside the new container, and centering a quote, callout or spoiler in Hybrid or Source centers its content inside it instead of removing it. The Markdown is `> <div style="text-align: center">…`, which Nexus exports as `[quote][center]…[/center][/quote]` with any mix of italic, bold, links, fonts and colors.
 1. Fixed title bar alignment: Minimize, Maximize and Close now fill the title bar's full height in the top-right corner, and the theme switch is a regular header button right after Settings, centred with the other buttons (`index.html`, `src/style.css`).

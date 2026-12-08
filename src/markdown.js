@@ -1222,9 +1222,19 @@ function isSingleNewlineBlock(node) {
     || node?.type === 'codeBlock';
 }
 
+// A quote, callout, code block or divider inside a centered block keeps its single-newline spacing:
+// a blank line beside [center][quote] opens a large gap on Nexus. Centered headings are never quoted.
+function centeredEdgeBlock(node, edge) {
+  if (node?.type !== 'centerBlock') return null;
+  let current = node;
+  while (current?.type === 'centerBlock') current = edge === 'first' ? current.content?.[0] : current.content?.at(-1);
+  return ['horizontalRule', 'blockquote', 'callout', 'codeBlock'].includes(current?.type) ? current : null;
+}
+
 function nexusSeparatorNewlines(previousNode, nextNode) {
   if (isListBlock(nextNode)) return isQuotedHeading(previousNode) ? 1 : 0;
   if (isListBlock(previousNode) || isSingleNewlineBlock(previousNode) || isSingleNewlineBlock(nextNode)) return 1;
+  if (centeredEdgeBlock(previousNode, 'last') || centeredEdgeBlock(nextNode, 'first')) return 1;
   if (endsWithTightHeading(previousNode) || (endsWithHeadingNode(previousNode) && endsWithHeadingNode(nextNode))) return 1;
   return 2;
 }
