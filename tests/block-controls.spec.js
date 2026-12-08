@@ -167,6 +167,16 @@ test('centering several blocks wraps each one in its own Centered Block', async 
   expect(await topLevel()).toEqual(['First', 'center(Second)', 'center(Third)']);
 });
 
+test('quoted text sits centered vertically inside its quote', async ({ page }) => {
+  await page.evaluate(() => window.blockEditor.commands.setContent('<blockquote><p>Plain</p></blockquote><blockquote><div style="text-align: center"><p>Centered</p></div></blockquote><blockquote><h2>Heading</h2></blockquote>'));
+  const gaps = await page.evaluate(() => [...document.querySelectorAll('.tiptap blockquote')].map(quote => {
+    const box = quote.getBoundingClientRect();
+    const text = quote.querySelector('p, h2').getBoundingClientRect();
+    return Math.round(text.top - box.top) - Math.round(box.bottom - text.bottom);
+  }));
+  expect(gaps).toEqual([0, 0, 0]);
+});
+
 test('turning a centered block into a quote, callout or spoiler keeps the centering inside it', async ({ page }) => {
   const shape = node => node.type === 'paragraph' ? (node.content?.[0]?.text || '').trim() : `${node.type}(${(node.content || []).map(shape).join(',')})`;
   for (const [name, expected] of [['Quote', 'blockquote(centerBlock(Centered))'], ['Callout', 'callout(centerBlock(Centered))'], ['Spoiler Block', 'spoilerBlock(centerBlock(Centered))']]) {

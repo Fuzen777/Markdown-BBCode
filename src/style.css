@@ -216,6 +216,9 @@ select:hover { border-color: var(--accent); }
 .tiptap img { max-width: 100%; height: auto; }
 .tiptap a { color: var(--signature-text); }
 .tiptap blockquote { border-left: 3px solid var(--accent); margin: 12px 0; padding: 6px 16px; background: var(--control); border-radius: 0 6px 6px 0; }
+/* Quoted text sits centred vertically: the outer content (also through a centered wrapper) drops its edge margins. */
+.tiptap blockquote > :first-child, .tiptap blockquote > div:first-child > :first-child { margin-top: 0; }
+.tiptap blockquote > :last-child, .tiptap blockquote > div:last-child > :last-child { margin-bottom: 0; }
 .tiptap pre { white-space: pre-wrap; background: var(--control); border: 1px solid var(--border); padding: 12px; border-radius: 8px; }
 .tiptap code { font-family: var(--font-mono); font-size: 0.92em; background: var(--inline-code-bg); color: var(--inline-code-text); border: 1px solid var(--inline-code-border); padding: 1px 5px; border-radius: 4px; }
 .tiptap pre code { background: transparent; color: inherit; border: 0; font-size: inherit; padding: 0; }
