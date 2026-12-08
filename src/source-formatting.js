@@ -730,11 +730,52 @@ function unwrapBlockLines(body, newline) {
   ).join(newline).split(newline);
 }
 
+// Centering is a block's alignment, not a container: a quote, callout or spoiler built from a centered block keeps the
+// centered block inside it, and centering one of them centers its content inside it. Nexus exports both as [quote][center].
+const CENTER_BLOCK_PATTERN = /^<div\s+style=(['"])\s*text-align:\s*center\s*;?\s*\1\s*>[\s\S]*<\/div\s*>$/i;
+const CENTER_OPENING = '<div style="text-align: center">';
+
+function keepsCentering(targetType) {
+  return targetType === 'blockquote' || targetType === 'spoilerBlock' || targetType === 'callout' || Boolean(targetType?.startsWith('callout:'));
+}
+
+function withoutBlankEdges(lines) {
+  let start = 0;
+  let end = lines.length;
+  while (start < end && !lines[start].trim()) start++;
+  while (end > start && !lines[end - 1].trim()) end--;
+  return lines.slice(start, end);
+}
+
+function centerInsideContainer(body, newline) {
+  const trimmed = body.trim();
+  const centered = inner => [CENTER_OPENING, '', ...inner, '', '</div>'];
+  const spoiler = trimmed.match(/^\|\|[ \t]*(?:\r?\n){1,2}([\s\S]*?)(?:\r?\n){1,2}[ \t]*\|\|$/);
+  if (spoiler) {
+    const inner = withoutBlankEdges(spoiler[1].split(/\r?\n/));
+    if (!inner.length || CENTER_BLOCK_PATTERN.test(inner.join('\n').trim())) return trimmed;
+    return ['||', '', ...centered(inner), '', '||'].join(newline);
+  }
+  const rawLines = trimmed.split(/\r?\n/);
+  if (!rawLines.every(line => /^ {0,3}>/.test(line))) return null;
+  const header = /^ {0,3}>[ \t]?\[![\w-]+\]/.test(rawLines[0]) ? [rawLines[0]] : [];
+  const inner = withoutBlankEdges(rawLines.slice(header.length).map(line => line.replace(/^ {0,3}>[ \t]?/, '')));
+  if (!inner.length) return null;
+  if (CENTER_BLOCK_PATTERN.test(inner.join('\n').trim())) return trimmed;
+  return [...header, ...centered(inner).map(line => (line ? `> ${line}` : '>'))].join(newline);
+}
+
 export function convertMarkdownBlock(raw, targetType) {
   const eol = raw.match(/\r?\n$/)?.[0] || '';
   const body = eol ? raw.slice(0, -eol.length) : raw;
   const newline = body.includes('\r\n') ? '\r\n' : '\n';
-  const lines = unwrapBlockLines(body, newline);
+  if (targetType === 'centerBlock') {
+    const centeredInside = centerInsideContainer(body, newline);
+    if (centeredInside !== null) return centeredInside + eol;
+  }
+  const lines = keepsCentering(targetType) && CENTER_BLOCK_PATTERN.test(body.trim())
+    ? body.trim().split(/\r?\n/)
+    : unwrapBlockLines(body, newline);
   const items = lines.filter(line => line.trim().length > 0);
   const contentLines = items.length ? items : [''];
 

@@ -167,6 +167,27 @@ test('centering several blocks wraps each one in its own Centered Block', async 
   expect(await topLevel()).toEqual(['First', 'center(Second)', 'center(Third)']);
 });
 
+test('turning a centered block into a quote, callout or spoiler keeps the centering inside it', async ({ page }) => {
+  const shape = node => node.type === 'paragraph' ? (node.content?.[0]?.text || '').trim() : `${node.type}(${(node.content || []).map(shape).join(',')})`;
+  for (const [name, expected] of [['Quote', 'blockquote(centerBlock(Centered))'], ['Callout', 'callout(centerBlock(Centered))'], ['Spoiler Block', 'spoilerBlock(centerBlock(Centered))']]) {
+    await page.evaluate(() => window.blockEditor.commands.setContent('<p>First</p><div style="text-align: center"><p>Centered <em>it</em></p></div><p>Third</p>'));
+    await page.locator('.tiptap div[style*="center"] p').hover();
+    await page.getByRole('button', { name: 'Block Actions And Drag Handle', exact: true }).click();
+    await page.locator('.block-menu').getByRole('menuitem', { name, exact: true }).click();
+    expect(await page.evaluate(() => window.blockEditor.getJSON().content.map(node => node.type))).toEqual(['paragraph', expected.split('(')[0], 'paragraph']);
+    expect(shape(await page.evaluate(() => window.blockEditor.getJSON().content[1]))).toBe(expected);
+    expect(await page.evaluate(() => window.blockEditor.getJSON().content[1].content[0].content[0].content[1].marks[0].type)).toBe('italic');
+  }
+
+  // A selected centered block (handle, then Esc) converts the same way.
+  await page.evaluate(() => window.blockEditor.commands.setContent('<p>First</p><div style="text-align: center"><p>Centered</p></div><p>Third</p>'));
+  await page.locator('.tiptap div[style*="center"] p').hover();
+  await page.getByRole('button', { name: 'Block Actions And Drag Handle', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => window.blockControls.convertSelectedUnits(window.blockControls.selectedTopUnits(), 'blockquote'));
+  expect(shape(await page.evaluate(() => window.blockEditor.getJSON().content[1]))).toBe('blockquote(centerBlock(Centered))');
+});
+
 test('Alt+Up and Alt+Down move the caret block past a divider instead of moving the divider', async ({ page }) => {
   const topLevel = () => page.evaluate(() => window.blockEditor.getJSON().content.map(node => node.type === 'horizontalRule' ? '---' : node.content?.[0]?.text));
   const reset = position => page.evaluate(caret => {

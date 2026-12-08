@@ -170,6 +170,26 @@ function blockContent(type, original, schema, extraAttrs = {}) {
   return [{ type, attrs: type === 'callout' ? { type: 'note', title: '', fold: null, ...extraAttrs } : undefined, content: paragraphs }];
 }
 
+// Centering is a block's alignment, not a container: turning a centered block into a quote, callout or spoiler
+// puts the new container outside and keeps the centered content inside it, which Nexus exports as [quote][center].
+const centeringKeepers = new Set(['blockquote', 'callout', 'spoilerBlock']);
+
+function centeredConversion(unit, type, schema, extraAttrs = {}) {
+  if (!unit || !centeringKeepers.has(type)) return null;
+  let wrapper = null;
+  let position = 0;
+  if (unit.node.type.name === 'centerBlock') {
+    wrapper = unit.node;
+    position = unit.position;
+  } else if (unit.kind === 'containerChild' && unit.parentType === 'centerBlock' && unit.parentContainer.childCount === 1) {
+    wrapper = unit.parentContainer;
+    position = unit.parentContainerPos;
+  }
+  if (!wrapper) return null;
+  const attrs = type === 'callout' ? { type: 'note', title: '', fold: null, ...extraAttrs } : null;
+  return { from: position, to: position + wrapper.nodeSize, nodes: [schema.nodes[type].create(attrs, wrapper)] };
+}
+
 function convertToListItem(sourceUnit, targetListType, schema) {
   const targetItemType = targetListType === 'taskList' ? 'taskItem' : 'listItem';
   if (sourceUnit.kind === 'listItem') {
@@ -1584,6 +1604,11 @@ export class BlockControls {
       chain.formatListItem(type).run();
       return;
     }
+    const centered = insert || multiTextSelection ? null : centeredConversion(unit, type, schema, type === 'callout' ? { type: calloutType } : {});
+    if (centered) {
+      this.dispatch(state.tr.replaceWith(centered.from, centered.to, centered.nodes), centered.from + 3, false);
+      return;
+    }
     const content = blockContent(type, insert ? null : unit.node, schema, type === 'callout' ? { type: calloutType } : {}).map(node => schema.nodeFromJSON(node));
     if (unit.kind === 'listItem') {
       if (listTypes.has(type) && insert && type === unit.listType) {
@@ -1636,7 +1661,8 @@ export class BlockControls {
       ops.push({ from: group.listPos, to: group.listPos + group.list.nodeSize, kind: 'list', group });
     }
     for (const unit of directUnits) {
-      ops.push({ from: unit.position, to: unit.position + unit.node.nodeSize, kind: 'block', unit });
+      const centered = centeredConversion(unit, type, schema, extraAttrs);
+      ops.push(centered ? { ...centered, kind: 'centered' } : { from: unit.position, to: unit.position + unit.node.nodeSize, kind: 'block', unit });
     }
     ops.sort((a, b) => b.from - a.from);
 
@@ -1647,6 +1673,10 @@ export class BlockControls {
     const buildConvertedNodes = node => blockContent(type, node, schema, extraAttrs).map(json => schema.nodeFromJSON(json));
 
     for (const op of ops) {
+      if (op.kind === 'centered') {
+        tr.replaceWith(op.from, op.to, op.nodes);
+        continue;
+      }
       if (op.kind === 'block') {
         if (type === 'callout' && op.unit.node.type.name === 'callout') {
           tr.setNodeMarkup(op.from, undefined, { ...op.unit.node.attrs, type: extraAttrs.type || 'note' });

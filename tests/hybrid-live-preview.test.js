@@ -70,6 +70,18 @@ test('convertMarkdownBlock converts between block types and clearColor strips co
   assert.equal(clearedInner.to, 47);
 });
 
+test('convertMarkdownBlock keeps centering inside quotes, callouts and spoilers', () => {
+  const centered = '<div style="text-align: center">\n\n*Hi* [**x**](https://a.b)\n\n</div>\n';
+  assert.equal(convertMarkdownBlock(centered, 'blockquote'), '> <div style="text-align: center">\n>\n> *Hi* [**x**](https://a.b)\n>\n> </div>\n');
+  assert.equal(convertMarkdownBlock(centered, 'callout:tip'), '> [!tip]\n> <div style="text-align: center">\n>\n> *Hi* [**x**](https://a.b)\n>\n> </div>\n');
+  assert.equal(convertMarkdownBlock(centered, 'spoilerBlock'), '||\n\n<div style="text-align: center">\n\n*Hi* [**x**](https://a.b)\n\n</div>\n\n||\n');
+  assert.equal(convertMarkdownBlock(centered, 'paragraph'), '*Hi* [**x**](https://a.b)\n');
+  assert.equal(convertMarkdownBlock('> Quoted\n> more\n', 'centerBlock'), '> <div style="text-align: center">\n>\n> Quoted\n> more\n>\n> </div>\n');
+  assert.equal(convertMarkdownBlock('> [!tip] Title\n> Body\n', 'centerBlock'), '> [!tip] Title\n> <div style="text-align: center">\n>\n> Body\n>\n> </div>\n');
+  assert.equal(convertMarkdownBlock('||\n\nSpoiled\n\n||\n', 'centerBlock'), '||\n\n<div style="text-align: center">\n\nSpoiled\n\n</div>\n\n||\n');
+  assert.equal(convertMarkdownBlock('Plain\n', 'centerBlock'), '<div style="text-align: center">\n\nPlain\n\n</div>\n');
+});
+
 test('mapRenderedOffsetToRaw and convertMarkdownBlock handle 4+ backtick fences with inner backticks', () => {
   const b3 = '\x60'.repeat(3);
   const b4 = '\x60'.repeat(4);

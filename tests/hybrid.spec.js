@@ -566,6 +566,20 @@ test('Hybrid Wrap In Centered Block gives each selected block its own wrapper', 
   expect(await savedSource(page)).toBe('<div style="text-align: center">\n\nAlpha\n\n</div>\n\n<div style="text-align: center">\n\nBeta\n\n</div>\n\nGamma\n');
 });
 
+test('Hybrid Turn Into keeps a centered block centered inside a quote, and centers a quote inside it', async ({ page }) => {
+  await openDocument(page, 'Alpha\n\n<div style="text-align: center">\n\n*Centered* [***Link***](https://example.com)\n\n</div>\n\n> Quoted\n');
+  const turnInto = async (index, name) => {
+    const block = page.locator('.hybrid-block:not(.blank-block)').nth(index);
+    await block.hover();
+    await block.getByRole('button', { name: / Actions$/ }).click();
+    await block.getByRole('menuitem', { name: 'Turn Into ▸', exact: true }).click();
+    await page.locator('.hybrid-turn-menu').getByRole('menuitem', { name, exact: true }).click();
+  };
+  await turnInto(1, 'Quote');
+  await turnInto(2, 'Centered Block');
+  expect(await savedSource(page)).toBe('Alpha\n\n> <div style="text-align: center">\n>\n> *Centered* [***Link***](https://example.com)\n>\n> </div>\n\n> <div style="text-align: center">\n>\n> Quoted\n>\n> </div>\n');
+});
+
 test('Hybrid handles 4-backtick code blocks containing triple backticks and hash comments without breaking live preview', async ({ page }) => {
   const b3 = '\x60'.repeat(3);
   const b4 = '\x60'.repeat(4);
