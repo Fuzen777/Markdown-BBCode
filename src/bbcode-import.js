@@ -89,8 +89,8 @@ function joinConverted(parts) {
   return result;
 }
 
-// A Nexus quoted title, `[quote][size=N][b]Title[/b][/size][/quote]`, as written by the
-// `nexusQuoteHeadings` export: returns the heading level and the bold node, or null.
+// A Nexus quoted title, `[quote][size=N][b]Title[/b][/size][/quote]`, imported as a heading inside a quote
+// (`> ## Title`), which exports back to the same BBCode: returns the heading level and the bold node, or null.
 function quotedHeading(node) {
   const only = parent => {
     const meaningful = parent.children.filter(child => typeof child !== 'string' || child.trim());
@@ -119,7 +119,6 @@ function withInlineMark(markdown, markType, attrs) {
 
 export function importBBCode(source) {
   const warnings = new Set();
-  const quotedLevels = new Set();
   const tree = tokenizeBBCode(source.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n'), warnings);
   function convert(node, siblings = [], index = 0, parentTag = 'root') {
     if (typeof node === 'string') return escapeMarkdown(node);
@@ -164,9 +163,8 @@ export function importBBCode(source) {
       case 'quote': {
         const heading = quotedHeading(node);
         if (heading) {
-          quotedLevels.add(heading.level);
           const title = joinConverted(heading.bold.children.map((child, childIndex) => convert(child, heading.bold.children, childIndex, 'b'))).trim();
-          if (title && !title.includes('\n')) return block(`${'#'.repeat(heading.level)} ${title}`);
+          if (title && !title.includes('\n')) return block(`> ${'#'.repeat(heading.level)} ${title}`);
         }
         if (node.attributes) warnings.add('Quote attribution was converted to ordinary text.');
         return block((node.attributes ? `${escapeMarkdown(node.attributes)}\n\n` : '') + content().trim().split('\n').map(line => `> ${line}`).join('\n'));
@@ -240,8 +238,5 @@ export function importBBCode(source) {
   }
   const converted = convert(tree).trim();
   const body = serializeMarkdown(parseMarkdown(converted));
-  // Quoted titles become ordinary headings; front matter keeps them quoted on the next Nexus export.
-  const levels = [...quotedLevels].sort();
-  const frontMatter = !levels.length ? '' : `---\nnexusQuoteHeadings: ${levels.length === 6 ? 'all' : `[${levels.map(level => `h${level}`).join(', ')}]`}\n---\n`;
-  return { markdown: frontMatter + body, warnings: [...warnings] };
+  return { markdown: body, warnings: [...warnings] };
 }

@@ -4,23 +4,6 @@ import { markdownToBBCodeWithWarnings } from './markdown.js';
 
 export const BBCODE_FORMAT_KEY = 'bbcodeFormat';
 export const LINT_DISABLE_KEY = 'lintDisable';
-export const NEXUS_QUOTE_HEADINGS_KEY = 'nexusQuoteHeadings';
-export const HEADING_LEVELS = [1, 2, 3, 4, 5, 6];
-
-// `nexusQuoteHeadings: all` or a list such as `[h1, h2]` (numbers and `h1`..`h6` both accepted).
-export function normalizeQuoteHeadingLevels(value) {
-  const source = typeof value?.toJSON === 'function' ? value.toJSON() : value;
-  if (source === true || (typeof source === 'string' && source.trim().toLowerCase() === 'all')) return [...HEADING_LEVELS];
-  const rawItems = Array.isArray(source) ? source : typeof source === 'string' || typeof source === 'number' ? String(source).split(/[\s,]+/) : [];
-  const levels = new Set();
-  for (const item of rawItems) {
-    const text = String(item ?? '').trim().toLowerCase();
-    if (text === 'all') return [...HEADING_LEVELS];
-    const level = Number(text.replace(/^h/, ''));
-    if (HEADING_LEVELS.includes(level)) levels.add(level);
-  }
-  return HEADING_LEVELS.filter(level => levels.has(level));
-}
 const LINT_RULE_ID = /^MD\d{3}$/;
 
 export function normalizeLintDisableList(value) {
@@ -201,10 +184,7 @@ export function documentToBBCodeWithWarnings(source, path, defaultTarget = 'nexu
   }
   const effectiveTarget = documentSource.explicitTarget ? documentSource.target : defaultTarget;
   if (!['nexus', 'steam'].includes(effectiveTarget)) throw new Error(`Unsupported Target: ${effectiveTarget}. Supported targets are nexus and steam.`);
-  const quoteHeadingLevels = documentSource.yaml && /nexusQuoteHeadings/.test(documentSource.prefix)
-    ? normalizeQuoteHeadingLevels(documentSource.yaml.get(NEXUS_QUOTE_HEADINGS_KEY))
-    : [];
-  return markdownToBBCodeWithWarnings(documentSource.body, effectiveTarget, { quoteHeadingLevels });
+  return markdownToBBCodeWithWarnings(documentSource.body, effectiveTarget);
 }
 
 export function documentToBBCode(source, path, defaultTarget = 'nexus') {

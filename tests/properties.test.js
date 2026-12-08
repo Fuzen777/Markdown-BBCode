@@ -173,15 +173,3 @@ test('lintDisable property helpers and FrontMatter add, deduplicate, and remove 
   assert.match(frontMatter.toPrefix(), /title: Test/);
 });
 
-test('nexusQuoteHeadings levels round-trip through the Properties model', () => {
-  const { frontMatter } = model('---\nbbcodeFormat: nexus\ntitle: Test\n---\n\nBody\n');
-  assert.deepEqual(frontMatter.quoteHeadingLevels(), []);
-  frontMatter.setQuoteHeadingLevels([2, 1]);
-  assert.deepEqual(frontMatter.quoteHeadingLevels(), [1, 2]);
-  assert.match(frontMatter.toPrefix(), /bbcodeFormat: nexus\nnexusQuoteHeadings: \[ ?h1, h2 ?\]\ntitle: Test/);
-  frontMatter.setQuoteHeadingLevels([1, 2, 3, 4, 5, 6]);
-  assert.match(frontMatter.toPrefix(), /nexusQuoteHeadings: all/);
-  assert.deepEqual(frontMatter.quoteHeadingLevels(), [1, 2, 3, 4, 5, 6]);
-  frontMatter.setQuoteHeadingLevels([]);
-  assert.doesNotMatch(frontMatter.toPrefix(), /nexusQuoteHeadings/);
-});
