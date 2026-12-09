@@ -24,9 +24,11 @@ const enshrouded = { bold: true, color: '#e6a050', font: 'Comic Sans MS' };
 test('lists styleable blocks with their shared style, skipping list paragraphs', () => {
   const blocks = listPresetBlocks(body);
   assert.deepEqual(blocks.map(block => `${block.blockType}#${block.ordinal}`), ['h2#0', 'h3#0', 'paragraph#0', 'h3#1', 'h3#2']);
-  assert.deepEqual(blocks[1].style, { bold: true, italic: false, underline: false, color: '#e6a050', font: 'Comic Sans MS' });
+  assert.deepEqual(blocks[1].style, { bold: true, italic: false, underline: false, color: '#e6a050', font: 'Comic Sans MS', quoted: false, centered: false });
   assert.equal(styleSummary(blocks[1].style), 'Bold · #e6a050 · Comic Sans MS');
   assert.equal(blocks[0].style.font, 'Comic Sans MS');
+  assert.equal(blocks[0].style.quoted, true);
+  assert.equal(styleSummary(blocks[0].style), 'Quoted · Comic Sans MS');
   assert.ok(blocks.every(block => block.from !== null));
 });
 
@@ -55,7 +57,7 @@ test('applies to one block only and round-trips back to the original bytes', () 
 });
 
 test('restyles headings inside quotes and keeps CRLF line endings', () => {
-  const preset = createPreset({ name: 'Quoted', blockType: 'h2', style: { bold: true, font: 'Georgia' } });
+  const preset = createPreset({ name: 'Quoted', blockType: 'h2', style: { bold: true, font: 'Georgia', quoted: true } });
   const crlf = body.replace(/\n/g, '\r\n');
   const result = applyStylePreset(crlf, preset, { all: true });
   assert.ok(result.body.includes('> ## **<span style="font-family: Georgia">Features</span>**\r\n'));
@@ -90,9 +92,9 @@ test('normalizes stored presets and filters them by block type and flavor', () =
     'nope',
   ] });
   assert.equal(store.presets.length, 2);
-  assert.deepEqual(store.presets[0], { id: 'a', name: 'Enshrouded H3', blockType: 'h3', flavor: 'nexus', style: { bold: true, italic: false, underline: false, color: '#e6a050', font: 'Comic Sans MS' } });
+  assert.deepEqual(store.presets[0], { id: 'a', name: 'Enshrouded H3', blockType: 'h3', flavor: 'nexus', style: { bold: true, italic: false, underline: false, color: '#e6a050', font: 'Comic Sans MS', quoted: false, centered: false } });
   assert.notEqual(store.presets[1].id, 'a');
-  assert.deepEqual(store.presets[1], { ...store.presets[1], name: 'Preset', flavor: 'any', style: { bold: false, italic: false, underline: false, color: null, font: null } });
+  assert.deepEqual(store.presets[1], { ...store.presets[1], name: 'Preset', flavor: 'any', style: { bold: false, italic: false, underline: false, color: null, font: null, quoted: false, centered: false } });
   assert.deepEqual(presetsFor(store.presets, 'h3', 'nexus').map(preset => preset.name), ['Enshrouded H3', 'Preset']);
   assert.deepEqual(presetsFor(store.presets, 'h3', 'steam').map(preset => preset.name), ['Preset']);
   assert.deepEqual(presetsFor(store.presets, 'h3', null).map(preset => preset.name), ['Preset']);
@@ -109,4 +111,26 @@ test('targets every styleable block inside selected ranges and applies to severa
   assert.equal(result.changed, 2);
   assert.ok(result.body.includes('### *Secret Doors*'));
   assert.ok(result.body.includes(H3('Door Modes')));
+});
+
+test('applying clears all formatting first, quote and centering included, then applies the preset', () => {
+  const source = [
+    '> ## <span style="font-family: Comic Sans MS">Features</span>',
+    '> Quoted text stays quoted.',
+    '',
+    '<div style="text-align: center">',
+    '',
+    '### ~~Old~~ *<span style="color: #7a8291">Title</span>* [link](https://example.com)',
+    '',
+    '</div>',
+    '',
+  ].join('\n');
+  const plain = applyStylePreset(source, createPreset({ name: 'Plain H2', blockType: 'h2', style: { bold: true } }), { all: true });
+  assert.equal(plain.changed, 1);
+  assert.equal(plain.body, `## **Features**\n\n> Quoted text stays quoted.\n\n${source.split('\n').slice(3).join('\n')}`);
+  const framed = applyStylePreset(source, createPreset({ name: 'Framed H3', blockType: 'h3', style: { font: 'Georgia', quoted: true, centered: true } }), { all: true });
+  assert.ok(framed.body.endsWith('> <div style="text-align: center">\n>\n> ### <span style="font-family: Georgia">Old Title [link](https://example.com)</span>\n>\n> </div>\n'), framed.body);
+  assert.equal(listPresetBlocks(framed.body).find(block => block.blockType === 'h3').style.quoted, true);
+  const bare = applyStylePreset(source, createPreset({ name: 'Bare H3', blockType: 'h3', style: {} }), { all: true });
+  assert.ok(bare.body.endsWith('\n### Old Title [link](https://example.com)\n'), bare.body);
 });

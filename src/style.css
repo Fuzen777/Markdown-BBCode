@@ -885,7 +885,9 @@ button.find-regex-chip-group code { padding: 1px 4px; border-radius: 3px; }
 .settings-number { width: 88px; font-variant-numeric: tabular-nums; }
 .settings-unit { font-size: 12px; color: var(--muted); }
 .settings-preset-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.settings-preset-sample { flex: 0 0 72px; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-preset-sample { flex: 0 0 72px; box-sizing: border-box; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-preset-sample.quoted { border-left: 2px solid var(--border); padding-left: 6px; }
+.settings-preset-sample.centered { text-align: center; }
 #settings-dialog input.settings-preset-name { width: 220px; max-width: 100%; }
 .settings-preset-row .settings-row-control { display: flex; align-items: center; gap: 8px; }
 .settings-preset-delete { height: 28px; min-width: 28px; padding: 0 6px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--muted); font-size: 12px; }

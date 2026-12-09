@@ -65,7 +65,7 @@ Callouts use > [!type] Title, optional + or - for folding, and nested Markdown b
 
 ## Style Presets
 
-A preset is a named inline style for one block type (H1 to H6 or Paragraph) and a flavor (Any, Nexus or Steam). Files with a BBCode format see Any presets and their own flavor's; plain Markdown files see Any presets only. Applying replaces the block's bold, italic, underline, color and font and keeps links, strike, spoilers, inline code and raw HTML; paragraphs in lists and tables are not preset targets. The edit goes through the lint-fix path, so it is one undo step in every mode and every untouched block keeps its bytes. Presets are global, stored in `style-presets.json`, and the code is two lazy chunks, so startup and shutdown are unchanged.
+A preset is a named style for one block type (H1 to H6 or Paragraph) and a flavor (Any, Nexus or Steam): bold, italic, underline, color, font, and whether the block is quoted or centered. Files with a BBCode format see Any presets and their own flavor's; plain Markdown files see Any presets only. Applying first clears all of the block's formatting (every inline mark but links, inline code and raw HTML, and the quote and centered wrappers directly around it, split where other blocks share them), then applies the preset, wrapping the block as `> <div style="text-align: center">` when quoted and centered; paragraphs in lists and tables are not preset targets. The edit goes through the lint-fix path, so it is one undo step in every mode and every untouched block keeps its bytes. Presets are global, stored in `style-presets.json`, and the code is two lazy chunks, so startup and shutdown are unchanged.
 
 ## Properties Panel
 

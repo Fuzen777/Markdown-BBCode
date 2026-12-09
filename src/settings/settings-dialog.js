@@ -153,6 +153,8 @@ export class SettingsDialog {
       if (preset.style.underline) sample.style.textDecoration = 'underline';
       if (preset.style.color) sample.style.color = preset.style.color;
       if (preset.style.font) sample.style.fontFamily = preset.style.font;
+      sample.classList.toggle('quoted', preset.style.quoted);
+      sample.classList.toggle('centered', preset.style.centered);
       const remove = element('button', { type: 'button', className: 'settings-preset-delete' });
       setButtonIcon(remove, 'delete', `Delete ${preset.name}`);
       remove.onclick = () => {

@@ -56,7 +56,7 @@ The Font button opens a menu of the Nexus fonts, each shown in its own font, plu
 
 ### Style Presets
 
-Style a heading or paragraph once, then open its block menu (or press `F1` and pick `Style Presets…`, or select blocks and use the selection bar's Style Presets button) and choose `Save Style as Preset…`. The same menu applies a saved preset to that block or to every block of that type in the file, and `Update … From Block` saves a restyled block back into its preset. Each preset is offered in Nexus files, Steam files or any file, so one block type can have a preset per game or site. Applying a preset changes the Markdown itself (Ctrl+Z undoes it); manage presets in Settings › Style Presets.
+Style a heading or paragraph once, then open its block menu (or press `F1` and pick `Style Presets…`, or select blocks and use the selection bar's Style Presets button) and choose `Save Style as Preset…`. The same menu applies a saved preset to that block or to every block of that type in the file, and `Update … From Block` saves a restyled block back into its preset. Each preset is offered in Nexus files, Steam files or any file, so one block type can have a preset per game or site. Applying a preset first clears the block's formatting, quote and centering included, then applies the preset's; it changes the Markdown itself (Ctrl+Z undoes it); manage presets in Settings › Style Presets.
 
 ## YAML And Export
 

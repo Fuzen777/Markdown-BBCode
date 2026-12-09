@@ -1,7 +1,8 @@
 // ==> Section 1 - Style Preset Model <==
-// A style preset is a named inline style (bold, italic, underline, color, font) for one block type
-// (H1 to H6 or Paragraph), optionally limited to one BBCode flavor. Applying one rewrites the
-// Markdown of the matching blocks; every other byte of the document stays as it was.
+// A style preset is a named style (bold, italic, underline, color, font, quoted, centered) for one
+// block type (H1 to H6 or Paragraph), optionally limited to one BBCode flavor. Applying one first
+// clears the block's formatting (inline marks, quote, centering), then applies the preset; every
+// other byte of the document stays as it was.
 // Node-safe: no DOM imports. Loaded lazily, the first time a preset menu or Settings page opens.
 import { parseMarkdown, serializeMarkdown, segmentMarkdown, normalizeColor, normalizeNodeJson } from './markdown.js';
 import { normalizeFontName } from './fonts.js';
@@ -13,7 +14,10 @@ export const STYLE_PRESET_FLAVORS = Object.freeze([['any', 'Any'], ['nexus', 'Ne
 
 const BLOCK_TYPE_LABELS = new Map(STYLE_PRESET_BLOCK_TYPES);
 const FLAVOR_LABELS = new Map(STYLE_PRESET_FLAVORS);
-const STYLE_MARK_TYPES = new Set(['bold', 'italic', 'underline', 'textColor', 'fontFamily']);
+// Marks that are content rather than formatting, kept when a preset clears a block's formatting.
+const KEPT_MARK_TYPES = new Set(['link', 'wikiLink']);
+// Wrappers that are formatting: a preset removes them from its block, then adds its own.
+const WRAPPER_TYPES = new Set(['blockquote', 'centerBlock']);
 // Literal text (inline code, raw inline HTML) is never restyled.
 const LITERAL_MARK_TYPES = new Set(['code', 'rawInlineHtml']);
 // Paragraphs inside lists and tables are list or table text, not body paragraphs.
@@ -45,22 +49,24 @@ export function normalizeStyle(style = {}) {
     underline: Boolean(style?.underline),
     color: safeColor(style?.color),
     font: normalizeFontName(style?.font),
+    quoted: Boolean(style?.quoted),
+    centered: Boolean(style?.centered),
   };
 }
 
 export function styleIsEmpty(style) {
   const clean = normalizeStyle(style);
-  return !clean.bold && !clean.italic && !clean.underline && !clean.color && !clean.font;
+  return !clean.bold && !clean.italic && !clean.underline && !clean.color && !clean.font && !clean.quoted && !clean.centered;
 }
 
 export function sameStyle(left, right) {
   return JSON.stringify(normalizeStyle(left)) === JSON.stringify(normalizeStyle(right));
 }
 
-// A short summary such as "Bold · #e6a050 · Comic Sans MS".
+// A short summary such as "Quoted · Bold · #e6a050 · Comic Sans MS".
 export function styleSummary(style) {
   const clean = normalizeStyle(style);
-  const parts = [clean.bold && 'Bold', clean.italic && 'Italic', clean.underline && 'Underline', clean.color, clean.font].filter(Boolean);
+  const parts = [clean.quoted && 'Quoted', clean.centered && 'Centered', clean.bold && 'Bold', clean.italic && 'Italic', clean.underline && 'Underline', clean.color, clean.font].filter(Boolean);
   return parts.length ? parts.join(' · ') : 'Plain';
 }
 
@@ -113,8 +119,9 @@ export function presetsFor(presets, blockType, flavor) {
 const isLiteralText = node => node.marks?.some(mark => LITERAL_MARK_TYPES.has(mark.type));
 const styledTexts = content => (content || []).filter(node => node.type === 'text' && !isLiteralText(node) && node.text.trim());
 
-// The style shared by all of a block's text, or null when it has no text to style.
-export function styleOfContent(content) {
+// The style shared by all of a block's text, or null when it has no text to style. `wrappers` says
+// whether the block sits in a quote or a centered block.
+export function styleOfContent(content, { quoted = false, centered = false } = {}) {
   const texts = styledTexts(content);
   if (!texts.length) return null;
   const everyHas = type => texts.every(text => text.marks?.some(mark => mark.type === type));
@@ -122,7 +129,7 @@ export function styleOfContent(content) {
     const values = new Set(texts.map(text => text.marks?.find(mark => mark.type === type)?.attrs?.[attribute] ?? null));
     return values.size === 1 ? [...values][0] : null;
   };
-  return normalizeStyle({ bold: everyHas('bold'), italic: everyHas('italic'), underline: everyHas('underline'), color: shared('textColor', 'color'), font: shared('fontFamily', 'font') });
+  return normalizeStyle({ bold: everyHas('bold'), italic: everyHas('italic'), underline: everyHas('underline'), color: shared('textColor', 'color'), font: shared('fontFamily', 'font'), quoted, centered });
 }
 
 function styleMarks(style) {
@@ -138,15 +145,15 @@ function styleMarks(style) {
 
 const marksKey = marks => JSON.stringify([...(marks || [])].sort((left, right) => left.type.localeCompare(right.type)));
 
-// The block's inline content with its style marks replaced by the preset's. Links, strike,
-// spoilers, inline code and raw HTML stay; adjacent text that ends up identical is merged.
+// The block's inline content with all formatting marks replaced by the preset's. Links, inline
+// code and raw HTML stay; adjacent text that ends up identical is merged.
 export function restyleContent(content, style) {
   const added = styleMarks(style);
   const result = [];
   for (const child of content || []) {
     let next = child;
     if (child.type === 'text' && !isLiteralText(child)) {
-      const marks = [...(child.marks || []).filter(mark => !STYLE_MARK_TYPES.has(mark.type)), ...added];
+      const marks = [...(child.marks || []).filter(mark => KEPT_MARK_TYPES.has(mark.type)), ...added];
       next = { type: 'text', text: child.text, ...(marks.length ? { marks } : {}) };
     }
     const previous = result.at(-1);
@@ -157,11 +164,47 @@ export function restyleContent(content, style) {
   return result;
 }
 
-function walkNodes(node, visit) {
+// Visits every node with its parent's type and its wrapper state: whether the quote and centered
+// wrappers directly around it (up to the first other container) include a quote or a centering.
+function walkNodes(node, visit, ancestors = []) {
   for (const child of node.content || []) {
-    visit(child, node.type);
-    walkNodes(child, visit);
+    const chain = [];
+    for (let index = ancestors.length; index >= 0; index--) {
+      const ancestor = index === ancestors.length ? node : ancestors[index];
+      if (!WRAPPER_TYPES.has(ancestor.type)) break;
+      chain.push(ancestor.type);
+    }
+    visit(child, node.type, { quoted: chain.includes('blockquote'), centered: chain.includes('centerBlock') });
+    walkNodes(child, visit, [...ancestors, node]);
   }
+}
+
+// Moves each target out of the quote and centered wrappers around it, splitting them where other
+// blocks share them, then wraps it as its preset says (centered inside quoted).
+function rewrapTargets(node, targets) {
+  // A moved block no longer shares its old wrapper, so its tight spacing to those siblings goes.
+  if (targets.has(node)) return [{ lifted: node.attrs?.tightAfter ? { ...node, attrs: { ...node.attrs, tightAfter: false } } : node, style: targets.get(node) }];
+  if (!node.content) return [node];
+  const children = node.content.flatMap(child => rewrapTargets(child, targets));
+  if (WRAPPER_TYPES.has(node.type)) {
+    const result = [];
+    let group = [];
+    for (const child of children) {
+      if (!child.lifted) { group.push(child); continue; }
+      if (group.length) result.push({ ...node, content: group });
+      group = [];
+      result.push(child);
+    }
+    if (group.length) result.push({ ...node, content: group });
+    return result;
+  }
+  const wrap = ({ lifted: target, style }) => {
+    let wrapped = target;
+    if (style.centered) wrapped = { type: 'centerBlock', content: [wrapped] };
+    if (style.quoted) wrapped = { type: 'blockquote', content: [wrapped] };
+    return wrapped;
+  };
+  return [{ ...node, content: children.map(child => (child.lifted ? wrap(child) : child)) }];
 }
 
 const serializeBlock = node => serializeMarkdown({ type: 'doc', content: [node] }).replace(/\s+$/, '');
@@ -186,7 +229,7 @@ export function listPresetBlocks(body) {
     let doc;
     try { doc = parseMarkdown(segment.raw); } catch { continue; }
     let cursor = 0;
-    walkNodes(doc, (node, parentType) => {
+    walkNodes(doc, (node, parentType, wrappers) => {
       const blockType = presetBlockType(node.type, node.attrs, parentType, Boolean(node.content?.length));
       if (!blockType) return;
       counters[blockType] = (counters[blockType] ?? -1) + 1;
@@ -195,7 +238,8 @@ export function listPresetBlocks(body) {
       blocks.push({
         blockType,
         ordinal: counters[blockType],
-        style: styleOfContent(node.content),
+        style: styleOfContent(node.content, wrappers),
+        wrappers,
         node,
         doc,
         segment,
@@ -250,9 +294,21 @@ export function applyStylePreset(body, preset, { ordinal = null, ordinals = null
   for (const [segment, blocks] of bySegment) {
     const restyled = blocks.map(block => normalizeNodeJson({ ...block.node, content: restyleContent(block.node.content, clean.style) }));
     const texts = restyled.map(serializeBlock);
-    const changedHere = blocks.filter((block, index) => texts[index] !== serializeBlock(block.node)).length;
+    const rewrapped = blocks.filter(block => block.wrappers.quoted !== clean.style.quoted || block.wrappers.centered !== clean.style.centered);
+    const changedHere = blocks.filter((block, index) => texts[index] !== serializeBlock(block.node) || rewrapped.includes(block)).length;
     if (!changedHere) continue;
     changed += changedHere;
+    if (rewrapped.length) {
+      blocks.forEach((block, index) => { block.node.content = restyled[index].content; });
+      const targets = new Map(rewrapped.map(block => [block.node, clean.style]));
+      const doc = normalizeNodeJson(rewrapTargets(blocks[0].doc, targets)[0]);
+      const rawContent = segment.raw.replace(/\s+$/, '');
+      let insert = serializeMarkdown(doc).replace(/\s+$/, '');
+      if (segment.raw.includes('\r\n')) insert = insert.replace(/\r?\n/g, '\r\n');
+      parseMarkdown(insert);
+      edits.push({ from: segment.start, to: segment.start + rawContent.length, insert });
+      continue;
+    }
     if (blocks.every(block => block.from !== null)) {
       blocks.forEach((block, index) => {
         const insert = block.crlf ? texts[index].replace(/\n/g, '\r\n') : texts[index];

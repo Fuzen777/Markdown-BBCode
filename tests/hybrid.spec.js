@@ -836,6 +836,16 @@ Body text.
   await page.locator('.tiptap').press('Control+z');
   await expect(page.locator('.tiptap h3').nth(1).locator('strong')).toHaveCount(0);
 
+  // Applying clears the block's formatting first, its quote included.
+  await page.locator('.tiptap blockquote h3').hover();
+  await page.getByRole('button', { name: 'Block Actions And Drag Handle', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Style Presets…', exact: true }).click();
+  await page.locator('.style-presets-menu').getByRole('menuitem', { name: 'Apply Enshrouded H3', exact: true }).click();
+  await expect(page.locator('.tiptap blockquote')).toHaveCount(0);
+  await expect(page.locator('.tiptap h3').nth(2).locator('strong span[style*="Comic Sans MS"]')).toHaveText('Quoted');
+  await page.locator('.tiptap').press('Control+z');
+  await expect(page.locator('.tiptap blockquote h3')).toHaveText('Quoted');
+
   // A selected block (handle, then Escape) offers presets in its handle menu and in the selection bar.
   await page.locator('.tiptap h3').nth(1).hover();
   await page.getByRole('button', { name: 'Block Actions And Drag Handle', exact: true }).click();
@@ -867,6 +877,7 @@ Body text.
   await page.locator('.hybrid-block:not(.blank-block)').nth(2).getByRole('button', { name: / Actions$/ }).click();
   await page.getByRole('menuitem', { name: 'Style Presets…', exact: true }).click();
   await page.locator('.style-presets-menu').getByRole('menuitem', { name: 'Apply Enshrouded H3 to All H3', exact: true }).click();
+  // The preset was saved from an unquoted heading, so the quoted one loses its quote.
   await expect(page.locator('.toast').last()).toContainText('3 H3 blocks restyled');
   expect(await savedSource(page)).toBe(`${styled}
 
@@ -874,7 +885,7 @@ Body text.
 
 ${styled.replace('Door Modes', 'Secret Doors')}
 
-> ${styled.replace('Door Modes', 'Quoted')}
+${styled.replace('Door Modes', 'Quoted')}
 
 ${styled.replace('Door Modes', 'Settings')}
 `);
