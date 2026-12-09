@@ -1227,9 +1227,30 @@ function nexusSeparatorNewlines(previousNode, nextNode) {
   if (isListBlock(nextNode)) return 0;
   if (isListBlock(previousNode) || isSingleNewlineBlock(previousNode) || isSingleNewlineBlock(nextNode)) return 1;
   if (centeredEdgeBlock(previousNode, 'last') || centeredEdgeBlock(nextNode, 'first')) return 1;
-  // A heading is never followed by a blank line on Nexus, whatever comes next, so a paragraph sits under it like a list does.
+  // A heading is followed by no blank line on Nexus, whatever comes next, so a paragraph sits under it like a list does.
+  // The blank lines Visual shows under a heading (empty paragraphs) are added on top, one each: see headingBlankRuns.
   if (endsWithHeadingNode(previousNode)) return 1;
   return 2;
+}
+
+function isEmptyParagraph(node) {
+  return node?.type === 'paragraph' && !node.content?.length;
+}
+
+// The empty paragraphs right after a heading are the blank lines Visual shows under it, whether the source holds them as
+// extra blank lines or `&nbsp;` paragraphs. Nexus gets exactly one blank line for each: `skipped` holds their indices,
+// and `blankLines` maps the heading's index to how many follow it.
+function headingBlankRuns(nodes) {
+  const skipped = new Set();
+  const blankLines = new Map();
+  const list = nodes || [];
+  for (let index = 0; index < list.length; index++) {
+    if (!endsWithHeadingNode(list[index])) continue;
+    let next = index + 1;
+    while (isEmptyParagraph(list[next])) skipped.add(next++);
+    blankLines.set(index, next - index - 1);
+  }
+  return { skipped, blankLines };
 }
 
 function formatNexusList(tag, items) {
@@ -1239,10 +1260,14 @@ function formatNexusList(tag, items) {
 
 function joinNexusBlocks(nodes) {
   const list = nodes || [];
+  const { skipped, blankLines } = headingBlankRuns(list);
   let result = '';
+  let previous = -1;
   for (let index = 0; index < list.length; index++) {
-    if (index > 0) result += '\n'.repeat(nexusSeparatorNewlines(list[index - 1], list[index]));
+    if (skipped.has(index)) continue;
+    if (previous >= 0) result += '\n'.repeat(nexusSeparatorNewlines(list[previous], list[index]) + (blankLines.get(previous) || 0));
     result += bbcodeNode(list[index]);
+    previous = index;
   }
   return result;
 }
@@ -1383,7 +1408,6 @@ function extractTopLevelExtraBlanks(source, content, separatorNewlines) {
   const defaultExtras = Array(gapCount).fill(0);
   if (!gapCount) return defaultExtras;
 
-  const isEmptyParagraph = node => node.type === 'paragraph' && (!node.content || !node.content.length);
   const nonEmptyIndices = [];
   for (let index = 0; index < content.length; index++) {
     if (!isEmptyParagraph(content[index]) && !isExportedAsNothing(content[index])) nonEmptyIndices.push(index);
@@ -1440,15 +1464,17 @@ function isExportedAsNothing(node) {
   return node?.type === 'htmlComment';
 }
 
-function assembleBBCodeOutput(source, content, chunks, warnings, separatorNewlines) {
+// `headingRuns` (Nexus only) replaces the source's blank lines after a heading with the ones Visual shows: see headingBlankRuns.
+function assembleBBCodeOutput(source, content, chunks, warnings, separatorNewlines, headingRuns = null) {
   const extraBlanks = extractTopLevelExtraBlanks(source, content, separatorNewlines);
+  if (headingRuns) for (const index of headingRuns.blankLines.keys()) extraBlanks[index] = 0;
   const blockOffsets = [];
   let currentLine = 0;
   let bbcode = '';
   let previousRendered = -1;
   let previousLineCount = 1;
   for (let index = 0; index < content.length; index++) {
-    if (isExportedAsNothing(content[index])) {
+    if (isExportedAsNothing(content[index]) || headingRuns?.skipped.has(index)) {
       const anchorLine = blockOffsets.findLast(offset => offset.endLine > offset.startLine)?.endLine ?? 0;
       blockOffsets.push({ startLine: anchorLine, endLine: anchorLine });
       continue;
@@ -1494,6 +1520,7 @@ function convertMarkdownToBBCode(source, target) {
   };
   inspect(documentModel);
   const chunks = content.map(node => bbcodeNode(withoutNestedHtmlComments(node)));
-  const separatorNewlines = (prevIdx, nextIdx) => nexusSeparatorNewlines(content[prevIdx], content[nextIdx]);
-  return assembleBBCodeOutput(source, content, chunks, warnings, separatorNewlines);
+  const headingRuns = headingBlankRuns(content);
+  const separatorNewlines = (prevIdx, nextIdx) => nexusSeparatorNewlines(content[prevIdx], content[nextIdx]) + (headingRuns.blankLines.get(prevIdx) || 0);
+  return assembleBBCodeOutput(source, content, chunks, warnings, separatorNewlines, headingRuns);
 }

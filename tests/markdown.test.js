@@ -266,14 +266,14 @@ test('Nexus BBCode glues list openings, keeps single newlines around [line], and
   const spaced = markdownToBBCodeWithWarnings('# Heading\n\n\nPara 1\n\n\n\nPara 2\n\n\n- List Item');
   assert.equal(
     spaced.bbcode,
-    '[size=6][b]Heading[/b][/size]\n\nPara 1\n\n\n\nPara 2\n[list][*]List Item\n[/list]',
+    '[size=6][b]Heading[/b][/size]\nPara 1\n\n\n\nPara 2\n[list][*]List Item\n[/list]',
   );
   assert.deepEqual(spaced.blockOffsets[0], { startLine: 0, endLine: 1 });
-  assert.deepEqual(spaced.blockOffsets[1], { startLine: 2, endLine: 3 });
-  assert.deepEqual(spaced.blockOffsets[2], { startLine: 4, endLine: 5 });
-  assert.deepEqual(spaced.blockOffsets[3], { startLine: 6, endLine: 7 });
-  assert.deepEqual(spaced.blockOffsets.at(-1), { startLine: 7, endLine: 9 });
-  assert.equal(spaced.totalLines, 9);
+  assert.deepEqual(spaced.blockOffsets[1], { startLine: 1, endLine: 2 });
+  assert.deepEqual(spaced.blockOffsets[2], { startLine: 3, endLine: 4 });
+  assert.deepEqual(spaced.blockOffsets[3], { startLine: 5, endLine: 6 });
+  assert.deepEqual(spaced.blockOffsets.at(-1), { startLine: 6, endLine: 8 });
+  assert.equal(spaced.totalLines, 8);
 
   assert.equal(
     markdownToBBCode('> [!note] Info\n> Line one\n>\n> Line two'),
@@ -450,7 +450,7 @@ test('Nexus BBCode separates every heading from the next block with a single new
 
   assert.equal(
     markdownToBBCode('# A\n\n\n## B\n\nPara'),
-    '[size=6][b]A[/b][/size]\n\n[size=5][b]B[/b][/size]\nPara',
+    '[size=6][b]A[/b][/size]\n[size=5][b]B[/b][/size]\nPara',
   );
   assert.equal(
     markdownToBBCode('> # H1\n>\n> ## H2\n>\n> Body'),
@@ -892,4 +892,20 @@ test('Nexus BBCode never puts a blank line after a heading, whatever block follo
     '[quote]Q[/quote]',
   ].join('\n'));
   assert.equal(markdownToBBCode('# Title\n\nIntro', 'steam'), '[h1]Title[/h1]\nIntro');
+});
+
+test('Nexus BBCode gives a heading one blank line for each blank line Visual shows under it', () => {
+  const title = { type: 'heading', attrs: { level: 3 }, content: [{ type: 'text', text: 'Title' }] };
+  const body = { type: 'paragraph', content: [{ type: 'text', text: 'Body' }] };
+  const blank = { type: 'paragraph' };
+  const expected = ['[size=4][b]Title[/b][/size]\nBody', '[size=4][b]Title[/b][/size]\n\nBody', '[size=4][b]Title[/b][/size]\n\n\nBody', '[size=4][b]Title[/b][/size]\n\n\n\nBody'];
+  for (let blanks = 0; blanks < expected.length; blanks++) {
+    const source = serializeMarkdown({ type: 'doc', content: [title, ...Array(blanks).fill(blank), body] });
+    assert.equal(markdownToBBCode(source), expected[blanks], `${blanks} blank lines: ${JSON.stringify(source)}`);
+  }
+  assert.equal(markdownToBBCode('### Title\n\n\n\n&nbsp;\n\nBody'), '[size=4][b]Title[/b][/size]\n\n\nBody');
+  assert.equal(markdownToBBCode('> ### Title\n>\n> &nbsp;\n>\n> Body'), '[quote][size=4][b]Title[/b][/size]\n\nBody[/quote]');
+  const offsets = markdownToBBCodeWithWarnings('### Title\n\n\n\n&nbsp;\n\nBody');
+  assert.deepEqual(offsets.blockOffsets.at(-1), { startLine: 3, endLine: 4 });
+  assert.equal(offsets.totalLines, 4);
 });
