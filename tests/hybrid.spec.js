@@ -836,7 +836,33 @@ Body text.
   await page.locator('.tiptap').press('Control+z');
   await expect(page.locator('.tiptap h3').nth(1).locator('strong')).toHaveCount(0);
 
+  // A selected block (handle, then Escape) offers presets in its handle menu and in the selection bar.
+  await page.locator('.tiptap h3').nth(1).hover();
+  await page.getByRole('button', { name: 'Block Actions And Drag Handle', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.multi-block-bar')).toBeVisible();
+  await page.locator('.multi-block-bar .multi-wrap-button').click();
+  await expect(page.locator('.multi-wrap-menu [role="menuitem"]').first()).toHaveText('Toggle');
+  await expect(page.locator('.multi-wrap-menu [role="menuitem"]').first().locator('svg')).toHaveCount(1);
+  await page.locator('.multi-block-bar .multi-wrap-button').click();
+  await page.locator('.tiptap h3').nth(1).hover();
+  await page.getByRole('button', { name: 'Block Actions And Drag Handle', exact: true }).click();
+  await expect(page.getByRole('menuitem', { name: 'Style Presets…', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.locator('.multi-block-bar').getByRole('button', { name: 'Style Presets', exact: true }).click();
+  await page.locator('.style-presets-menu').getByRole('menuitem', { name: 'Apply Enshrouded H3', exact: true }).click();
+  await expect(page.locator('.tiptap h3').nth(1).locator('strong span[style*="Comic Sans MS"]')).toHaveText('Secret Doors');
+  await page.locator('.tiptap').press('Control+z');
+  await expect(page.locator('.tiptap h3').nth(1).locator('strong')).toHaveCount(0);
+
   await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  const secret = page.locator('.hybrid-block:not(.blank-block)').nth(2);
+  await secret.hover();
+  await secret.locator('.hybrid-block-controls button').first().click();
+  await page.keyboard.press('Escape');
+  await page.locator('.multi-block-bar').getByRole('button', { name: 'Style Presets', exact: true }).click();
+  await expect(page.locator('.style-presets-menu').getByRole('menuitem', { name: 'Apply Enshrouded H3', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
   await page.locator('.hybrid-block:not(.blank-block)').nth(2).hover();
   await page.locator('.hybrid-block:not(.blank-block)').nth(2).getByRole('button', { name: / Actions$/ }).click();
   await page.getByRole('menuitem', { name: 'Style Presets…', exact: true }).click();

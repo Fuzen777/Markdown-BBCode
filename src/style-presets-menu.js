@@ -5,7 +5,7 @@ import { openPopupMenu } from './popup-menu.js';
 import { showToast } from './toasts.js';
 import { isMdbbcode, readDocumentSource } from './document-format.js';
 import {
-  applyStylePreset, blockTypeLabel, createPreset, flavorLabel, normalizeStylePresets, presetBlock, presetBlockAt,
+  applyStylePreset, blockTypeLabel, createPreset, flavorLabel, normalizeStylePresets, presetBlock, presetBlockAt, presetBlocksIn,
   presetBlockType, presetsFor, sameStyle, styleIsEmpty, styleSummary,
 } from './style-presets.js';
 
@@ -36,92 +36,96 @@ function documentContext(host) {
 
 const visualBlockType = (node, parent) => presetBlockType(node.type.name, node.attrs, parent?.type.name, node.childCount > 0);
 
-// In Visual, the block type and its ordinal among blocks of that type, counted like listPresetBlocks.
-function visualTarget(editor, position) {
+// In Visual, each styleable block as its type and ordinal among blocks of that type, counted
+// like listPresetBlocks. `ranges` are selected blocks ({ from, to } positions); `position` is one
+// block handle's unit; neither means the block holding the selection.
+function visualTargets(editor, { position = null, ranges = null }) {
   const doc = editor.state.doc;
-  let targetPos = null;
-  let blockType = null;
-  if (position !== null && position !== undefined) {
-    const node = doc.nodeAt(position);
-    if (!node) return null;
-    blockType = visualBlockType(node, doc.resolve(position).parent);
-    if (blockType) targetPos = position;
-    else {
-      node.descendants((child, offset, parent) => {
-        if (targetPos !== null) return false;
-        const type = visualBlockType(child, parent);
-        if (type) { targetPos = position + 1 + offset; blockType = type; }
-        return true;
-      });
-    }
-  } else {
+  if (!ranges && position === null) {
     const { $from } = editor.state.selection;
     for (let depth = $from.depth; depth > 0; depth--) {
-      const type = visualBlockType($from.node(depth), $from.node(depth - 1));
-      if (type) { targetPos = $from.before(depth); blockType = type; break; }
+      if (visualBlockType($from.node(depth), $from.node(depth - 1))) { ranges = [{ from: $from.before(depth), to: $from.after(depth) }]; break; }
     }
+    if (!ranges) return [];
   }
-  if (targetPos === null) return null;
-  let ordinal = -1;
+  const single = !ranges;
+  if (single) {
+    const node = doc.nodeAt(position);
+    if (!node) return [];
+    ranges = [{ from: position, to: position + node.nodeSize }];
+  }
+  const counters = {};
+  const targets = [];
   doc.descendants((node, pos, parent) => {
-    if (pos <= targetPos && visualBlockType(node, parent) === blockType) ordinal++;
+    const blockType = visualBlockType(node, parent);
+    if (!blockType) return;
+    counters[blockType] = (counters[blockType] ?? -1) + 1;
+    if (ranges.some(range => pos >= range.from && pos < range.to)) targets.push({ blockType, ordinal: counters[blockType] });
   });
-  return { blockType, ordinal };
+  return single ? targets.slice(0, 1) : targets;
 }
 
-function resolveTarget(host, context, locator) {
-  if (!locator) return null;
+function resolveTargets(host, context, locator) {
+  if (!locator) return [];
   if (locator.kind === 'visual') {
-    const target = host.editor.editor ? visualTarget(host.editor.editor, locator.position) : null;
-    return target ? presetBlock(context.body, target.blockType, target.ordinal) : null;
+    if (!host.editor.editor) return [];
+    return visualTargets(host.editor.editor, locator).map(target => presetBlock(context.body, target.blockType, target.ordinal)).filter(Boolean);
   }
+  if (locator.kind === 'ranges') return presetBlocksIn(context.body, locator.ranges);
   const bodyOffset = locator.kind === 'textOffset' ? locator.offset - context.prefixLength : locator.bodyOffset;
-  return bodyOffset >= 0 ? presetBlockAt(context.body, bodyOffset) : null;
+  const target = bodyOffset >= 0 ? presetBlockAt(context.body, bodyOffset) : null;
+  return target ? [target] : [];
 }
 
 // ==> Section 3 - Menu And Actions <==
 /**
  * host: { backend, editor, path(), choose(title, message, choices, inputValue), dialogInput(),
  *   applyText(next, expected), openSettings(), runAction(fn) }
- * request: { position?, bodyOffset?, x?, y? } from a block menu, or {} for the caret.
+ * request: { position?, ranges?, bodyOffset?, bodyRanges?, x?, y?, above? } from a block menu or
+ * the block selection bar, or {} for the caret.
  */
 export async function openStylePresetsMenu(host, request = {}) {
   const context = documentContext(host);
-  const target = resolveTarget(host, context, host.editor.stylePresetLocator(request));
-  if (!target) {
+  const targets = resolveTargets(host, context, host.editor.stylePresetLocator(request));
+  if (!targets.length) {
     showToast({ title: 'No Block to Style', body: 'Style presets apply to headings and paragraphs.', tone: 'warning' });
     return;
   }
   const store = await loadStylePresets(host.backend);
-  const label = blockTypeLabel(target.blockType);
-  const offered = presetsFor(store.presets, target.blockType, context.flavor);
+  const types = [...new Set(targets.map(target => target.blockType))];
   const items = [];
-  for (const preset of offered) {
-    items.push({ icon: 'format_color_text', label: `Apply ${preset.name}`, fontFamily: preset.style.font || undefined, action: () => host.runAction(() => applyPreset(host, preset, target, false)) });
-    items.push({ icon: 'format_color_text', label: `Apply ${preset.name} to All ${label}`, action: () => host.runAction(() => applyPreset(host, preset, target, true)) });
+  for (const blockType of types) {
+    const label = blockTypeLabel(blockType);
+    const ordinals = targets.filter(target => target.blockType === blockType).map(target => target.ordinal);
+    const scope = targets.length > 1 ? (ordinals.length > 1 ? ` to ${ordinals.length} Selected ${label}` : ` to Selected ${label}`) : '';
+    for (const preset of presetsFor(store.presets, blockType, context.flavor)) {
+      items.push({ icon: 'format_color_text', label: `Apply ${preset.name}${scope}`, fontFamily: preset.style.font || undefined, action: () => host.runAction(() => applyPreset(host, preset, ordinals, false)) });
+      items.push({ icon: 'format_color_text', label: `Apply ${preset.name} to All ${label}`, action: () => host.runAction(() => applyPreset(host, preset, ordinals, true)) });
+    }
   }
   if (items.length) items.push('divider');
-  if (target.style && !styleIsEmpty(target.style)) {
-    items.push({ icon: 'save', label: 'Save Style as Preset…', action: () => host.runAction(() => saveAsPreset(host, target, context.flavor)) });
-    for (const preset of offered) {
-      if (!sameStyle(preset.style, target.style)) items.push({ icon: 'refresh', label: `Update ${preset.name} From Block`, action: () => host.runAction(() => updatePreset(host, preset, target.style)) });
+  // Saving and updating read the first selected block that has a style.
+  const source = targets.find(target => target.style && !styleIsEmpty(target.style));
+  if (source) {
+    items.push({ icon: 'save', label: 'Save Style as Preset…', action: () => host.runAction(() => saveAsPreset(host, source, context.flavor)) });
+    for (const preset of presetsFor(store.presets, source.blockType, context.flavor)) {
+      if (!sameStyle(preset.style, source.style)) items.push({ icon: 'refresh', label: `Update ${preset.name} From Block`, action: () => host.runAction(() => updatePreset(host, preset, source.style)) });
     }
   }
   items.push({ icon: 'settings', label: 'Manage Style Presets…', action: () => host.runAction(() => host.openSettings()) });
-  const rect = host.anchorRect?.() || { left: window.innerWidth / 2 - 120, top: window.innerHeight / 3 };
-  openPopupMenu(request.x ?? rect.left, request.y ?? rect.top, items, { className: 'style-presets-menu' });
+  openPopupMenu(request.x ?? window.innerWidth / 2 - 120, request.y ?? window.innerHeight / 3, items, { className: 'style-presets-menu', above: Boolean(request.above) });
 }
 
-async function applyPreset(host, preset, target, all) {
+async function applyPreset(host, preset, ordinals, all) {
   const context = documentContext(host);
-  const result = applyStylePreset(context.body, preset, all ? { all: true } : { ordinal: target.ordinal });
+  const result = applyStylePreset(context.body, preset, all ? { all: true } : { ordinals });
   const label = blockTypeLabel(preset.blockType);
   if (!result.changed) {
-    showToast({ title: 'Already Styled', body: all ? `Every ${label} already uses ${preset.name}.` : `This ${label} already uses ${preset.name}.` });
+    showToast({ title: 'Already Styled', body: all || ordinals.length > 1 ? `These ${label} blocks already use ${preset.name}.` : `This ${label} already uses ${preset.name}.` });
     return;
   }
   await host.applyText(context.text.slice(0, context.prefixLength) + result.body, context.text);
-  if (all) showToast({ title: `${preset.name} Applied`, body: `${result.changed} ${label} ${result.changed === 1 ? 'block' : 'blocks'} restyled. Ctrl+Z undoes it.`, tone: 'success' });
+  if (result.changed > 1) showToast({ title: `${preset.name} Applied`, body: `${result.changed} ${label} blocks restyled. Ctrl+Z undoes it.`, tone: 'success' });
 }
 
 async function saveAsPreset(host, target, flavor) {

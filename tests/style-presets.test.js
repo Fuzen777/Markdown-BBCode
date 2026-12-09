@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  applyStylePreset, createPreset, listPresetBlocks, normalizeStylePresets, presetBlock, presetBlockAt, presetsFor, restyleContent, styleOfContent, styleSummary,
+  applyStylePreset, createPreset, listPresetBlocks, normalizeStylePresets, presetBlock, presetBlockAt, presetBlocksIn, presetsFor, restyleContent, styleOfContent, styleSummary,
 } from '../src/style-presets.js';
 
 const H3 = text => `### **<span style="color: #e6a050"><span style="font-family: Comic Sans MS">${text}</span></span>**`;
@@ -97,4 +97,16 @@ test('normalizes stored presets and filters them by block type and flavor', () =
   assert.deepEqual(presetsFor(store.presets, 'h3', 'steam').map(preset => preset.name), ['Preset']);
   assert.deepEqual(presetsFor(store.presets, 'h3', null).map(preset => preset.name), ['Preset']);
   assert.deepEqual(presetsFor(store.presets, 'h2', 'nexus'), []);
+});
+
+test('targets every styleable block inside selected ranges and applies to several ordinals', () => {
+  const quoteStart = 0;
+  const secondH3 = body.indexOf('### **<span style="color: #e6a050"><span style="font-family: Comic Sans MS">Secret');
+  const ranges = [{ from: quoteStart, to: body.indexOf('\n') }, { from: secondH3, to: body.indexOf('\n', secondH3) }];
+  assert.deepEqual(presetBlocksIn(body, ranges).map(block => `${block.blockType}#${block.ordinal}`), ['h2#0', 'h3#1']);
+  const other = createPreset({ name: 'Other', blockType: 'h3', style: { italic: true } });
+  const result = applyStylePreset(body, other, { ordinals: [1, 2] });
+  assert.equal(result.changed, 2);
+  assert.ok(result.body.includes('### *Secret Doors*'));
+  assert.ok(result.body.includes(H3('Door Modes')));
 });

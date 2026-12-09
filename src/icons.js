@@ -29,7 +29,7 @@ const menuIcons = {
   image: 'image', toggle: 'arrow_drop_down', wrap: 'info', properties: 'list_alt', comment: 'notes',
   presets: 'format_color_text',
 };
-const menuIconAliases = { bulletList: 'bullet', orderedList: 'numbered', taskList: 'task', blockquote: 'quote', codeBlock: 'code', horizontalRule: 'divider', spoilerBlock: 'spoiler', centerBlock: 'center', htmlComment: 'comment' };
+const menuIconAliases = { toggleBlock: 'toggle', bulletList: 'bullet', orderedList: 'numbered', taskList: 'task', blockquote: 'quote', codeBlock: 'code', horizontalRule: 'divider', spoilerBlock: 'spoiler', centerBlock: 'center', htmlComment: 'comment' };
 
 export function setMenuItemLabel(button, key, label) {
   button.replaceChildren(createIcon(menuIcons[menuIconAliases[key] || key]), document.createTextNode(label));

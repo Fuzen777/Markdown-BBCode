@@ -10,9 +10,10 @@ export function closePopupMenu() { openMenu?.close(); }
 /**
  * Items are { icon?, label, action, danger?, checked?, fontFamily? } or the string 'divider'.
  * `checked` makes the item a menuitemradio; `fontFamily` previews the label in that font.
+ * `above` opens it upward from clientY (for a bar at the bottom of the window).
  * Returns { element, close } for the opened menu.
  */
-export function openPopupMenu(clientX, clientY, items, { className = '' } = {}) {
+export function openPopupMenu(clientX, clientY, items, { className = '', above = false } = {}) {
   closePopupMenu();
   const menu = document.createElement('div');
   menu.className = `block-dropdown-menu popup-menu ${className}`.trim();
@@ -64,7 +65,7 @@ export function openPopupMenu(clientX, clientY, items, { className = '' } = {}) 
   }
   document.body.append(menu);
   const left = Math.max(8, Math.min(clientX, window.innerWidth - menu.offsetWidth - 8));
-  const top = Math.max(8, Math.min(clientY, window.innerHeight - menu.offsetHeight - 8));
+  const top = Math.max(8, Math.min(above ? clientY - menu.offsetHeight : clientY, window.innerHeight - menu.offsetHeight - 8));
   menu.style.left = `${Math.round(left)}px`;
   menu.style.top = `${Math.round(top)}px`;
   document.addEventListener('pointerdown', onPointerDown, true);

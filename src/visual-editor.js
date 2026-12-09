@@ -561,11 +561,12 @@ export class MarkdownEditor {
     }
     return false;
   }
-  // Where a style preset should apply: a Visual position (a block handle's unit, or null for the
-  // selection) or a body offset (Hybrid block or caret, Source caret). src/style-presets-menu.js
-  // turns it into a block type and ordinal.
+  // Where a style preset should apply: Visual positions (a block handle's unit, selected block
+  // ranges, or neither for the selection), Hybrid body ranges or offset, or the Source caret.
+  // src/style-presets-menu.js turns it into block types and ordinals.
   stylePresetLocator(request = {}) {
-    if (this.mode === 'visual') return this.editor ? { kind: 'visual', position: request.position ?? null } : null;
+    if (this.mode === 'visual') return this.editor ? { kind: 'visual', position: request.position ?? null, ranges: request.ranges ?? null } : null;
+    if (request.bodyRanges?.length) return { kind: 'ranges', ranges: request.bodyRanges };
     if (Number.isInteger(request.bodyOffset)) return { kind: 'offset', bodyOffset: request.bodyOffset };
     if (this.mode === 'hybrid') {
       const view = this.hybridView;

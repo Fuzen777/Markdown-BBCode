@@ -597,16 +597,34 @@ export class HybridEditor {
     this.wrapButton.onclick = () => { this.wrapMenu.hidden = !this.wrapMenu.hidden; };
     wrapWrap.append(this.wrapButton, this.wrapMenu);
 
+    this.presetsButton = makeBtn('format_color_text', 'Style Presets', () => {
+      const request = this.stylePresetRequest(this.selectedTopUnits().map(entry => entry.unit));
+      if (!request) return;
+      const rect = this.presetsButton.getBoundingClientRect();
+      this.callbacks.onStylePresets({ ...request, x: rect.left, y: rect.top - 6, above: true });
+    });
+    this.presetsButton.hidden = !this.callbacks.onStylePresets;
+
     bar.append(
       this.multiCount,
       makeBtn('arrow_upward', 'Move Selected Up', () => this.moveSelectedByStep(-1)),
       makeBtn('arrow_downward', 'Move Selected Down', () => this.moveSelectedByStep(1)),
       makeBtn('content_copy', 'Duplicate Selected', () => this.duplicateSelected()),
       wrapWrap,
+      this.presetsButton,
       makeBtn('delete', 'Delete Selected', () => this.deleteSelected()),
       makeBtn('close', 'Clear Block Selection', () => this.clearMultiSelection()),
     );
     return bar;
+  }
+
+  // A Style Presets request for these units (one block or the selected blocks), or null when none
+  // can hold a heading or paragraph. List items and code hold no preset targets.
+  stylePresetRequest(units) {
+    if (!this.callbacks.onStylePresets) return null;
+    const styleable = units.filter(unit => unit && unit.kind !== 'listItem' && !['space', 'code', 'list', 'taskList', 'table', 'hr'].includes(unit.type));
+    if (!styleable.length) return null;
+    return { bodyRanges: styleable.map(unit => ({ from: unit.start, to: unit.end })) };
   }
 
   openCalloutSubmenu(triggerButton, onSelectType) {
@@ -1769,12 +1787,16 @@ export class HybridEditor {
         filterInput.focus({ preventScroll: true });
       };
 
+      // With blocks selected and this block among them, presets apply to the selection.
       const presetBlock = this.blocks[liveIndex];
-      if (this.callbacks.onStylePresets && presetBlock && !['space', 'code', 'list', 'taskList', 'table', 'hr'].includes(presetBlock.type)) {
+      const selected = this.selectedTopUnits().map(entry => entry.unit);
+      const inSelection = presetBlock && selected.some(unit => unit.start < presetBlock.end && unit.end > presetBlock.start);
+      const presetRequest = this.stylePresetRequest(inSelection ? selected : [presetBlock ? { kind: 'block', type: presetBlock.type, start: presetBlock.start, end: presetBlock.end } : null]);
+      if (presetRequest) {
         appendAction('presets', 'Style Presets…', false, () => {
           const rect = actions.getBoundingClientRect();
           this.closeMenus();
-          this.callbacks.onStylePresets({ bodyOffset: presetBlock.start, x: rect.left, y: rect.bottom + 4 });
+          this.callbacks.onStylePresets({ ...presetRequest, x: rect.left, y: rect.bottom + 4 });
         });
       }
       appendAction('duplicate', 'Duplicate', false, () => { this.closeMenus(); this.blockAction(liveIndex, 'duplicate'); });
@@ -2513,6 +2535,7 @@ export class HybridEditor {
     this.multiBar.hidden = count === 0 || this.readonly;
     if (!this.multiBar.hidden) {
       this.multiCount.textContent = `${count} ${count === 1 ? 'Block' : 'Blocks'}`;
+      this.presetsButton.hidden = !this.stylePresetRequest(topUnits.map(entry => entry.unit));
       this.positionMultiBar();
     } else if (this.wrapMenu) {
       this.wrapMenu.hidden = true;

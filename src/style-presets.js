@@ -217,19 +217,29 @@ export function presetBlockAt(body, offset) {
   return block ? { blockType: block.blockType, ordinal: block.ordinal, style: block.style } : null;
 }
 
+// Every styleable block inside the given body ranges (selected blocks), in document order.
+// A block is inside when its own Markdown overlaps a range, or, when it could not be located,
+// when its top-level block does.
+export function presetBlocksIn(body, ranges) {
+  const overlaps = (from, to) => ranges.some(range => from < range.to && to > range.from);
+  return listPresetBlocks(body)
+    .filter(block => (block.from !== null ? overlaps(block.from, block.to) : overlaps(block.segment.start, block.segment.end)))
+    .map(block => ({ blockType: block.blockType, ordinal: block.ordinal, style: block.style }));
+}
+
 export function presetBlock(body, blockType, ordinal) {
   const block = listPresetBlocks(body).find(entry => entry.blockType === blockType && entry.ordinal === ordinal);
   return block ? { blockType: block.blockType, ordinal: block.ordinal, style: block.style } : null;
 }
 
 // ==> Section 3 - Applying A Preset <==
-// Restyles one block (`ordinal`) or every block of the preset's type (`all`). Returns the new body
+// Restyles one block (`ordinal`), several (`ordinals`) or every block of the preset's type (`all`). Returns the new body
 // and how many blocks changed. A block found as written is replaced in place; a top-level block
 // where one is not (unusual spacing or escaping) is rewritten as a whole.
-export function applyStylePreset(body, preset, { ordinal = null, all = false } = {}) {
+export function applyStylePreset(body, preset, { ordinal = null, ordinals = null, all = false } = {}) {
   const clean = normalizePreset(preset);
   if (!clean) throw new Error('This preset is not valid.');
-  const targets = listPresetBlocks(body).filter(block => block.blockType === clean.blockType && (all || block.ordinal === ordinal));
+  const targets = listPresetBlocks(body).filter(block => block.blockType === clean.blockType && (all || block.ordinal === ordinal || Boolean(ordinals?.includes(block.ordinal))));
   const bySegment = new Map();
   for (const block of targets) {
     if (!bySegment.has(block.segment)) bySegment.set(block.segment, []);

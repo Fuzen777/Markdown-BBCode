@@ -563,11 +563,27 @@ export class BlockControls {
     this.wrapButton.onclick = () => { this.wrapMenu.hidden = !this.wrapMenu.hidden; };
     wrapWrap.append(this.wrapButton, this.wrapMenu);
 
+    this.presetsButton = makeIconBtn('format_color_text', 'Style Presets', () => {
+      const request = this.stylePresetRequest(this.selectedTopUnits().map(entry => entry.unit));
+      if (!request) return;
+      const rect = this.presetsButton.getBoundingClientRect();
+      this.callbacks.onStylePresets({ ...request, x: rect.left, y: rect.top - 6, above: true });
+    });
+    this.presetsButton.hidden = !this.callbacks.onStylePresets;
     const delBtn = makeIconBtn('delete', 'Delete Selected', () => this.deleteSelected());
     const clearBtn = makeIconBtn('close', 'Clear Block Selection', () => this.clearMultiSelection());
 
-    bar.append(this.multiCount, upBtn, downBtn, dupBtn, wrapWrap, delBtn, clearBtn);
+    bar.append(this.multiCount, upBtn, downBtn, dupBtn, wrapWrap, this.presetsButton, delBtn, clearBtn);
     return bar;
+  }
+
+  // A Style Presets request for these units (a handle's block or the selected blocks), or null when
+  // none holds a heading or paragraph with text. List items hold list text, never preset targets.
+  stylePresetRequest(units) {
+    if (!this.callbacks.onStylePresets) return null;
+    const styleable = units.filter(unit => unit && unit.kind !== 'listItem' && hasStyleableText(unit.node));
+    if (!styleable.length) return null;
+    return { ranges: styleable.map(unit => ({ from: unit.position, to: unit.position + unit.node.nodeSize })) };
   }
 
   button(text, label, className) {
@@ -779,6 +795,7 @@ export class BlockControls {
     this.multiBar.hidden = topUnits.length === 0 || !this.editor.isEditable;
     if (!this.multiBar.hidden) {
       this.multiCount.textContent = `${topUnits.length} ${topUnits.length === 1 ? 'Block' : 'Blocks'}`;
+      this.presetsButton.hidden = !this.stylePresetRequest(topUnits.map(entry => entry.unit));
       this.positionMultiBar();
     } else if (this.wrapMenu) {
       this.wrapMenu.hidden = true;
@@ -1169,12 +1186,12 @@ export class BlockControls {
       }
       const canMoveUp = this.findAdjacentTarget(-1) !== null;
       const canMoveDown = this.findAdjacentTarget(1) !== null;
-      const presetUnit = !selectedEntries.length && this.callbacks.onStylePresets && current?.kind !== 'listItem' && hasStyleableText(current?.node) ? current : null;
+      const presetRequest = this.stylePresetRequest(selectedEntries.length ? selectedEntries.map(entry => entry.unit) : [current]);
       for (const [label, icon, disabled, handler] of [
-        ...(presetUnit ? [['Style Presets…', 'presets', false, () => {
+        ...(presetRequest ? [['Style Presets…', 'presets', false, () => {
           const rect = this.controls.getBoundingClientRect();
           this.closeMenu();
-          this.callbacks.onStylePresets({ position: presetUnit.position, x: rect.left, y: rect.bottom + 4 });
+          this.callbacks.onStylePresets({ ...presetRequest, x: rect.left, y: rect.bottom + 4 });
         }]] : []),
         ['Duplicate Block', 'duplicate', false, () => this.duplicateBlock()],
         ['Move Up', 'up', !canMoveUp, () => this.moveByStep(-1)],
