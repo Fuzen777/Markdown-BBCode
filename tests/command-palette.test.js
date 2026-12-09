@@ -61,7 +61,7 @@ test('filterPaletteItems supports # heading scope, > command scope, ranking and 
   assert.deepEqual(headingMatch.map(item => item.label), ['Installation Steps']);
 
   const onlyCommands = filterPaletteItems(items, '>');
-  assert.equal(onlyCommands.length, 7);
+  assert.equal(onlyCommands.length, 8);
   assert.ok(onlyCommands.every(item => item.group === 'Commands'));
   assert.ok(onlyCommands.some(item => item.id === 'command:shortcuts'));
 

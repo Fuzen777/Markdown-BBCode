@@ -54,6 +54,10 @@ The Color swatch applies the last-used color; its arrow opens Hex/RGB/HSL contro
 
 The Font button opens a menu of the Nexus fonts, each shown in its own font, plus Default to remove it. Nexus export writes `[font=Georgia]…[/font]` and BBCode import reads it back; Steam has no font tag, so Steam export drops the font with a warning.
 
+### Style Presets
+
+Style a heading or paragraph once, then open its block menu (or press `F1` and pick `Style Presets…`) and choose `Save Style as Preset…`. The same menu applies a saved preset to that block or to every block of that type in the file, and `Update … From Block` saves a restyled block back into its preset. Each preset is offered in Nexus files, Steam files or any file, so one block type can have a preset per game or site. Applying a preset changes the Markdown itself (Ctrl+Z undoes it); manage presets in Settings › Style Presets.
+
 ## YAML And Export
 
 Ordinary Markdown can contain arbitrary YAML without application-specific fields. In Visual and Hybrid, a collapsible Properties panel edits it as typed fields (text, numbers, checkboxes, dates, lists and nested objects) and writes clean YAML back; add one with `/properties` or `Ctrl+;`. The panel opens automatically for `.mdbbcode` files and surfaces a dedicated `BBCode Format` (`Nexus | Steam | Off`) switch backed by `bbcodeFormat: nexus | steam` to switch BBCode dialects per document (while `Off` follows the global dialect). Save As preserves source without adding metadata. Legacy `.mdbbcode` headers remain supported. Invalid metadata never prevents saving the source, but can prevent export.

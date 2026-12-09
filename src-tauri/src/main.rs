@@ -1439,6 +1439,36 @@ fn set_theme_preference(
     Ok(preference.to_owned())
 }
 
+// Style presets live in their own file, read only when a preset menu or Settings page first needs
+// them, so startup never touches it. The page normalizes the contents.
+const STYLE_PRESETS_FILE: &str = "style-presets.json";
+
+fn readStylePresets(dataDirectory: &Path) -> serde_json::Value {
+    fs::read(dataDirectory.join(STYLE_PRESETS_FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .filter(|value| value.is_object())
+        .unwrap_or_else(|| serde_json::json!({ "version": 1, "presets": [] }))
+}
+
+#[tauri::command]
+fn load_style_presets(state: tauri::State<AppState>) -> serde_json::Value {
+    readStylePresets(&state.dataDirectory)
+}
+
+#[tauri::command]
+fn save_style_presets(
+    state: tauri::State<AppState>,
+    presets: serde_json::Value,
+) -> Result<(), StorageError> {
+    if !presets.is_object() {
+        return Err(StorageError::io("Style presets must be a JSON object."));
+    }
+    let bytes = serde_json::to_vec_pretty(&presets).map_err(StorageError::io)?;
+    let _writeGuard = state.writeLock.lock().map_err(StorageError::io)?;
+    atomicWrite(&state.dataDirectory.join(STYLE_PRESETS_FILE), &bytes)
+}
+
 #[tauri::command]
 fn app_runtime_info(state: tauri::State<AppState>) -> RuntimeInfo {
     RuntimeInfo {
@@ -1921,6 +1951,8 @@ fn main() {
             app_runtime_info,
             get_theme_preference,
             set_theme_preference,
+            load_style_presets,
+            save_style_presets,
             check_for_update,
             install_update
         ])
@@ -1947,6 +1979,26 @@ mod tests {
         assert_eq!(windowTheme("light"), Some(tauri::Theme::Light));
         assert_eq!(windowTheme("auto"), None);
         let _ = fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn reads_style_presets_with_empty_fallback() {
+        let root = tempfile::tempdir().unwrap();
+        let empty = serde_json::json!({ "version": 1, "presets": [] });
+        assert_eq!(readStylePresets(root.path()), empty);
+        fs::write(root.path().join(STYLE_PRESETS_FILE), b"not json").unwrap();
+        assert_eq!(readStylePresets(root.path()), empty);
+        fs::write(root.path().join(STYLE_PRESETS_FILE), b"[1, 2]").unwrap();
+        assert_eq!(readStylePresets(root.path()), empty);
+        fs::write(
+            root.path().join(STYLE_PRESETS_FILE),
+            br#"{"version":1,"presets":[{"name":"Enshrouded H3"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            readStylePresets(root.path())["presets"][0]["name"],
+            "Enshrouded H3"
+        );
     }
 
     #[test]

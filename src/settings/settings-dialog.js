@@ -9,7 +9,7 @@ import {
   optionInputValue, parseOptionInput, withOption,
 } from './lint-rule-catalog.js';
 
-const PAGES = [['general', 'General'], ['linting', 'Linting'], ['prompts', 'Prompts']];
+const PAGES = [['general', 'General'], ['presets', 'Style Presets'], ['linting', 'Linting'], ['prompts', 'Prompts']];
 
 const CHOICE_LABELS = { fix: 'Fix Anyway', source: 'Switch to Source', continue: 'Continue Export', import: 'Import' };
 function choiceLabel(choice) { return CHOICE_LABELS[choice] || choice; }
@@ -101,6 +101,7 @@ export class SettingsDialog {
     this.content.setAttribute('aria-labelledby', `settings-tab-${this.page}`);
     if (this.page === 'general') this.renderGeneral();
     else if (this.page === 'prompts') this.renderPrompts();
+    else if (this.page === 'presets') await this.renderPresets();
     else await this.renderLinting();
   }
 
@@ -109,6 +110,7 @@ export class SettingsDialog {
     if (!this.dialog.open) return;
     if (this.page === 'general') this.renderGeneral();
     else if (this.page === 'prompts') this.renderPrompts();
+    else if (this.page === 'presets') void this.renderPresets();
     else void this.syncLinting();
   }
 
@@ -131,6 +133,57 @@ export class SettingsDialog {
       element('div', { className: 'settings-section-header' }, [element('h3', { text: 'Prompts' }), reset]),
       element('p', { className: 'settings-hint', text: 'Confirmations you chose not to see again. Data-loss and conflict prompts always show.' }),
       ...rows,
+    );
+  }
+
+  // ==> Section 2C - Style Presets Page <==
+  // Rename, re-flavor or delete presets. Styles come from blocks (Style Presets… in a block menu).
+  async renderPresets() {
+    const { STYLE_PRESET_FLAVORS, blockTypeLabel, styleSummary, normalizePresetName } = await import('../style-presets.js');
+    const store = await this.host.loadStylePresets();
+    if (this.page !== 'presets') return;
+    const save = presets => this.host.saveStylePresets({ ...store, presets }).then(() => this.renderPresets());
+    const rows = store.presets.map(preset => {
+      const name = element('input', { type: 'text', value: preset.name, className: 'settings-preset-name', 'aria-label': `${preset.name} Preset Name`, spellcheck: false });
+      name.onchange = () => save(store.presets.map(entry => entry.id === preset.id ? { ...entry, name: normalizePresetName(name.value, entry.name) } : entry));
+      name.onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); name.blur(); } };
+      const sample = element('span', { className: 'settings-preset-sample', text: blockTypeLabel(preset.blockType) });
+      if (preset.style.bold) sample.style.fontWeight = '600';
+      if (preset.style.italic) sample.style.fontStyle = 'italic';
+      if (preset.style.underline) sample.style.textDecoration = 'underline';
+      if (preset.style.color) sample.style.color = preset.style.color;
+      if (preset.style.font) sample.style.fontFamily = preset.style.font;
+      const remove = element('button', { type: 'button', className: 'settings-preset-delete' });
+      setButtonIcon(remove, 'delete', `Delete ${preset.name}`);
+      remove.onclick = () => {
+        if (remove.dataset.confirm !== 'true') {
+          remove.dataset.confirm = 'true';
+          remove.classList.add('danger');
+          remove.replaceChildren(document.createTextNode('Confirm'));
+          remove.addEventListener('blur', () => this.renderPresets(), { once: true });
+          return;
+        }
+        void save(store.presets.filter(entry => entry.id !== preset.id));
+      };
+      return element('div', { className: 'settings-row settings-preset-row', 'data-preset': preset.id }, [
+        element('div', { className: 'settings-row-label' }, [
+          element('div', { className: 'settings-preset-title' }, [sample, name]),
+          element('span', { className: 'settings-hint', text: styleSummary(preset.style) }),
+        ]),
+        element('div', { className: 'settings-row-control' }, [
+          segmented(`${preset.name} Files`, STYLE_PRESET_FLAVORS, preset.flavor, flavor => save(store.presets.map(entry => entry.id === preset.id ? { ...entry, flavor } : entry))),
+          remove,
+        ]),
+      ]);
+    });
+    const empty = element('div', { className: 'settings-empty' }, [
+      element('span', { className: 'settings-label', text: 'No Style Presets' }),
+      element('span', { className: 'settings-hint', text: 'Style a heading or paragraph, then choose Style Presets… in its block menu to save it.' }),
+    ]);
+    this.content.replaceChildren(
+      element('h3', { text: 'Style Presets' }),
+      element('p', { className: 'settings-hint', text: 'Apply them from a block menu or the command palette (F1). Nexus and Steam presets only show in files of that format.' }),
+      ...(rows.length ? rows : [empty]),
     );
   }
 

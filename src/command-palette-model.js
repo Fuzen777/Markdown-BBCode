@@ -85,6 +85,18 @@ export function buildPaletteItems({ headings = [], tabs = [], activeTabId = null
       keywords: ['export', 'bbcode', 'save', 'file', 'nexus', 'steam'],
     },
     {
+      id: 'command:style-presets',
+      group: 'Commands',
+      kind: 'command',
+      action: 'style-presets',
+      label: 'Style Presets…',
+      detail: 'Current Block',
+      badge: '',
+      shortcut: '',
+      icon: 'format_color_text',
+      keywords: ['style', 'preset', 'presets', 'heading', 'font', 'color', 'apply', 'restyle'],
+    },
+    {
       id: 'command:shortcuts',
       group: 'Commands',
       kind: 'command',

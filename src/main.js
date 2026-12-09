@@ -51,6 +51,8 @@ const backend = {
   runtimeInfo: () => invoke('app_runtime_info'),
   getThemePreference: () => invoke('get_theme_preference'),
   setThemePreference: theme => invoke('set_theme_preference', { theme }),
+  loadStylePresets: () => invoke('load_style_presets'),
+  saveStylePresets: presets => invoke('save_style_presets', { presets }),
   checkForUpdate: () => invoke('check_for_update'),
   installUpdate: () => invoke('install_update'),
 };
@@ -65,6 +67,7 @@ let lintController;
 let settingsDialog = null;
 let shortcutsDialog = null;
 let commandPalette = null;
+let stylePresetsModule = null;
 // Applied natively before the window shows (appearance.json); only read once Settings opens.
 let themePreference = null;
 let projectConfigFinder = null;
@@ -1204,6 +1207,8 @@ function settingsHost() {
     setLintEnabled: enabled => runAction(() => setLintEnabled(enabled)),
     updateLint: patch => runAction(() => updateLintSettings(patch)),
     loadPresetConfig: preset => loadPresetConfig(preset),
+    loadStylePresets: async () => (await stylePresets()).loadStylePresets(backend),
+    saveStylePresets: async presets => (await stylePresets()).saveStylePresets(backend, presets),
     openUrl: url => runAction(() => invoke('open_external_url', { url })),
   };
 }
@@ -1223,6 +1228,35 @@ async function openSettings(page) {
   }
   capture();
   await settingsDialog.open(page);
+}
+
+// ==> Style Presets - loaded on first use so they add nothing to startup <==
+async function stylePresets() {
+  stylePresetsModule ??= await import('./style-presets-menu.js');
+  return stylePresetsModule;
+}
+
+function stylePresetsHost() {
+  return {
+    backend,
+    editor,
+    path: () => store.active?.path || null,
+    choose,
+    dialogInput: () => elements['dialog-input'].value.trim(),
+    // One edit through the lint-fix path: a Source undo step, a patched Visual transaction, or a Hybrid body edit.
+    applyText: async (next, expected) => {
+      if (!await applyLintEdit(diffEdit(expected, next), expected)) throw new Error('The document changed while applying the preset. Try again.');
+    },
+    openSettings: () => openSettings('presets'),
+    runAction,
+  };
+}
+
+async function openStylePresets(request = {}) {
+  if (!store.active || editor.readonly) return;
+  capture();
+  const module = await stylePresets();
+  await module.openStylePresetsMenu(stylePresetsHost(), request);
 }
 
 async function openShortcutsHelp() {
@@ -1266,6 +1300,7 @@ async function openCommandPalette() {
         else if (item.action === 'copy') { await copySource(); editor.focus(); }
         else if (item.action === 'export') { await exportBBCode(); editor.focus(); }
         else if (item.action === 'shortcuts') await openShortcutsHelp();
+        else if (item.action === 'style-presets') await openStylePresets();
       }
     }),
     onCancel: () => editor.focus(),
@@ -2153,6 +2188,7 @@ async function initialize() {
       }),
       onOpenLocalLink: (target, options) => runAction(() => openLinkedTarget(target, options)),
       onRevealLocalLink: (target, options) => runAction(() => revealLinkedTarget(target, options)),
+      onStylePresets: request => runAction(() => openStylePresets(request)),
       searchLinkFiles: (query, options) => (fileLinkIndex ? fileLinkIndex.search(query, options) : Promise.resolve([])),
       getFolderRoot: () => store.folderBrowser.rootPath,
       onEditLink: () => runAction(() => formatDocument('link')),

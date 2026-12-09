@@ -15,6 +15,15 @@ export const preserveBlockSelectionMeta = 'preserveBlockSelection';
 // Blocks Turn Into leaves alone: a divider, and raw HTML or comments (edited as source instead).
 const isFixedBlock = node => node?.type.name === 'horizontalRule' || isHtmlNodeType(node?.type.name);
 const blockHistoryActionMeta = 'blockHistoryAction';
+// A block a style preset can apply to: a heading or paragraph with text, or a container holding one.
+const isStyleableNode = node => ['heading', 'paragraph'].includes(node.type.name) && node.textContent.trim().length > 0;
+function hasStyleableText(node) {
+  if (!node) return false;
+  if (isStyleableNode(node)) return true;
+  let found = false;
+  node.descendants(child => { if (!found && isStyleableNode(child)) found = true; return !found; });
+  return found;
+}
 
 const listTypes = new Set(['bulletList', 'orderedList', 'taskList']);
 const containerTypes = new Set(['callout', 'blockquote', 'spoilerBlock', 'centerBlock', 'toggleBlock']);
@@ -1160,7 +1169,13 @@ export class BlockControls {
       }
       const canMoveUp = this.findAdjacentTarget(-1) !== null;
       const canMoveDown = this.findAdjacentTarget(1) !== null;
+      const presetUnit = !selectedEntries.length && this.callbacks.onStylePresets && current?.kind !== 'listItem' && hasStyleableText(current?.node) ? current : null;
       for (const [label, icon, disabled, handler] of [
+        ...(presetUnit ? [['Style Presets…', 'presets', false, () => {
+          const rect = this.controls.getBoundingClientRect();
+          this.closeMenu();
+          this.callbacks.onStylePresets({ position: presetUnit.position, x: rect.left, y: rect.bottom + 4 });
+        }]] : []),
         ['Duplicate Block', 'duplicate', false, () => this.duplicateBlock()],
         ['Move Up', 'up', !canMoveUp, () => this.moveByStep(-1)],
         ['Move Down', 'down', !canMoveDown, () => this.moveByStep(1)],

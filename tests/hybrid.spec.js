@@ -63,6 +63,8 @@ async function openDocument(page, source, mode = 'hybrid') {
           return structuredClone(files[options.path]);
         }
         if (command === 'finish_close') return;
+        if (command === 'load_style_presets') return structuredClone(window.hybridDesktop.stylePresets ?? { version: 1, presets: [] });
+        if (command === 'save_style_presets') { window.hybridDesktop.stylePresets = structuredClone(options.presets); return; }
         throw new Error('Unexpected desktop command: ' + command);
       },
     };
@@ -76,7 +78,8 @@ async function blockAction(page, index, action) {
   const block = page.locator('.hybrid-block:not(.blank-block)').nth(index - 1);
   await block.hover();
   await block.getByRole('button', { name: / Actions$/ }).click();
-  await expect(block.locator('.hybrid-action-menu > [role="menuitem"] svg')).toHaveCount(5);
+  const items = block.locator('.hybrid-action-menu > [role="menuitem"]');
+  await expect(items.locator('svg')).toHaveCount(await items.count());
   await block.getByRole('menuitem', { name: { up: 'Move Up', down: 'Move Down', duplicate: 'Duplicate', delete: 'Delete' }[action], exact: true }).click();
 }
 function activeBlock(page) { return page.getByRole('textbox', { name: 'Active Block Markdown', exact: true }); }
@@ -798,4 +801,71 @@ test('Hybrid supports drag handle Escape block selection, Shift+Alt container sk
   await expect(page.locator('#hybrid-blocks .search-match')).toHaveCount(1);
   await expect(page.locator('#hybrid-blocks .search-group-1')).toHaveText('Callout');
   await expect(page.locator('#hybrid-blocks .search-group-2')).toHaveText('text');
+});
+
+// ==> Section 4 - Style Presets <==
+test('style presets save a heading style and apply it to one or every block of that type in Visual and Hybrid', async ({ page }) => {
+  const styled = '### **<span style="color: #e6a050"><span style="font-family: Comic Sans MS">Door Modes</span></span>**';
+  const source = `${styled}
+
+Body text.
+
+### Secret Doors
+
+> ### Quoted
+
+### Settings
+`;
+  await openDocument(page, source, 'visual');
+  await page.locator('.tiptap h3').first().hover();
+  await page.getByRole('button', { name: 'Block Actions And Drag Handle', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Style Presets…', exact: true }).click();
+  await page.locator('.style-presets-menu').getByRole('menuitem', { name: 'Save Style as Preset…' }).click();
+  await expect(page.locator('#dialog-input')).toHaveValue('Comic Sans MS H3');
+  await page.locator('#dialog-input').fill('Enshrouded H3');
+  await page.getByRole('button', { name: 'Save for Any', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.hybridDesktop.stylePresets?.presets.map(preset => [preset.name, preset.blockType, preset.flavor]))).toEqual([['Enshrouded H3', 'h3', 'any']]);
+
+  await page.locator('.tiptap h3').nth(1).hover();
+  await page.getByRole('button', { name: 'Block Actions And Drag Handle', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Style Presets…', exact: true }).click();
+  await page.locator('.style-presets-menu').getByRole('menuitem', { name: 'Apply Enshrouded H3', exact: true }).click();
+  await expect(page.locator('.tiptap h3').nth(1).locator('strong span[style*="Comic Sans MS"]')).toHaveText('Secret Doors');
+  await expect(page.locator('.tiptap h3').nth(3)).not.toContainText('Comic', { useInnerText: true });
+  expect((await savedSource(page)).split(/\n/)[4]).toBe(styled.replace('Door Modes', 'Secret Doors'));
+  await page.locator('.tiptap').press('Control+z');
+  await expect(page.locator('.tiptap h3').nth(1).locator('strong')).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  await page.locator('.hybrid-block:not(.blank-block)').nth(2).hover();
+  await page.locator('.hybrid-block:not(.blank-block)').nth(2).getByRole('button', { name: / Actions$/ }).click();
+  await page.getByRole('menuitem', { name: 'Style Presets…', exact: true }).click();
+  await page.locator('.style-presets-menu').getByRole('menuitem', { name: 'Apply Enshrouded H3 to All H3', exact: true }).click();
+  await expect(page.locator('.toast').last()).toContainText('3 H3 blocks restyled');
+  expect(await savedSource(page)).toBe(`${styled}
+
+Body text.
+
+${styled.replace('Door Modes', 'Secret Doors')}
+
+> ${styled.replace('Door Modes', 'Quoted')}
+
+${styled.replace('Door Modes', 'Settings')}
+`);
+
+  await page.locator('#settings-open').click();
+  await page.getByRole('tab', { name: 'Style Presets', exact: true }).click();
+  const row = page.locator('.settings-preset-row');
+  await expect(row.locator('.settings-preset-name')).toHaveValue('Enshrouded H3');
+  await expect(row.locator('.settings-hint')).toHaveText('Bold · #e6a050 · Comic Sans MS');
+  await row.getByRole('button', { name: 'Steam', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.hybridDesktop.stylePresets.presets[0].flavor)).toBe('steam');
+  await page.keyboard.press('Escape');
+  await page.locator('.hybrid-block:not(.blank-block)').nth(2).hover();
+  await page.locator('.hybrid-block:not(.blank-block)').nth(2).getByRole('button', { name: / Actions$/ }).click();
+  await page.getByRole('menuitem', { name: 'Style Presets…', exact: true }).click();
+  // A plain .md file has no BBCode format, so the Steam-only preset is not offered.
+  await expect(page.locator('.style-presets-menu [role="menuitem"]')).toHaveCount(2);
+  await expect(page.locator('.style-presets-menu')).not.toContainText('Apply');
+  await expect(page.locator('.style-presets-menu')).toContainText('Manage Style Presets…');
 });

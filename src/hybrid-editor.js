@@ -1769,6 +1769,14 @@ export class HybridEditor {
         filterInput.focus({ preventScroll: true });
       };
 
+      const presetBlock = this.blocks[liveIndex];
+      if (this.callbacks.onStylePresets && presetBlock && !['space', 'code', 'list', 'taskList', 'table', 'hr'].includes(presetBlock.type)) {
+        appendAction('presets', 'Style Presets…', false, () => {
+          const rect = actions.getBoundingClientRect();
+          this.closeMenus();
+          this.callbacks.onStylePresets({ bodyOffset: presetBlock.start, x: rect.left, y: rect.bottom + 4 });
+        });
+      }
       appendAction('duplicate', 'Duplicate', false, () => { this.closeMenus(); this.blockAction(liveIndex, 'duplicate'); });
       appendAction('delete', 'Delete', false, () => { this.closeMenus(); this.blockAction(liveIndex, 'delete'); });
 

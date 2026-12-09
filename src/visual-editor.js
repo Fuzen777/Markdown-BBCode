@@ -249,6 +249,7 @@ export class MarkdownEditor {
         this.blockControls = new BlockControls(this.editor, this.visualElement, {
           onInsertImage: () => this.overlayCallbacks.onInsertImage?.(),
           onAddProperties: () => this.showProperties({ add: true }),
+          onStylePresets: request => this.overlayCallbacks.onStylePresets?.(request),
         });
         this.tableControls = new TableEdgeControls(this.editor, this.visualElement);
         this.inlineOverlays = new InlineOverlays(this.editor, this.visualElement, this.overlayCallbacks);
@@ -559,6 +560,20 @@ export class MarkdownEditor {
       return true;
     }
     return false;
+  }
+  // Where a style preset should apply: a Visual position (a block handle's unit, or null for the
+  // selection) or a body offset (Hybrid block or caret, Source caret). src/style-presets-menu.js
+  // turns it into a block type and ordinal.
+  stylePresetLocator(request = {}) {
+    if (this.mode === 'visual') return this.editor ? { kind: 'visual', position: request.position ?? null } : null;
+    if (Number.isInteger(request.bodyOffset)) return { kind: 'offset', bodyOffset: request.bodyOffset };
+    if (this.mode === 'hybrid') {
+      const view = this.hybridView;
+      const block = view?.activeIndex !== null ? view?.blocks[view.activeIndex] : null;
+      if (!block) return null;
+      return { kind: 'offset', bodyOffset: block.start + (view.code ? view.code.state.selection.main.head : 0) };
+    }
+    return { kind: 'textOffset', offset: this.sourceElement.selectionStart };
   }
   openTurnIntoMenu() {
     if (this.readonly) return false;

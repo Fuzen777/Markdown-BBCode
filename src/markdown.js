@@ -1105,6 +1105,14 @@ class EditorMarkdownManager extends MarkdownManager {
 const markdownManager = new EditorMarkdownManager({ extensions: editorExtensions, marked: new Marked(), markedOptions: { gfm: true } });
 const documentSchema = getSchema(editorExtensions);
 
+// Validates node JSON against the editor schema and returns it with marks in schema order
+// (e.g. bold outside color outside font), as the editor itself would store them.
+export function normalizeNodeJson(json) {
+  const node = documentSchema.nodeFromJSON(json);
+  node.check();
+  return node.toJSON();
+}
+
 function validateTokens(tokens) {
   for (const token of tokens) {
     if (token.type === 'def') throw new Error('Reference definitions are preserved in Source or Hybrid mode.');
