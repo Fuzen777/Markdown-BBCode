@@ -63,7 +63,7 @@ test('legacy targets export Steam or Nexus and unsupported targets remain editab
 test('ordinary Markdown exports using the requested default dialect without modifying frontmatter', () => {
   const source = '---\ntitle: Guide\n---\n\n# Heading\n\nBody';
   assert.equal(documentToBBCode(source, 'Page.md', 'steam'), '[h1]Heading[/h1]\nBody');
-  assert.equal(documentToBBCode(source, 'Page.md', 'nexus'), '[size=6][b]Heading[/b][/size]\n\nBody');
+  assert.equal(documentToBBCode(source, 'Page.md', 'nexus'), '[size=6][b]Heading[/b][/size]\nBody');
   assert.equal(readDocumentSource(source).prefix + readDocumentSource(source).body, source);
 });
 
@@ -88,7 +88,7 @@ test('bbcodeFormat property switches dialects per document across .md and .mdbbc
 
   const withNexus = withBBCodeFormatProperty(withSteam, 'nexus');
   assert.equal(readBBCodeFormatProperty(withNexus), 'nexus');
-  assert.equal(documentToBBCode(withNexus, 'Guide.md', 'steam'), '[size=6][b]Title[/b][/size]\n\nBody');
+  assert.equal(documentToBBCode(withNexus, 'Guide.md', 'steam'), '[size=6][b]Title[/b][/size]\nBody');
 
   const cleared = withBBCodeFormatProperty(withNexus, null);
   assert.equal(cleared, base);

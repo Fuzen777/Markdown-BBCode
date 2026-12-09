@@ -108,7 +108,7 @@ test('import reads Nexus-normalized [line] rules and [/*] item closers', () => {
 });
 test('a heading inside a quote exports as a framed Nexus title, and headings are otherwise never quoted', () => {
   const body = '## Plain\n\nIntro\n\n> ## Features\n\nText';
-  assert.equal(markdownToBBCode(body), '[size=5][b]Plain[/b][/size]\n\nIntro\n[quote][size=5][b]Features[/b][/size][/quote]\nText');
+  assert.equal(markdownToBBCode(body), '[size=5][b]Plain[/b][/size]\nIntro\n[quote][size=5][b]Features[/b][/size][/quote]\nText');
   assert.equal(documentToBBCode(`---\nnexusQuoteHeadings: all\n---\n${body}`, 'x.md'), markdownToBBCode(body));
 });
 test('import turns Nexus quoted titles into headings inside quotes that export back unchanged', () => {
@@ -237,7 +237,6 @@ test('Nexus BBCode glues list openings, keeps single newlines around [line], and
     standard.bbcode,
     [
       '[size=6][b]Heading[/b][/size]',
-      '',
       'Para 1',
       '',
       'Para 2',
@@ -253,32 +252,32 @@ test('Nexus BBCode glues list openings, keeps single newlines around [line], and
   );
   assert.deepEqual(standard.blockOffsets, [
     { startLine: 0, endLine: 1 },
-    { startLine: 2, endLine: 3 },
-    { startLine: 4, endLine: 5 },
-    { startLine: 6, endLine: 7 },
-    { startLine: 6, endLine: 9 },
-    { startLine: 9, endLine: 10 },
+    { startLine: 1, endLine: 2 },
+    { startLine: 3, endLine: 4 },
+    { startLine: 5, endLine: 6 },
+    { startLine: 5, endLine: 8 },
+    { startLine: 8, endLine: 9 },
+    { startLine: 8, endLine: 10 },
     { startLine: 9, endLine: 11 },
-    { startLine: 10, endLine: 12 },
-    { startLine: 12, endLine: 13 },
+    { startLine: 11, endLine: 12 },
   ]);
-  assert.equal(standard.totalLines, 13);
+  assert.equal(standard.totalLines, 12);
 
   const spaced = markdownToBBCodeWithWarnings('# Heading\n\n\nPara 1\n\n\n\nPara 2\n\n\n- List Item');
   assert.equal(
     spaced.bbcode,
-    '[size=6][b]Heading[/b][/size]\n\n\nPara 1\n\n\n\nPara 2\n[list][*]List Item\n[/list]',
+    '[size=6][b]Heading[/b][/size]\n\nPara 1\n\n\n\nPara 2\n[list][*]List Item\n[/list]',
   );
   assert.deepEqual(spaced.blockOffsets[0], { startLine: 0, endLine: 1 });
-  assert.deepEqual(spaced.blockOffsets[1], { startLine: 3, endLine: 4 });
-  assert.deepEqual(spaced.blockOffsets[2], { startLine: 5, endLine: 6 });
-  assert.deepEqual(spaced.blockOffsets[3], { startLine: 7, endLine: 8 });
-  assert.deepEqual(spaced.blockOffsets.at(-1), { startLine: 8, endLine: 10 });
-  assert.equal(spaced.totalLines, 10);
+  assert.deepEqual(spaced.blockOffsets[1], { startLine: 2, endLine: 3 });
+  assert.deepEqual(spaced.blockOffsets[2], { startLine: 4, endLine: 5 });
+  assert.deepEqual(spaced.blockOffsets[3], { startLine: 6, endLine: 7 });
+  assert.deepEqual(spaced.blockOffsets.at(-1), { startLine: 7, endLine: 9 });
+  assert.equal(spaced.totalLines, 9);
 
   assert.equal(
     markdownToBBCode('> [!note] Info\n> Line one\n>\n> Line two'),
-    '[quote][b]Info[/b]\n\nLine one\n\nLine two[/quote]',
+    '[quote][b]Info[/b]\nLine one\n\nLine two[/quote]',
   );
   assert.equal(
     markdownToBBCode('> [!note] Items\n> - First\n> - Second'),
@@ -331,7 +330,7 @@ test('Nexus BBCode keeps single newlines around [line] across top-level, lists, 
   assert.equal(markdownToBBCode('Para\n\n---\n\n- Item'), 'Para\n[line][list][*]Item\n[/list]');
   assert.equal(markdownToBBCode('- Item\n\n---\n\nPara'), '[list][*]Item\n[/list]\n[line]\nPara');
   assert.equal(markdownToBBCode('> Before\n>\n> ---\n>\n> After'), '[quote]Before\n[line]\nAfter[/quote]');
-  assert.equal(markdownToBBCode('> [!note] Info\n> Before\n>\n> ---\n>\n> After'), '[quote][b]Info[/b]\n\nBefore\n[line]\nAfter[/quote]');
+  assert.equal(markdownToBBCode('> [!note] Info\n> Before\n>\n> ---\n>\n> After'), '[quote][b]Info[/b]\nBefore\n[line]\nAfter[/quote]');
 
   const spacedHr = markdownToBBCodeWithWarnings('Para\n\n\n---\n\n\n## Controls');
   assert.equal(spacedHr.bbcode, 'Para\n\n[line]\n\n[size=5][b]Controls[/b][/size]');
@@ -385,16 +384,16 @@ test('Nexus BBCode keeps single newlines around [quote], callouts and [code] blo
   const topLevel = markdownToBBCodeWithWarnings('Para\n\n> Quote\n\n```\ncode\n```\n\n> [!note] Tip\n> Body\n\nAfter');
   assert.equal(
     topLevel.bbcode,
-    'Para\n[quote]Quote[/quote]\n[code]code[/code]\n[quote][b]Tip[/b]\n\nBody[/quote]\nAfter',
+    'Para\n[quote]Quote[/quote]\n[code]code[/code]\n[quote][b]Tip[/b]\nBody[/quote]\nAfter',
   );
   assert.deepEqual(topLevel.blockOffsets, [
     { startLine: 0, endLine: 1 },
     { startLine: 1, endLine: 2 },
     { startLine: 2, endLine: 3 },
-    { startLine: 3, endLine: 6 },
-    { startLine: 6, endLine: 7 },
+    { startLine: 3, endLine: 5 },
+    { startLine: 5, endLine: 6 },
   ]);
-  assert.equal(topLevel.totalLines, 7);
+  assert.equal(topLevel.totalLines, 6);
 
   assert.equal(markdownToBBCode('> [!note] Code\n> ```\n> x\n> ```'), '[quote][b]Code[/b]\n[code]x[/code][/quote]');
   assert.equal(markdownToBBCode('> [!note] Quoted\n> > Inner'), '[quote][b]Quoted[/b]\n[quote]Inner[/quote][/quote]');
@@ -409,7 +408,7 @@ test('Nexus BBCode keeps single newlines around [quote], callouts and [code] blo
   assert.match(imported.markdown, /^Para\n\n> Quoted\n\n```\nsnippet\n```\n\nAfter$/);
 });
 
-test('Nexus BBCode separates consecutive headings with single newlines while preserving heading-to-paragraph blank lines and extra blanks', () => {
+test('Nexus BBCode separates every heading from the next block with a single newline while preserving extra blanks', () => {
   const source = [
     '# S01A — Consecutive H1 before H2',
     '',
@@ -435,7 +434,6 @@ test('Nexus BBCode separates consecutive headings with single newlines while pre
       '[size=3][b]S01D — Consecutive H4 before H5[/b][/size]',
       '[size=2][b]S01E — Consecutive H5 before H6[/b][/size]',
       '[size=1][b]S01F — Consecutive H6 before Paragraph[/b][/size]',
-      '',
       'S01G — First standalone Paragraph before second Paragraph.',
     ].join('\n'),
   );
@@ -446,17 +444,17 @@ test('Nexus BBCode separates consecutive headings with single newlines while pre
     { startLine: 3, endLine: 4 },
     { startLine: 4, endLine: 5 },
     { startLine: 5, endLine: 6 },
-    { startLine: 7, endLine: 8 },
+    { startLine: 6, endLine: 7 },
   ]);
-  assert.equal(result.totalLines, 8);
+  assert.equal(result.totalLines, 7);
 
   assert.equal(
     markdownToBBCode('# A\n\n\n## B\n\nPara'),
-    '[size=6][b]A[/b][/size]\n\n[size=5][b]B[/b][/size]\n\nPara',
+    '[size=6][b]A[/b][/size]\n\n[size=5][b]B[/b][/size]\nPara',
   );
   assert.equal(
     markdownToBBCode('> # H1\n>\n> ## H2\n>\n> Body'),
-    '[quote][size=6][b]H1[/b][/size]\n[size=5][b]H2[/b][/size]\n\nBody[/quote]',
+    '[quote][size=6][b]H1[/b][/size]\n[size=5][b]H2[/b][/size]\nBody[/quote]',
   );
   assert.equal(
     markdownToBBCode('> [!note] Info\n> # Sub'),
@@ -756,7 +754,7 @@ test('tight heading spacing preserves single newline in Markdown and Nexus BBCod
   assert.equal(serializeMarkdown(doc), mixed);
   assert.equal(
     markdownToBBCode(mixed, 'nexus'),
-    '[size=6][b]Tight[/b][/size]\nFollow up paragraph\n\n[size=6][b]Spaced[/b][/size]\n\nSeparated paragraph',
+    '[size=6][b]Tight[/b][/size]\nFollow up paragraph\n\n[size=6][b]Spaced[/b][/size]\nSeparated paragraph',
   );
 });
 
@@ -831,7 +829,7 @@ test('tight headings preserve single-newline spacing in centered blocks, blockqu
 
   const spacedCentered = '<div style="text-align: center">\n\n## Header 2\n\n</div>\n\nSpaced.';
   assert.equal(serializeMarkdown(parseMarkdown(spacedCentered)), spacedCentered);
-  assert.equal(markdownToBBCode(spacedCentered, 'nexus'), '[center][size=5][b]Header 2[/b][/size][/center]\n\nSpaced.');
+  assert.equal(markdownToBBCode(spacedCentered, 'nexus'), '[center][size=5][b]Header 2[/b][/size][/center]\nSpaced.');
 
   const quoteTight = '> # Quote Heading\n> Tight line';
   assert.equal(serializeMarkdown(parseMarkdown(quoteTight)), quoteTight);
@@ -872,5 +870,26 @@ test('parsePastedMarkdown ignores single-line Windows paths containing backslash
 test('Nexus keeps single-newline spacing around quotes, callouts, code and dividers inside centered blocks', () => {
   const center = inner => `<div style="text-align: center">\n\n${inner}\n\n</div>`;
   const source = [center('*Tagline*'), center('> *Source* [GitHub](https://a.b)'), '---', 'Text', center('## Title'), 'After'].join('\n\n') + '\n';
-  assert.equal(markdownToBBCode(source), '[center][i]Tagline[/i][/center]\n[center][quote][i]Source[/i] [url=https://a.b]GitHub[/url][/quote][/center]\n[line]\nText\n\n[center][size=5][b]Title[/b][/size][/center]\n\nAfter');
+  assert.equal(markdownToBBCode(source), '[center][i]Tagline[/i][/center]\n[center][quote][i]Source[/i] [url=https://a.b]GitHub[/url][/quote][/center]\n[line]\nText\n\n[center][size=5][b]Title[/b][/size][/center]\nAfter');
+});
+
+test('Nexus BBCode never puts a blank line after a heading, whatever block follows', () => {
+  const source = ['# Title', '', 'Intro', '', '## Steps', '', '- One', '', '### Shot', '', '![a](https://a.b/c.png)', '', '#### Table', '', '| A | B |', '| - | - |', '| 1 | 2 |', '', '##### Quote', '', '> Q'].join('\n');
+  assert.equal(markdownToBBCode(source), [
+    '[size=6][b]Title[/b][/size]',
+    'Intro',
+    '',
+    '[size=5][b]Steps[/b][/size][list][*]One',
+    '[/list]',
+    '[size=4][b]Shot[/b][/size]',
+    '[img]https://a.b/c.png[/img]',
+    '',
+    '[size=3][b]Table[/b][/size]',
+    '[b]A[/b] | [b]B[/b]',
+    '1 | 2',
+    '',
+    '[size=2][b]Quote[/b][/size]',
+    '[quote]Q[/quote]',
+  ].join('\n'));
+  assert.equal(markdownToBBCode('# Title\n\nIntro', 'steam'), '[h1]Title[/h1]\nIntro');
 });

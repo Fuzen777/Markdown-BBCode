@@ -1227,7 +1227,8 @@ function nexusSeparatorNewlines(previousNode, nextNode) {
   if (isListBlock(nextNode)) return 0;
   if (isListBlock(previousNode) || isSingleNewlineBlock(previousNode) || isSingleNewlineBlock(nextNode)) return 1;
   if (centeredEdgeBlock(previousNode, 'last') || centeredEdgeBlock(nextNode, 'first')) return 1;
-  if (endsWithTightHeading(previousNode) || (endsWithHeadingNode(previousNode) && endsWithHeadingNode(nextNode))) return 1;
+  // A heading is never followed by a blank line on Nexus, whatever comes next, so a paragraph sits under it like a list does.
+  if (endsWithHeadingNode(previousNode)) return 1;
   return 2;
 }
 

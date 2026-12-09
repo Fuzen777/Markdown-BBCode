@@ -400,7 +400,7 @@ test('BBCode Format property toggles Nexus, Steam, and Off across files and auto
 
   await bbcodeGroup.getByRole('button', { name: 'Nexus', exact: true }).click();
   await expect(page.locator('#bbcode-preview-title')).toHaveText('Nexus BBCode Preview');
-  await expect(page.getByLabel('Generated BBCode', { exact: true })).toHaveValue('[size=6][b]Heading[/b][/size]\n\n[b]Original[/b]');
+  await expect(page.getByLabel('Generated BBCode', { exact: true })).toHaveValue('[size=6][b]Heading[/b][/size]\n[b]Original[/b]');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
   await expect(page.locator('#markdown-source')).toHaveValue(/bbcodeFormat: nexus[\s\S]*author: Someone/);
   await expect(page.locator('#markdown-source')).not.toHaveValue(/^target:/m);
@@ -2272,7 +2272,7 @@ test('header Nexus | Steam dialect switch renders SVGs, updates preview, persist
   await expect(page.locator('#bbcode-preview-icon svg')).toBeVisible();
   await expect(page.locator('#bbcode-preview-title')).toHaveText('Nexus BBCode Preview');
   await expect(page.getByLabel('Generated BBCode', { exact: true })).toHaveValue(
-    '[size=6][b]Guide Title[/b][/size]\n\nIntro paragraph.[list][*]Bullet one\n[/list]\nClosing paragraph.',
+    '[size=6][b]Guide Title[/b][/size]\nIntro paragraph.[list][*]Bullet one\n[/list]\nClosing paragraph.',
   );
 
   await page.emulateMedia({ colorScheme: 'dark' });
