@@ -130,7 +130,8 @@ button:disabled { opacity: .5; cursor: default; }
 header { display: flex; align-items: stretch; background: var(--surface); border-bottom: 1px solid var(--border); user-select: none; }
 .header-content { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 14px 4px 14px 20px; }
 .brand { display: flex; gap: 10px; align-items: center; }
-.brand-mark { font: bold 23px var(--font-mono); color: var(--signature-text); }
+.brand-mark { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; color: var(--signature-text); }
+.brand-mark svg { width: 28px; height: 28px; display: block; }
 .brand strong { font-size: 15px; color: var(--text); }
 .brand small { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
 header nav { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; }

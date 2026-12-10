@@ -35,7 +35,7 @@ Pinned tabs lead the visible order and persist in recovery. Closing an active ta
 
 ## Color System
 
-Dark Mode maps directly onto the workspace shared [DESIGN](../../DESIGN.md) zero-chroma neutral ladder (`--page: #111111`, `--surface: #171717`, `--control: #262626`, `--active-fill` / `--border: #404040`, `--accent` / `--text-secondary: #a1a1a1`, `--text: #f5f5f5`, `--muted: #737373`) alongside shared status tones (`#ff6467` error, `#ffb900` warning, `#05df72` success), Surface+Border tooltips, `60%` black modal backdrops, tabular counters, and `4 px` neutral scrollbars. Hover and toggled/active controls stay strictly neutral (`--control` / `--active-fill`); Warm Amber appears sparingly only on primary actions (`.primary`, `.update-pill`), `:focus-visible` rings, the `[M↓]` monogram, prose links, active folder open-file dots, update badges, and task checkbox accents.
+Dark Mode maps directly onto the workspace shared [DESIGN](../../DESIGN.md) zero-chroma neutral ladder (`--page: #111111`, `--surface: #171717`, `--control: #262626`, `--active-fill` / `--border: #404040`, `--accent` / `--text-secondary: #a1a1a1`, `--text: #f5f5f5`, `--muted: #737373`) alongside shared status tones (`#ff6467` error, `#ffb900` warning, `#05df72` success), Surface+Border tooltips, `60%` black modal backdrops, tabular counters, and `4 px` neutral scrollbars. Hover and toggled/active controls stay strictly neutral (`--control` / `--active-fill`); Warm Amber appears sparingly only on primary actions (`.primary`, `.update-pill`), `:focus-visible` rings, the slanted `#` brand mark, prose links, active folder open-file dots, update badges, and task checkbox accents.
 
 ## Purpose
 

@@ -1,8 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- Markdown BBCode app icon: monochrome [M↓] mark in Warm Amber on the shared dark tile. -->
+  <!-- Markdown BBCode app icon: slanted # heading mark in Warm Amber on the shared dark tile. -->
   <rect x="64" y="64" width="896" height="896" rx="200" fill="#111111"/>
   <rect x="64" y="64" width="896" height="896" rx="200" fill="none" stroke="#404040" stroke-width="12"/>
-  <path d="M270 268 H192 V756 H270 M754 268 H832 V756 H754" fill="none" stroke="#f4b570" stroke-width="62" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M316 648 V378 L400 532 L484 378 V648" fill="none" stroke="#f4b570" stroke-width="58" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M638 378 V644 M568 574 L638 646 L708 574" fill="none" stroke="#f4b570" stroke-width="58" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M442 292 L394 732 M630 292 L582 732 M308 424 H736 M288 600 H716" fill="none" stroke="#f4b570" stroke-width="68" stroke-linecap="round"/>
 </svg>
