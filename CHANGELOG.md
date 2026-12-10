@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+1. Fixed stale embedded Windows app icons after icon updates by explicitly watching generated `src-tauri/icons/*` assets in `src-tauri/build.rs` so Cargo always recompiles `resource.lib`.
 1. Unified the app icon to the shared dark rounded tile (`#111111` fill, `#404040` border) with a monochrome Warm Amber (`#f4b570`) `[M↓]` mark (`app-icon.svg`).
 1. Nexus export no longer puts a blank line after a heading: a paragraph, image or table now sits right under its heading, like a list already did. Callout titles follow the same rule. Blank lines added under a heading in Visual give exactly one blank line each in Nexus, whether the Markdown holds them as extra blank lines or `&nbsp;` lines; extra blank lines typed in the source that Visual doesn't show are dropped after a heading. The tight heading (`Shift+Enter`) now only changes the Markdown and the editor, since Nexus output is single-spaced after every heading anyway (`src/markdown.js`).
 1. Style Presets now clear a block's formatting before applying: every inline style (bold, italic, underline, strike, spoiler, color, font) goes, links and inline code stay, and the block leaves any quote or centered block around it. Whether a block is quoted or centered is now part of a preset's style, so a preset saved from a plain heading unquotes a quoted one, and one saved from a quoted heading quotes it (`> <div style="text-align: center">` when also centered). Presets saved earlier count as neither quoted nor centered.
