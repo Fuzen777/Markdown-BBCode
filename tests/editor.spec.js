@@ -282,6 +282,7 @@ test('formatting buttons update the Markdown source', async ({ page }) => {
   await page.getByRole('button', { name: 'Bold', exact: true }).click();
   await page.getByRole('button', { name: 'Spoiler', exact: true }).click();
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
+  await page.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
   await page.getByLabel('Hex', { exact: true }).fill('ff0000');
   await page.getByRole('button', { name: 'Apply Color', exact: true }).click();
   await page.getByRole('button', { name: 'Center', exact: true }).click();
@@ -513,6 +514,7 @@ test('picker preserves visual selection and last color is independent of selecte
   await page.getByRole('button', { name: 'Visual', exact: true }).click();
   await selectText(page, '.tiptap p:first-child', true);
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
+  await page.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
   await page.getByLabel('Hex', { exact: true }).fill('f00');
   await page.getByRole('button', { name: 'Apply Color', exact: true }).click();
   await expect(page.locator('.tiptap p:first-child span')).toHaveCSS('color', 'rgb(255, 0, 0)');
@@ -528,13 +530,15 @@ test('mode persists on cancel and last-applied color persists after reload', asy
   await page.getByRole('textbox', { name: 'Visual Markdown Editor' }).fill('Color this');
   await selectText(page, '.tiptap p', true);
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
+  await page.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
   await page.getByLabel('Value Type').selectOption('rgb');
-  await page.getByLabel('Red', { exact: true }).fill('18');
-  await page.getByLabel('Green', { exact: true }).fill('52');
-  await page.getByLabel('Blue', { exact: true }).fill('86');
+  await page.locator('#color-rgb-fields').getByLabel('Red', { exact: true }).fill('18');
+  await page.locator('#color-rgb-fields').getByLabel('Green', { exact: true }).fill('52');
+  await page.locator('#color-rgb-fields').getByLabel('Blue', { exact: true }).fill('86');
   await page.getByRole('button', { name: 'Apply Color', exact: true }).click();
   await expect(page.locator('#apply-color')).toHaveAttribute('data-color', '#123456');
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
+  await page.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
   await page.getByLabel('Value Type').selectOption('hsl');
   await page.getByLabel('Hue', { exact: true }).fill('120');
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -544,6 +548,7 @@ test('mode persists on cancel and last-applied color persists after reload', asy
   await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await expect(page.locator('#apply-color')).toHaveAttribute('data-color', '#123456');
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
+  await page.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
   await expect(page.getByLabel('Value Type')).toHaveValue('hsl');
   await expect(page.locator('#color-preview-value')).toHaveText('#123456');
 });
@@ -552,6 +557,7 @@ test('invalid input cannot apply and source selection survives the picker', asyn
   await setSource(page, 'Before Selected After');
   await page.locator('#markdown-source').evaluate(element => element.setSelectionRange(7, 15));
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
+  await page.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
   await page.getByLabel('Hex', { exact: true }).fill('not hex');
   await page.getByRole('button', { name: 'Apply Color', exact: true }).click();
   await expect(page.locator('#color-error')).toContainText('hexadecimal');
@@ -603,6 +609,7 @@ test('Font menu previews Nexus fonts and applies, reflects and removes them acro
 
 test('HSL and visual sliders update the preview and picker fits light dark and narrow views', async ({ page }) => {
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
+  await page.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
   await page.getByLabel('Value Type').selectOption('hsl');
   await page.getByLabel('Hue', { exact: true }).fill('120');
   await page.getByLabel('Saturation (%)', { exact: true }).fill('100');
@@ -869,8 +876,8 @@ test('selection bubble toolbar and Ctrl+D duplicate work in Visual mode', async 
   await expect(page.locator('.tiptap h2')).toHaveText('Bubble test line');
   await selectText(page, '.tiptap h2', true);
   await bubble.getByRole('button', { name: 'Selection Color Options', exact: true }).click();
-  await bubble.getByRole('button', { name: 'Color #528ad4', exact: true }).click();
-  await expect(page.locator('.tiptap h2 span')).toHaveCSS('color', 'rgb(82, 138, 212)');
+  await bubble.getByRole('button', { name: 'Blue', exact: true }).click();
+  await expect(page.locator('.tiptap h2 span')).toHaveCSS('color', 'rgb(61, 123, 230)');
   await bubble.getByRole('button', { name: 'Selection Color Options', exact: true }).click();
   await bubble.getByRole('menuitem', { name: 'Clear Selection Color', exact: true }).click();
   await expect(page.locator('.tiptap h2 span')).toHaveCount(0);
@@ -1903,6 +1910,7 @@ test('Windows virtual-key shortcuts respect split Ctrl layouts like BEPO azerty-
   // BEPO azerty-ctrl OEM punctuation keys in Visual: Ctrl+! must not open Find, Ctrl+: / Ctrl+Shift+: open Turn Into,
   // Ctrl+F/H follow VK_F/VK_H, Ctrl+^ must not undo, Ctrl+, / Ctrl+G and Ctrl+; / Ctrl+$ obey layout VKs.
   const blockMenu = page.locator('.block-menu[aria-label="Block Actions"]');
+  await page.keyboard.press('ArrowRight');
   await dispatchCtrl('.tiptap', 'f', 223, false, 'Slash');
   await expect(page.locator('#find-bar')).toBeHidden();
   await expect(blockMenu).toBeHidden();
@@ -3935,6 +3943,7 @@ test('format filtering hides unsupported controls for Steam and Nexus, keeps Sho
   await page.keyboard.press('Escape');
 
   await page.locator('.tiptap p').first().click();
+  await page.keyboard.press('ArrowRight');
   await page.keyboard.press('Control+/');
   await expect(blockMenu).toBeVisible();
   await expect(blockMenu.getByRole('menuitem', { name: 'Task List', exact: true })).toHaveCount(0);
@@ -4069,4 +4078,214 @@ test('MDBB-006: Visual mode disables spellcheck on links, wikilinks, inline code
   await expect(page.locator('.tiptap .raw-inline-html').nth(1)).toHaveAttribute('spellcheck', 'false');
   await expect(page.locator('.tiptap pre')).toHaveAttribute('spellcheck', 'false');
   await expect(page.locator('.tiptap pre code')).toHaveAttribute('spellcheck', 'false');
+});
+
+test('MDBB-013 & MDBB-014: toolbar, bubble bar, and dialog share 12 named swatches and user-saved colors with tooltips and removal', async ({ page }) => {
+  await setSource(page, 'First Target\n\nSecond Target\n\nThird Target');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+
+  // 1. Toolbar #choose-color opens swatch dropdown with named swatches & custom data-tooltip (no native title).
+  await selectText(page, '.tiptap p:nth-child(1)', true);
+  await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
+  const toolbarMenu = page.locator('#toolbar-color-menu');
+  await expect(toolbarMenu).toBeVisible();
+  const redSwatch = toolbarMenu.getByRole('button', { name: 'Red', exact: true });
+  await expect(redSwatch).toHaveAttribute('data-tooltip', 'Red');
+  await expect(redSwatch).not.toHaveAttribute('title', /.+/);
+  await redSwatch.click();
+  await expect(toolbarMenu).toBeHidden();
+  await expect(page.locator('.tiptap p:nth-child(1) span')).toHaveCSS('color', 'rgb(220, 76, 76)');
+
+  // 2. Save a custom color in #color-dialog -> appears in dialog, toolbar dropdown, and Bubble Bar, and persists across reload.
+  await selectText(page, '.tiptap p:nth-child(2)', true);
+  await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
+  await toolbarMenu.getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
+  const dialog = page.locator('#color-dialog');
+  await expect(dialog).toBeVisible();
+  await page.getByLabel('Hex', { exact: true }).fill('#2a6f97');
+  await page.getByLabel('Swatch Name', { exact: true }).fill('Ocean');
+  await page.getByRole('button', { name: 'Save Swatch', exact: true }).click();
+  await expect(dialog.locator('.color-saved-grid .color-swatch[aria-label="Ocean"]')).toHaveAttribute('data-tooltip', 'Ocean');
+  await expect(dialog.locator('.color-saved-grid .color-swatch[aria-label="Ocean"]')).toHaveAttribute('data-color', '#2a6f97');
+  await page.getByRole('button', { name: 'Apply Color', exact: true }).click();
+  await expect(page.locator('.tiptap p:nth-child(2) span')).toHaveCSS('color', 'rgb(42, 111, 151)');
+
+  // Reload and confirm saved swatch persists across toolbar dropdown & Bubble Bar.
+  await page.evaluate(() => localStorage.setItem('seedSession', JSON.stringify(window.testDesktop.session)));
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
+  await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
+  await expect(toolbarMenu.locator('.color-saved-grid .color-swatch[aria-label="Ocean"]')).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await selectText(page, '.tiptap p:nth-child(3)', true);
+  const bubble = page.locator('.bubble-menu');
+  await expect(bubble).toBeVisible();
+  await bubble.getByRole('button', { name: 'Selection Color Options', exact: true }).click();
+  const bubbleSaved = bubble.locator('.color-saved-grid .color-swatch[aria-label="Ocean"]');
+  await expect(bubbleSaved).toHaveAttribute('data-tooltip', 'Ocean');
+  await bubbleSaved.click();
+  await expect(page.locator('.tiptap p:nth-child(3) span')).toHaveCSS('color', 'rgb(42, 111, 151)');
+
+  // 3. Enforce 12-swatch limit inside #color-dialog, then remove via right-click menu and hover remove button.
+  await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
+  await toolbarMenu.getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
+  for (let i = 1; i <= 11; i++) {
+    await page.getByLabel('Hex', { exact: true }).fill(`#${(i * 17).toString(16).padStart(2, '0')}6688`);
+    await page.getByLabel('Swatch Name', { exact: true }).fill(`Tone ${i}`);
+    await page.getByRole('button', { name: 'Save Swatch', exact: true }).click();
+  }
+  await expect(dialog.locator('.color-saved-grid .color-swatch')).toHaveCount(12);
+  await page.getByLabel('Hex', { exact: true }).fill('#aa5522');
+  await page.getByLabel('Swatch Name', { exact: true }).fill('Overflow');
+  await page.getByRole('button', { name: 'Save Swatch', exact: true }).click();
+  await expect(page.locator('#color-error')).toContainText('Maximum 12');
+
+  // Right-click Remove Saved Color renders in dialog top layer and removes swatch cleanly.
+  await dialog.locator('.color-saved-grid .color-swatch[aria-label="Ocean"]').click({ button: 'right' });
+  const removeItem = dialog.locator('.popup-menu').getByRole('menuitem', { name: 'Remove Saved Color', exact: true });
+  await expect(removeItem).toBeVisible();
+  await removeItem.click();
+  await expect(dialog.locator('.color-saved-grid .color-swatch[aria-label="Ocean"]')).toHaveCount(0);
+  await expect(dialog.locator('.color-saved-grid .color-swatch')).toHaveCount(11);
+
+  // Hover remove × also deletes a saved swatch.
+  await dialog.locator('.color-saved-item').first().hover();
+  await dialog.locator('.color-saved-item .color-swatch-remove').first().click();
+  await expect(dialog.locator('.color-saved-grid .color-swatch')).toHaveCount(10);
+  await page.keyboard.press('Escape');
+});
+
+test('MDBB-012: Ctrl+/ opens searchable inline commands for Visual text selections and falls back to Turn Into otherwise', async ({ page }) => {
+  await setSource(page, 'Apply inline formatting here\n\nSecond block\n\n```js\nconst codeText = 1;\n```');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+
+  // Save a custom swatch so Ctrl+/ also indexes saved colors.
+  await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
+  await page.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
+  await page.getByLabel('Hex', { exact: true }).fill('#2a6f97');
+  await page.getByLabel('Swatch Name', { exact: true }).fill('Cerulean');
+  await page.getByRole('button', { name: 'Save Swatch', exact: true }).click();
+  await page.keyboard.press('Escape');
+
+  // Select text in Visual and press Ctrl+/.
+  await selectText(page, '.tiptap p:first-child', true);
+  await expect(page.locator('.bubble-menu')).toBeVisible();
+  await page.keyboard.press('Control+/');
+
+  const menu = page.locator('.block-menu:not(.table-edge-menu)');
+  await expect(menu).toBeVisible();
+  await expect(menu).toHaveAttribute('aria-label', 'Format Selection');
+  await expect(page.locator('.bubble-menu')).toBeHidden();
+  await expect(page.locator('.tiptap .block-menu-target')).toHaveCount(0);
+
+  // Filter by color name -> applies Blue (#3d7be6) only to selected text.
+  const filter = menu.locator('.block-menu-filter');
+  await filter.fill('Blue');
+  await expect(menu.getByRole('menuitem', { name: 'Blue', exact: true })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Bold', exact: true })).toHaveCount(0);
+  await filter.press('Enter');
+  await expect(menu).toBeHidden();
+  await expect(page.locator('.tiptap p').first().locator('span[style*="color"]')).toHaveCSS('color', 'rgb(61, 123, 230)');
+
+  // Saved color & font searchable too.
+  await selectText(page, '.tiptap p:first-child', true);
+  await page.keyboard.press('Control+/');
+  await menu.locator('.block-menu-filter').fill('Cerulean');
+  await expect(menu.getByRole('menuitem', { name: 'Cerulean', exact: true })).toBeVisible();
+  await menu.locator('.block-menu-filter').press('Enter');
+  await expect(page.locator('.tiptap p').first().locator('span[style*="color"]')).toHaveCSS('color', 'rgb(42, 111, 151)');
+
+  await selectText(page, '.tiptap p:first-child', true);
+  await page.keyboard.press('Control+/');
+  await menu.locator('.block-menu-filter').fill('Georgia');
+  await menu.locator('.block-menu-filter').press('Enter');
+  await expect(page.locator('.tiptap p').first().locator('span[style*="font-family"]')).toHaveCSS('font-family', 'Georgia');
+
+  // Escape closes inline menu and keeps selection focused in Visual.
+  await selectText(page, '.tiptap p:first-child', true);
+  await page.keyboard.press('Control+/');
+  await expect(menu).toHaveAttribute('aria-label', 'Format Selection');
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await expect(page.locator('.tiptap')).toBeFocused();
+
+  // Collapsed caret -> block Turn Into; inside codeBlock -> block Turn Into.
+  await page.locator('.tiptap p').nth(1).click();
+  await page.keyboard.press('Control+/');
+  await expect(menu.getByRole('menuitem', { name: 'Heading 1', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await selectText(page, '.tiptap pre code', true);
+  await page.keyboard.press('Control+/');
+  await expect(menu.getByRole('menuitem', { name: 'Paragraph', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // Steam format hides Colors and Fonts from Ctrl+/ inline menu.
+  await setSource(page, '---\nbbcodeFormat: steam\n---\n\nSteam words here');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await selectText(page, '.tiptap p:first-child', true);
+  await page.keyboard.press('Control+/');
+  await expect(menu).toHaveAttribute('aria-label', 'Format Selection');
+  await expect(menu.getByRole('menuitem', { name: 'Bold', exact: true })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Blue', exact: true })).toHaveCount(0);
+  await expect(menu.getByRole('menuitem', { name: 'Georgia', exact: true })).toHaveCount(0);
+});
+
+test('MDBB-017: Enter in nested bullet list with trailing whitespace never inserts literal &nbsp; across MD009 cleanup or mode switches', async ({ page }) => {
+  await setSource(page, '- Parent \n  - Child 1 ');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  const visual = page.locator('.tiptap');
+  await visual.locator('li > ul > li > p', { hasText: 'Child 1' }).click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+
+  // Wait past lint debounce & MD009 auto-cleanup on departed Child 1 line.
+  await page.waitForTimeout(700);
+  await expect(visual).not.toContainText('&nbsp;');
+  await expect(visual.locator('li > ul > li')).toHaveCount(2);
+
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  const src = await page.locator('#markdown-source').inputValue();
+  expect(src).not.toContain('&nbsp;');
+
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await expect(visual).not.toContainText('&nbsp;');
+  await expect(visual.locator('li > ul > li')).toHaveCount(2);
+});
+
+test('MDBB-026: holding a dirty file-backed tab drag past external poll and autosave intervals stays active until drop', async ({ page }) => {
+  await setSource(page, 'First body');
+  await saveDraft(page, 'C:\\FirstTab.md');
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await setSource(page, 'Second body');
+  await saveDraft(page, 'C:\\SecondTab.md');
+
+  await page.locator('#tabs .tab-group .tab', { hasText: 'FirstTab.md' }).click();
+  await page.locator('#markdown-source').fill('First body edited');
+  await expect(page.locator('#tabs .tab-group .tab').first()).toHaveText('FirstTab.md •');
+
+  const firstTab = page.locator('#tabs .tab-group').first();
+  const secondTab = page.locator('#tabs .tab-group').nth(1);
+  const firstBox = await firstTab.boundingBox();
+  const secondBox = await secondTab.boundingBox();
+
+  await page.mouse.move(firstBox.x + 18, firstBox.y + firstBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(firstBox.x + 28, firstBox.y + firstBox.height / 2, { steps: 3 });
+  await expect(page.locator('#tabs')).toHaveClass(/reorder-dragging/);
+  await expect(page.locator('.reorder-drag-ghost')).toBeVisible();
+
+  // Hold in place past 750ms autosave flush AND >3000ms external poll interval.
+  await page.waitForTimeout(3600);
+  await expect(page.locator('#tabs')).toHaveClass(/reorder-dragging/);
+  await expect(page.locator('.reorder-drag-ghost')).toBeVisible();
+
+  await page.mouse.move(secondBox.x + secondBox.width - 10, secondBox.y + secondBox.height / 2, { steps: 5 });
+  await page.mouse.up();
+
+  await expect(page.locator('#tabs')).not.toHaveClass(/reorder-dragging/);
+  await expect(page.locator('#tabs .tab-group .tab').first()).toHaveText('SecondTab.md');
+  await expect(page.locator('#tabs .tab-group .tab').nth(1)).toHaveText('FirstTab.md');
+  expect(await page.evaluate(() => window.testDesktop.files['C:\\FirstTab.md'].content)).toBe('First body edited');
 });

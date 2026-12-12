@@ -5,7 +5,7 @@
   "title": "Improve color swatch contrast, names, and search",
   "description": "FEAT - Improve the color swatches palettes : more distinct colors (e.g. we have two similar whites) with ready to use tones that work well both in dark and light mode. One color name per palette (e.g. yellow, red…) for the sake of the Ctrl + Slash search. Hover should show that name instead of the exact hex code.",
   "type": "feature",
-  "status": "pending",
+  "status": "done",
   "priority": 5,
   "labels": [
     "quick-win",
@@ -22,10 +22,19 @@
       "body": "### Agent-Ready Spec\n\n- **Palette** (parent @MDBB-012):\n  - Centralize a **12-color single-hex named swatch registry** in `src/colors.js` (replacing hardcoded `colorSwatches` in `src/bubble-menu.js:31`), with 12 distinct mid-value tones tuned for legibility on **both** Dark (`#111111`) and Light (`#ffffff`) surfaces and one clear searchable name per swatch: `Red`, `Orange`, `Amber`, `Yellow`, `Lime`, `Green`, `Teal`, `Cyan`, `Blue`, `Purple`, `Pink`, `Gray`.\n  - Hover tooltips display the color **name** (using custom `data-tooltip`, never raw hex `title`), and `aria-label` uses the name too.\n  - Fix `.bubble-menu button:hover { border-color: transparent; }` (`src/style.css:304`) hiding swatch borders on hover.\n- **Surfaces**: Render the shared swatch grid (alongside @MDBB-014's saved row) in **all three** locations:\n  1. Floating Bubble Bar color menu (`src/bubble-menu.js`).\n  2. Top toolbar Color dropdown (`#choose-color` in `index.html:81` / `src/main.js:2421-2445`, opening a swatch menu with `Choose Color…` and `Clear Color` inside instead of jumping straight to `#color-dialog`).\n  3. Inside the Color Picker dialog (`src/color-picker.js` / `#color-dialog`).\n- **Search Integration**: Export the registry for @MDBB-012's `Ctrl+/` menu so typing any color name filters to that swatch with a color dot.\n- **Effort (`s`)**: Shared swatch registry/UI helper in `src/colors.js`, wiring across 3 surfaces, CSS contrast & hover fix, and tests.",
       "created_at": "2026-12-11T17:04:54Z",
       "updated_at": "2026-12-11T17:04:54Z"
+    },
+    {
+      "id": "ebf3a4b3-56ca-49c3-bc37-76d85293e610",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Centralized `COLOR_SWATCHES` in `src/colors.js` and shared `renderColorSwatches` UI in `src/color-swatches.js`; wired into `src/bubble-menu.js`, `#toolbar-color-menu` (`src/main.js`, `index.html`), `#color-dialog` (`src/color-picker.js`), and `src/inline-commands.js`, with fixed hover border contrast in `src/style.css`. Verified across `npm test` (261/261) and `npm run test:ui` (196/196).",
+      "created_at": "2026-12-12T02:18:43Z",
+      "updated_at": "2026-12-12T02:18:43Z"
     }
   ],
   "effort": "s",
+  "changelog_entry": "Replaced Bubble Bar color swatches with 12 WCAG-tuned named swatches (`Red`–`Gray`, custom color-name hover tooltips, hover border fix) shared across Bubble Bar, the toolbar Color dropdown, `#color-dialog`, and `Ctrl+/` search.",
   "created_at": "2026-11-29T02:01:20Z",
-  "updated_at": "2026-12-11T17:04:54Z",
-  "closed_at": null
+  "updated_at": "2026-12-12T02:18:43Z",
+  "closed_at": "2026-12-12T02:18:43Z"
 }

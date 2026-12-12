@@ -1,7 +1,22 @@
 // ==> Section 1 - Color Conversion And Preferences <==
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeHex, hexToRgb, rgbToHex, hexToHsl, hslToHex, colorPreferences, parseCssColor } from '../src/colors.js';
+import {
+  normalizeHex,
+  hexToRgb,
+  rgbToHex,
+  hexToHsl,
+  hslToHex,
+  colorPreferences,
+  parseCssColor,
+  COLOR_SWATCHES,
+  MAX_SAVED_COLORS,
+  normalizeSavedColors,
+  upsertSavedColor,
+  removeSavedColor,
+  savedColorLabel,
+} from '../src/colors.js';
+import { buildInlineCommands } from '../src/inline-commands.js';
 import { DocumentStore } from '../src/documents.js';
 import { backendFixture } from './backend.js';
 
@@ -42,14 +57,86 @@ test('parseCssColor accepts hex, rgb(), rgba(), and CSS4 slash alpha while rejec
 test('color and mode survive session restoration independently of documents', async () => {
   const backend = backendFixture();
   const original = new DocumentStore(backend);
-  original.preferences = { lastColor: '#123456', colorMode: 'hsl' };
+  original.preferences = { lastColor: '#123456', colorMode: 'hsl', savedColors: [{ hex: '#2a6f97', name: 'Ocean' }] };
   await original.persist();
   const restored = new DocumentStore(backend);
   await restored.restore();
   assert.deepEqual(restored.preferences, { ...original.preferences, dismissedPrompts: {}, findRegexSheet: false, linkSearch: { maxDepth: 5, maxUp: 1 }, tabCloseButton: 'hover', ligatures: 'aesthetic' });
-  assert.deepEqual(colorPreferences({ lastColor: 'bad value', colorMode: 'invalid' }), { lastColor: '#e6a050', colorMode: 'hex' });
+  assert.deepEqual(colorPreferences({ lastColor: 'bad value', colorMode: 'invalid', savedColors: [{ hex: 'bad' }] }), { lastColor: '#e6a050', colorMode: 'hex', savedColors: [] });
   await backend.saveSession({ version: 2, documents: [] });
   const legacy = new DocumentStore(backend);
   await legacy.restore();
   assert.deepEqual(legacy.preferences, { ...colorPreferences(), dismissedPrompts: {}, findRegexSheet: false, linkSearch: { maxDepth: 5, maxUp: 1 }, tabCloseButton: 'hover', ligatures: 'aesthetic' });
+});
+
+function relativeLuminance(hex) {
+  const [r, g, b] = hexToRgb(hex).map(channel => {
+    const c = channel / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrastRatio(a, b) {
+  const [l1, l2] = [relativeLuminance(a), relativeLuminance(b)].sort((x, y) => y - x);
+  return (l1 + 0.05) / (l2 + 0.05);
+}
+
+test('MDBB-013: 12 named swatches have unique names/hexes and legible contrast in Dark and Light modes', () => {
+  assert.equal(COLOR_SWATCHES.length, 12);
+  const names = new Set(COLOR_SWATCHES.map(swatch => swatch.name));
+  const hexes = new Set(COLOR_SWATCHES.map(swatch => swatch.hex));
+  assert.equal(names.size, 12);
+  assert.equal(hexes.size, 12);
+  for (const swatch of COLOR_SWATCHES) {
+    assert.ok(contrastRatio(swatch.hex, '#171717') >= 4.0, `${swatch.name} dark contrast too low`);
+    assert.ok(contrastRatio(swatch.hex, '#ffffff') >= 3.3, `${swatch.name} light contrast too low`);
+  }
+});
+
+test('MDBB-014: saved colors normalize, deduplicate, enforce 12-color cap, and remove cleanly', () => {
+  assert.deepEqual(
+    normalizeSavedColors([{ hex: '  #ABC ', name: ' Soft Blue ' }, '#aabbcc', { hex: 'bad' }, { hex: 'rgb(18, 52, 86)' }]),
+    [{ hex: '#aabbcc', name: 'Soft Blue' }, { hex: '#123456' }],
+  );
+  assert.equal(savedColorLabel({ hex: '#aabbcc', name: 'Sky' }), 'Sky (#AABBCC)');
+  assert.equal(savedColorLabel({ hex: '#aabbcc' }), '#AABBCC');
+
+  let list = [];
+  for (let i = 0; i < MAX_SAVED_COLORS; i++) {
+    const hex = `#${(i + 1).toString(16).padStart(2, '0')}5599`;
+    const added = upsertSavedColor(list, hex, `Color ${i + 1}`);
+    assert.equal(added.status, 'added');
+    list = added.colors;
+  }
+  assert.equal(list.length, MAX_SAVED_COLORS);
+
+  // Deduplicates existing hex and updates name in place even at cap.
+  const updated = upsertSavedColor(list, '#015599', 'Updated Name');
+  assert.equal(updated.status, 'updated');
+  assert.equal(updated.colors[0].name, 'Updated Name');
+  assert.equal(updated.colors.length, MAX_SAVED_COLORS);
+
+  // Rejects new distinct colors above cap without evicting existing entries.
+  const full = upsertSavedColor(updated.colors, '#994411', 'Overflow');
+  assert.equal(full.status, 'full');
+  assert.deepEqual(full.colors, updated.colors);
+
+  const afterRemove = removeSavedColor(full.colors, '#015599');
+  assert.equal(afterRemove.length, MAX_SAVED_COLORS - 1);
+  assert.ok(!afterRemove.some(entry => entry.hex === '#015599'));
+});
+
+test('MDBB-012: buildInlineCommands includes formatting, swatches, saved colors, fonts, and filters for Steam', () => {
+  const nexusGroups = buildInlineCommands({ format: 'nexus', savedColors: [{ hex: '#2a6f97', name: 'Ocean' }] });
+  assert.deepEqual(nexusGroups.map(g => g.section), ['Formatting', 'Colors', 'Fonts']);
+  const colorItems = nexusGroups[1].items;
+  assert.ok(colorItems.some(item => item.label === 'Blue' && item.value === '#3d7be6'));
+  assert.ok(colorItems.some(item => item.label === 'Ocean' && item.value === '#2a6f97'));
+  assert.ok(nexusGroups[2].items.some(item => item.label === 'Georgia' && item.command === 'font'));
+  assert.ok(nexusGroups[0].items.some(item => item.command === 'underline'));
+
+  const steamGroups = buildInlineCommands({ format: 'steam', savedColors: [{ hex: '#2a6f97', name: 'Ocean' }] });
+  assert.deepEqual(steamGroups.map(g => g.section), ['Formatting']);
+  assert.ok(steamGroups[0].items.some(item => item.command === 'underline'));
 });

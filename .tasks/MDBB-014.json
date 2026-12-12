@@ -5,7 +5,7 @@
   "title": "Add a row for user-saved colors",
   "description": "Add a row for user-saved colors.",
   "type": "feature",
-  "status": "pending",
+  "status": "done",
   "priority": 5,
   "labels": [
     "quick-win",
@@ -22,10 +22,19 @@
       "body": "### Agent-Ready Spec\n\n- **Storage** (parent @MDBB-012; shares swatch surfaces with @MDBB-013):\n  - Persist user-saved colors in `session.json` under `preferences.savedColors` (`Array<{ hex: string, name?: string }>`, validated/normalized in `src/colors.js` and `src/documents.js`), capped to a single row of up to **12 slots**.\n- **Saving & Removal**:\n  - In `#color-dialog` (`src/color-picker.js`), add a `Save Swatch` action with an optional custom name field (defaults to the normalized hex when omitted). Deduplicate by hex (updating name if already saved).\n  - Remove a saved swatch via right-click (`src/popup-menu.js` `Remove Saved Color`) or a hover `×` control.\n- **Display & Search**:\n  - Render the saved-colors row under the built-in palette in **all three** swatch surfaces (Bubble Bar color menu, top toolbar Color dropdown, and `#color-dialog`); keep the row compact/hidden when empty.\n  - Hover tooltips (`data-tooltip`) show the custom name (or hex when unnamed).\n  - Include saved colors in @MDBB-012's `Ctrl+/` inline menu (searchable by custom name or hex, with color dot).\n- **Effort (`s`)**: Preference schema + shared saved-row UI across the 3 swatch surfaces + removal/persistence tests.",
       "created_at": "2026-12-11T17:04:54Z",
       "updated_at": "2026-12-11T17:04:54Z"
+    },
+    {
+      "id": "28abba6d-9c01-416e-adee-e8c3681c141c",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Added `normalizeSavedColors`/`upsertSavedColor`/`removeSavedColor` (`MAX_SAVED_COLORS = 12`) in `src/colors.js` + `src/documents.js` snapshot/restore persistence, top-layer `<dialog>` context menu/tooltip hosting in `src/popup-menu.js` and `src/icons.js`, and shared saved swatch UI in `src/color-swatches.js`, `src/color-picker.js`, `src/bubble-menu.js`, and `src/main.js`. Verified with unit and Playwright persistence/cap/removal tests (261/261 & 196/196).",
+      "created_at": "2026-12-12T02:18:43Z",
+      "updated_at": "2026-12-12T02:18:43Z"
     }
   ],
   "effort": "s",
+  "changelog_entry": "Added up to 12 persisted user-saved color swatches (`preferences.savedColors`) with optional custom names, hover `×` and right-click `Remove Saved Color`, shared across the toolbar color dropdown, Bubble Bar, `#color-dialog`, and `Ctrl+/` search.",
   "created_at": "2026-11-29T02:01:21Z",
-  "updated_at": "2026-12-11T17:04:54Z",
-  "closed_at": null
+  "updated_at": "2026-12-12T02:18:43Z",
+  "closed_at": "2026-12-12T02:18:43Z"
 }

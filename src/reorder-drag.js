@@ -3,6 +3,7 @@ export function installReorderDrag(host, selector, locate, drop, options = {}) {
   const axis = options.axis === 'x' ? 'x' : 'y';
   const sameGroup = typeof options.sameGroup === 'function' ? options.sameGroup : null;
   const isChildRow = typeof options.isChildRow === 'function' ? options.isChildRow : null;
+  const onDragEnd = typeof options.onDragEnd === 'function' ? options.onDragEnd : null;
   let gesture = null;
   let indicator = null;
   let skipClick = false;
@@ -22,9 +23,16 @@ export function installReorderDrag(host, selector, locate, drop, options = {}) {
   }
 
   function cancel() {
+    const wasDragging = Boolean(gesture?.dragging);
+    if (gesture) {
+      try {
+        if (gesture.row?.hasPointerCapture?.(gesture.id)) gesture.row.releasePointerCapture(gesture.id);
+      } catch { /* Synthetic pointers may not hold native capture. */ }
+    }
     clearIndicator();
     clearDisplacement();
     gesture = null;
+    if (wasDragging) onDragEnd?.();
   }
 
   function createSnapshot(source) {
@@ -81,6 +89,7 @@ export function installReorderDrag(host, selector, locate, drop, options = {}) {
 
   function startDragging() {
     gesture.dragging = true;
+    try { gesture.row.setPointerCapture?.(gesture.id); } catch { /* Synthetic pointers may not be capturable. */ }
     Object.assign(gesture, createSnapshot(gesture.row));
     gesture.ghost = buildGhost(gesture.row, gesture.sourceRect);
     host.classList.add('reorder-dragging');
@@ -222,7 +231,7 @@ export function installReorderDrag(host, selector, locate, drop, options = {}) {
     if (skipClick) { skipClick = false; event.preventDefault(); event.stopImmediatePropagation(); }
   }, true);
 
-  document.addEventListener('pointercancel', cancel);
+  document.addEventListener('pointercancel', event => { if (gesture && event.pointerId === gesture.id) cancel(); });
   document.addEventListener('keydown', event => { if (event.key === 'Escape' && gesture) { skipClick = gesture.dragging; cancel(); } });
   window.addEventListener('blur', cancel);
 }

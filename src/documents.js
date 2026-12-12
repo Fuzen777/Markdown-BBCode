@@ -100,7 +100,11 @@ export class DocumentStore {
   snapshot() {
     return {
       version: 2,
-      preferences: { ...this.preferences, dismissedPrompts: { ...this.preferences.dismissedPrompts } },
+      preferences: {
+        ...this.preferences,
+        savedColors: (this.preferences.savedColors || []).map(entry => ({ ...entry })),
+        dismissedPrompts: { ...this.preferences.dismissedPrompts },
+      },
       viewportWidth: this.viewportWidth,
       bbcodeTarget: this.bbcodeTarget,
       outlineMode: this.outlineMode,
@@ -230,17 +234,20 @@ export class DocumentStore {
   async checkExternal(documentRecord) {
     if (!documentRecord?.path) return { status: 'unchanged' };
     let outcome = { status: 'unchanged' };
+    let changed = false;
     await this.enqueue(documentRecord, async () => {
       if (documentRecord.error && documentRecord.error.kind !== 'missing') { outcome = { status: 'error' }; return; }
       try {
         const snapshot = await this.backend.readFile(documentRecord.path);
         if (snapshot.revision === documentRecord.revision) {
+          if (documentRecord.error !== null) changed = true;
           documentRecord.error = null;
           return;
         }
         const base = documentRecord.savedContent ?? '';
         const local = documentRecord.content;
         if (snapshot.content === local) {
+          changed = true;
           documentRecord.revision = snapshot.revision;
           documentRecord.savedContent = snapshot.content;
           documentRecord.error = null;
@@ -258,17 +265,20 @@ export class DocumentStore {
             documentRecord.lastSync = { kind: merge.kind, base, local, disk: snapshot.content, merged: merge.merged, stats: merge.stats };
           }
           outcome = { status: 'merged', kind: merge.kind, changedLocal, needsWrite };
+          changed = true;
           this.onExternalSync(documentRecord, outcome);
         } else {
           documentRecord.error = { kind: 'conflict', message: 'The Markdown file changed outside the editor with conflicting edits. Review diff to resolve.' };
           outcome = { status: 'conflict' };
+          changed = true;
         }
       } catch (error) {
+        if (documentRecord.error !== error && documentRecord.error?.message !== error?.message) changed = true;
         documentRecord.error = error;
         outcome = { status: 'error', error };
       }
     });
-    this.onChange();
+    if (changed) this.onChange();
     return outcome;
   }
 }

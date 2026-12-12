@@ -245,6 +245,7 @@ test('color formatting restores the active Hybrid selection after the picker', a
   for (let index = 0; index < 7; index++) await activeBlock(page).press('ArrowRight');
   for (let index = 0; index < 7; index++) await activeBlock(page).press('Shift+ArrowRight');
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
+  await page.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
   await page.getByLabel('Hex', { exact: true }).fill('f00');
   await page.getByRole('button', { name: 'Apply Color', exact: true }).click();
   expect(await savedSource(page)).toBe('Before <span style="color: #ff0000">ColorMe</span> After\n\nOther paragraph');
@@ -1004,4 +1005,31 @@ test('MDBB-006 & MDBB-024: Hybrid excludes links/code/HTML from spellcheck and s
 
   await page.keyboard.press('Escape');
   await expect(page.locator('.multi-block-bar')).toBeHidden();
+});
+
+test('MDBB-012: Ctrl+/ opens inline command menu when text is selected in Hybrid and keeps Turn Into on collapsed carets', async ({ page }) => {
+  await openDocument(page, 'Hybrid Sample Text\n\nSecond Block');
+  await activateBlock(page, 1);
+  await activeBlock(page).press('Control+Home');
+  for (let i = 0; i < 6; i++) await activeBlock(page).press('Shift+ArrowRight');
+
+  await expect(page.locator('.bubble-menu')).toBeVisible();
+  await activeBlock(page).press('Control+/');
+  const inlineMenu = page.locator('.hybrid-inline-menu');
+  await expect(inlineMenu).toBeVisible();
+  await expect(inlineMenu).toHaveAttribute('aria-label', 'Format Selection');
+  await expect(page.locator('.bubble-menu')).toBeHidden();
+
+  await inlineMenu.locator('.block-menu-filter').fill('Red');
+  await inlineMenu.locator('.block-menu-filter').press('Enter');
+  expect(await savedSource(page)).toBe('<span style="color: #dc4c4c">Hybrid</span> Sample Text\n\nSecond Block');
+
+  // Collapsed caret falls back to block Turn Into.
+  await activateBlock(page, 2);
+  await activeBlock(page).press('Control+Home');
+  await activeBlock(page).press('Control+/');
+  await expect(page.locator('.hybrid-turn-standalone')).toBeVisible();
+  await expect(page.locator('.hybrid-inline-menu')).toHaveCount(0);
+  await expect(page.locator('.hybrid-turn-standalone').getByRole('menuitem', { name: 'Heading 2', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
 });

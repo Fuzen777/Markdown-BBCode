@@ -188,10 +188,14 @@ export class MarkdownEditor {
           path: this.path,
           scroller: this.hybridElement,
           onAddProperties: () => this.showProperties({ add: true }),
+          onInlineCommand: (command, value) => this.onBubbleCommand(command, value),
+          onHideBubbleMenu: () => this.bubbleMenu?.hide(),
           getLigaturesMode: () => this.ligaturesMode,
         });
         this.bubbleMenu = new BubbleMenu(this.hybridView.createBubbleAdapter(), this.hybridElement, (command, value) => this.onBubbleCommand(command, value), {
           getFormatFilter: () => this.overlayCallbacks.getFormatFilter?.() ?? null,
+          getSavedColors: () => this.overlayCallbacks.getSavedColors?.() ?? [],
+          onRemoveSavedColor: color => this.overlayCallbacks.onRemoveSavedColor?.(color),
         });
       } catch (error) { warning = this.fallBackToSource(error, 'hybrid', source); }
     }
@@ -252,12 +256,17 @@ export class MarkdownEditor {
           onInsertImage: () => this.overlayCallbacks.onInsertImage?.(),
           onAddProperties: () => this.showProperties({ add: true }),
           onStylePresets: request => this.overlayCallbacks.onStylePresets?.(request),
+          onInlineCommand: (command, value) => this.onBubbleCommand(command, value),
+          onHideBubbleMenu: () => this.bubbleMenu?.hide(),
+          getSavedColors: () => this.overlayCallbacks.getSavedColors?.() ?? [],
           getFormatFilter: () => this.overlayCallbacks.getFormatFilter?.() ?? null,
         });
         this.tableControls = new TableEdgeControls(this.editor, this.visualElement);
         this.inlineOverlays = new InlineOverlays(this.editor, this.visualElement, this.overlayCallbacks);
         this.bubbleMenu = new BubbleMenu(this.editor, this.visualElement, (command, value) => this.onBubbleCommand(command, value), {
           getFormatFilter: () => this.overlayCallbacks.getFormatFilter?.() ?? null,
+          getSavedColors: () => this.overlayCallbacks.getSavedColors?.() ?? [],
+          onRemoveSavedColor: color => this.overlayCallbacks.onRemoveSavedColor?.(color),
         });
       } catch (error) { warning = this.fallBackToSource(error, 'visual', source); }
     }

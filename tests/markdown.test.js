@@ -1111,3 +1111,31 @@ test('Visual schema marks links, wikilinks, inline code, code blocks, and raw in
   assert.equal(codeBlock[1].spellcheck, 'false');
   assert.equal(codeBlock[2][1].spellcheck, 'false');
 });
+
+test('MDBB-017: empty nested list items round-trip without inserting literal &nbsp; text while preserving escaped \\&nbsp;', () => {
+  const cases = [
+    '- Parent\n  - Child 1\n  - ',
+    '- Parent\n  - Child 1\n  -',
+    '- Parent\n  - &nbsp;\n  - Child 2',
+    '- Parent\n  1. Child 1\n  2. &nbsp;',
+    '- A\n  - B\n    - C\n    - ',
+  ];
+  for (const sample of cases) {
+    const parsed = parseMarkdown(sample);
+    assert.ok(!JSON.stringify(parsed).includes('&nbsp;'), `unexpected &nbsp; text in AST for ${JSON.stringify(sample)}`);
+    const serialized = serializeMarkdown(parsed);
+    const reparsed = parseMarkdown(serialized);
+    assert.deepEqual(reparsed, parsed, `round-trip mismatch for ${JSON.stringify(sample)} -> ${JSON.stringify(serialized)}`);
+  }
+
+  // Serializing an empty second nested bullet omits &nbsp;.
+  const nestedSecondEmpty = parseMarkdown('- Parent\n  - Child 1\n  - ');
+  assert.equal(serializeMarkdown(nestedSecondEmpty), '- Parent\n  - Child 1\n  - ');
+
+  // Explicitly escaped or HTML-entity &nbsp; in a list stays literal text.
+  for (const literalSample of ['- Parent\n  - \\&nbsp;', '- Parent\n  - &amp;nbsp;']) {
+    const doc = parseMarkdown(literalSample);
+    const childParagraph = doc.content[0].content[0].content[1].content[0].content[0];
+    assert.equal(childParagraph.content[0].text, '&nbsp;');
+  }
+});

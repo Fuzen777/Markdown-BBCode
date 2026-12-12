@@ -11,6 +11,7 @@ import { calloutExpandPluginKey, STANDARD_CALLOUT_TYPES } from './callout.js';
 import { toggleExpandPluginKey } from './toggle-details.js';
 import { insertHtmlComment, isHtmlNodeType, openHtmlNodeEditor } from './html-block.js';
 import { isFormatFeatureVisible } from './format-capabilities.js';
+import { buildInlineCommands } from './inline-commands.js';
 
 export const preserveBlockSelectionMeta = 'preserveBlockSelection';
 // Blocks Turn Into leaves alone: a divider, and raw HTML or comments (edited as source instead).
@@ -835,7 +836,7 @@ export class BlockControls {
       className: 'block-multi-selected',
     }));
     const unit = this.currentUnit();
-    const menuOpen = !this.menu.hidden && this.menuMode !== 'slash';
+    const menuOpen = !this.menu.hidden && this.menuMode !== 'slash' && this.menuMode !== 'inline';
     const hoveringControls = this.controls.matches(':hover') || this.controls.contains(document.activeElement);
     if (unit && (menuOpen || this.dragState?.active || hoveringControls)) {
       ranges.push({ from: unit.position, to: unit.position + unit.node.nodeSize, className: 'block-menu-target' });
@@ -1314,14 +1315,133 @@ export class BlockControls {
     if (this.highlightedIndex >= visible.length) this.highlightedIndex = 0;
     for (const button of this.menu.querySelectorAll('button')) button.classList.remove('selected');
     visible.forEach((button, index) => button.classList.toggle('selected', index === this.highlightedIndex));
+    visible[this.highlightedIndex]?.scrollIntoView?.({ block: 'nearest' });
+  }
+
+  openInlineMenu() {
+    if (!this.editor.isEditable) return false;
+    this.callbacks.onHideBubbleMenu?.();
+    this.closeCalloutSubmenu();
+    const { from: selFrom, to: selTo } = this.editor.state.selection;
+    this.menuMode = 'inline';
+    this.menuSlash = false;
+    this.menuInsert = false;
+    this.menuOpenedFromHandle = false;
+    this.menu.hidden = false;
+    this.menu.setAttribute('aria-label', 'Format Selection');
+    this.menu.replaceChildren();
+    this.calloutTrigger = null;
+    this.calloutCaret = null;
+    this.calloutSubmenuAction = null;
+
+    const filterInput = document.createElement('input');
+    filterInput.type = 'search';
+    filterInput.className = 'block-menu-filter';
+    filterInput.placeholder = 'Filter formatting…';
+    filterInput.setAttribute('aria-label', 'Filter Formatting');
+    filterInput.spellcheck = false;
+    this.menu.append(filterInput);
+
+    const groups = buildInlineCommands({
+      format: this.callbacks.getFormatFilter?.() ?? null,
+      savedColors: this.callbacks.getSavedColors?.() ?? [],
+    });
+    const sections = [];
+
+    for (const group of groups) {
+      const title = document.createElement('div');
+      title.className = 'block-menu-title';
+      title.textContent = group.section;
+      this.menu.append(title);
+      const sectionButtons = [];
+
+      for (const item of group.items) {
+        const button = this.button(item.label, item.label, 'block-menu-item');
+        button.setAttribute('role', 'menuitem');
+        if (item.icon) {
+          setMenuItemLabel(button, item.icon, item.label);
+        } else if (item.swatch) {
+          button.classList.add('block-type-item');
+          const dot = document.createElement('span');
+          dot.className = 'inline-color-dot';
+          dot.style.backgroundColor = item.swatch;
+          button.replaceChildren(dot, document.createTextNode(item.label));
+        } else if (item.fontFamily) {
+          button.style.fontFamily = item.fontFamily;
+        }
+        button.dataset.filterText = [item.label, ...(item.aliases || [])].join(' ').toLowerCase();
+        button.onclick = () => {
+          const savedScrollTop = this.host.scrollTop;
+          this.closeMenu();
+          this.editor.view.focus({ preventScroll: true });
+          const currentSel = this.editor.state.selection;
+          if (currentSel.from !== selFrom || currentSel.to !== selTo) {
+            this.editor.view.dispatch(
+              this.editor.state.tr.setSelection(TextSelection.create(this.editor.state.doc, selFrom, selTo)),
+            );
+          }
+          this.callbacks.onInlineCommand?.(item.command, item.value);
+          this.host.scrollTop = savedScrollTop;
+        };
+        this.menu.append(button);
+        sectionButtons.push(button);
+      }
+
+      sections.push({ title, buttons: sectionButtons });
+    }
+
+    const empty = document.createElement('div');
+    empty.className = 'block-menu-empty';
+    empty.textContent = 'No Matching Commands';
+    empty.hidden = true;
+    this.menu.append(empty);
+
+    const applyFilter = rawNeedle => {
+      const needle = rawNeedle.trim().toLowerCase();
+      let anyVisible = false;
+      for (const section of sections) {
+        let sectionVisible = false;
+        for (const button of section.buttons) {
+          const match = !needle || button.dataset.filterText.includes(needle);
+          button.hidden = !match;
+          if (match) {
+            sectionVisible = true;
+            anyVisible = true;
+          }
+        }
+        section.title.hidden = !sectionVisible;
+      }
+      empty.hidden = anyVisible;
+      this.highlightedIndex = 0;
+      this.highlightMenu();
+    };
+    filterInput.oninput = () => applyFilter(filterInput.value);
+    applyFilter('');
+
+    const coordinates = this.editor.view.coordsAtPos(selFrom);
+    const menuWidth = this.menu.offsetWidth || 230;
+    const menuHeight = this.menu.offsetHeight || 260;
+    const fitsBelow = coordinates.bottom + 4 + menuHeight <= window.innerHeight - 8;
+    const top = fitsBelow ? coordinates.bottom + 4 : Math.max(8, coordinates.top - menuHeight - 4);
+    this.menu.style.left = `${Math.max(8, Math.min(coordinates.left, window.innerWidth - menuWidth - 8))}px`;
+    this.menu.style.top = `${Math.round(top)}px`;
+    this.syncHighlight();
+    filterInput.focus({ preventScroll: true });
+    return true;
   }
 
   openTurnIntoMenu() {
     if (!this.editor.isEditable || !this.units.length) return false;
-    if (!this.menu.hidden && this.menuMode === 'actions') {
+    if (!this.menu.hidden && (this.menuMode === 'actions' || this.menuMode === 'inline')) {
       this.closeMenu();
       this.editor.view.focus();
       return true;
+    }
+    if (!this.selectedIndices.size) {
+      const selection = this.editor.state.selection;
+      if (!selection.empty && selection.$from.parent.type.name !== 'codeBlock' && selection.$to.parent.type.name !== 'codeBlock') {
+        return this.openInlineMenu();
+      }
     }
     const unitIdx = this.selectedIndices.size
       ? (this.selectionCursor ?? [...this.selectedIndices].sort((a, b) => a - b)[0])
@@ -1413,12 +1533,15 @@ export class BlockControls {
       }
       const selectFromHandle = this.menuOpenedFromHandle;
       const targetIndex = this.activeIndex;
+      const wasInline = this.menuMode === 'inline';
       this.slashDismissed = this.menuMode === 'slash' ? this.currentSlashText() : null;
       this.closeMenu();
       if (selectFromHandle) {
         if (targetIndex >= 0 && targetIndex < this.units.length) this.selectBlock(targetIndex);
+      } else if (wasInline) {
+        this.editor.view.focus();
       } else if (!this.selectedIndices.size) {
-        this.editor.commands.focus();
+        this.editor.view.focus();
       }
       return;
     }
@@ -1519,6 +1642,7 @@ export class BlockControls {
       document.activeElement.blur();
     }
     this.menu.hidden = true;
+    this.menu.setAttribute('aria-label', 'Block Actions');
     this.menuOpenedFromHandle = false;
     this.calloutTrigger = null;
     this.calloutCaret = null;

@@ -5,7 +5,7 @@
   "title": "Fix Enter inserting a literal &nbsp; block in lists",
   "description": "In a list, enter sometimes creates a new block with \"&amp;nbsp;\" as its text. Couldn’t isolate a cause, but it’s only happening since recently.",
   "type": "bug",
-  "status": "pending",
+  "status": "done",
   "priority": 5,
   "labels": [
     "quick-win",
@@ -22,10 +22,19 @@
       "body": "### Agent-Ready Spec\n\n- **Root Cause**: Upstream `@tiptap/extension-list` `ListItem.renderMarkdown` emits `&nbsp;` for empty nested bullet items (`ctx.level > 1`), while `ListItem.parseMarkdown` passes tight-list text straight to `helpers.parseInline` without stripping `&nbsp;` (unlike `Paragraph.parseMarkdown`). Pressing `Enter` in a nested list with trailing whitespace triggers `autoFixMD009` (`cleanDepartedBlocks` in `src/main.js:760-803`), which serializes (`  - &nbsp;`) and runs `planVisualPatch` → immediately patching the new empty nested bullet into literal `\"&nbsp;\"` (also triggered on mode/tab switch).\n- **Fix**: Extend `listItem` in `EditorStarterKit` (`src/markdown.js`) so tight `ListItem.parseMarkdown` strips standalone `&nbsp;` / `\\u00A0` back to an empty paragraph, and refine `ListItem.renderMarkdown` so `&nbsp;` is only emitted when genuinely required to avoid a setext H2 underline (and never surfaces as literal `\"&nbsp;\"` in Visual or Hybrid).\n- **Effort (`s`)**: Targeted `listItem` extension override in `src/markdown.js` + unit/Playwright tests covering nested bullet `Enter`, MD009 auto-cleanup, and mode switches.",
       "created_at": "2026-12-11T17:06:56Z",
       "updated_at": "2026-12-11T17:06:56Z"
+    },
+    {
+      "id": "368580a8-3c4d-49d3-a6e6-9337fa99618b",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Extended `listItem` in `EditorStarterKit` (`src/markdown.js`) so tight `parseMarkdown` strips standalone unescaped `&nbsp;` / `\\u00A0` back to empty paragraphs (while preserving `\\&nbsp;`/`&amp;nbsp;`) and `renderMarkdown` omits `&nbsp;` on non-first empty nested bullets. Verified with unit round-trip tests and Visual MD009 + mode-switch Playwright tests (261/261 & 196/196).",
+      "created_at": "2026-12-12T02:18:43Z",
+      "updated_at": "2026-12-12T02:18:43Z"
     }
   ],
   "effort": "s",
+  "changelog_entry": "Fixed pressing `Enter` in nested lists inserting literal `\"&nbsp;\"` text across trailing-space cleanup and mode switches.",
   "created_at": "2026-11-29T02:01:26Z",
-  "updated_at": "2026-12-11T17:06:56Z",
-  "closed_at": null
+  "updated_at": "2026-12-12T02:18:43Z",
+  "closed_at": "2026-12-12T02:18:43Z"
 }

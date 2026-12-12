@@ -9,6 +9,8 @@ import { documentToBBCodeWithWarnings, hasDocumentContent, readDocumentSource, r
 import { readExplicitBBCodeFormat, isFormatFeatureVisible, syncToolbarDividers } from './format-capabilities.js';
 import { importBBCode } from './bbcode-import.js';
 import { ColorPicker } from './color-picker.js';
+import { renderColorSwatches } from './color-swatches.js';
+import { upsertSavedColor, removeSavedColor } from './colors.js';
 import { FindReplaceController } from './find-replace.js';
 import { TableGridPicker } from './table-controls.js';
 import { DocumentOutline, extractOutlineHeadings, jumpToOutlineHeading } from './outline.js';
@@ -374,7 +376,12 @@ function renderFormatCapabilities(state) {
       button.hidden = !isFormatFeatureVisible(effectiveFormat, button.dataset.format);
     }
     const colorControl = elements['apply-color']?.closest('.color-control');
-    if (colorControl) colorControl.hidden = !isFormatFeatureVisible(effectiveFormat, 'color');
+    const colorVisible = isFormatFeatureVisible(effectiveFormat, 'color');
+    if (colorControl) colorControl.hidden = !colorVisible;
+    if (!colorVisible && elements['toolbar-color-menu']) {
+      elements['toolbar-color-menu'].hidden = true;
+      elements['choose-color']?.setAttribute('aria-expanded', 'false');
+    }
     if (elements['font-menu']) elements['font-menu'].hidden = !isFormatFeatureVisible(effectiveFormat, 'font');
     if (elements.heading) {
       const currentHeading = state?.heading || '0';
@@ -497,50 +504,57 @@ async function reorderTab(source, target, after) {
   await persist();
 }
 
+let pendingTabRender = false;
+
 function render() {
   if (!editor) return;
   const activeDocument = store.active;
   const tabCloseMode = normalizeTabCloseButton(store.preferences.tabCloseButton);
   elements.tabs.dataset.tabClose = tabCloseMode;
-  elements.tabs.replaceChildren();
-  for (const documentRecord of visibleTabs()) {
-    const tabGroup = document.createElement('div');
-    tabGroup.className = 'tab-group';
-    tabGroup.dataset.tabId = documentRecord.id;
-    tabGroup.dataset.pinned = String(Boolean(documentRecord.pinned));
-    tabGroup.classList.toggle('active', documentRecord.id === store.activeId);
-    tabGroup.onmousedown = event => { if (event.button === 1) event.preventDefault(); };
-    tabGroup.onauxclick = event => {
-      if (event.button !== 1) return;
-      event.preventDefault();
-      if (!documentRecord.pinned) void runAction(() => closeTab(documentRecord));
-    };
-    tabGroup.oncontextmenu = event => {
-      event.preventDefault();
-      openPopupMenu(event.clientX, event.clientY, tabMenuItems(documentRecord), { className: 'tab-context-menu' });
-    };
-    const tab = document.createElement('button');
-    tab.className = 'tab';
-    tab.role = 'tab';
-    tab.setAttribute('aria-selected', String(documentRecord.id === store.activeId));
-    const changed = documentRecord.content !== documentRecord.savedContent;
-    tab.textContent = `${documentName(documentRecord)}${documentRecord.error ? ' !' : changed ? ' •' : ''}`;
-    if (documentRecord.pinned) {
-      tab.prepend(createIcon('push_pin'));
-      tab.setAttribute('aria-label', `Pinned: ${tab.textContent}`);
+  if (elements.tabs.classList.contains('reorder-dragging')) {
+    pendingTabRender = true;
+  } else {
+    pendingTabRender = false;
+    elements.tabs.replaceChildren();
+    for (const documentRecord of visibleTabs()) {
+      const tabGroup = document.createElement('div');
+      tabGroup.className = 'tab-group';
+      tabGroup.dataset.tabId = documentRecord.id;
+      tabGroup.dataset.pinned = String(Boolean(documentRecord.pinned));
+      tabGroup.classList.toggle('active', documentRecord.id === store.activeId);
+      tabGroup.onmousedown = event => { if (event.button === 1) event.preventDefault(); };
+      tabGroup.onauxclick = event => {
+        if (event.button !== 1) return;
+        event.preventDefault();
+        if (!documentRecord.pinned) void runAction(() => closeTab(documentRecord));
+      };
+      tabGroup.oncontextmenu = event => {
+        event.preventDefault();
+        openPopupMenu(event.clientX, event.clientY, tabMenuItems(documentRecord), { className: 'tab-context-menu' });
+      };
+      const tab = document.createElement('button');
+      tab.className = 'tab';
+      tab.role = 'tab';
+      tab.setAttribute('aria-selected', String(documentRecord.id === store.activeId));
+      const changed = documentRecord.content !== documentRecord.savedContent;
+      tab.textContent = `${documentName(documentRecord)}${documentRecord.error ? ' !' : changed ? ' •' : ''}`;
+      if (documentRecord.pinned) {
+        tab.prepend(createIcon('push_pin'));
+        tab.setAttribute('aria-label', `Pinned: ${tab.textContent}`);
+      }
+      tab.title = documentRecord.path || 'Recoverable Draft';
+      tab.onclick = () => runAction(() => activate(documentRecord.id));
+      tabGroup.append(tab);
+      if (!documentRecord.pinned && tabCloseMode !== 'off') {
+        const closeButton = document.createElement('button');
+        closeButton.className = 'close-tab';
+        setButtonIcon(closeButton, 'close', `Close ${documentName(documentRecord)}`);
+        closeButton.setAttribute('aria-label', `Close ${documentName(documentRecord)}`);
+        closeButton.onclick = () => runAction(() => closeTab(documentRecord));
+        tabGroup.append(closeButton);
+      }
+      elements.tabs.append(tabGroup);
     }
-    tab.title = documentRecord.path || 'Recoverable Draft';
-    tab.onclick = () => runAction(() => activate(documentRecord.id));
-    tabGroup.append(tab);
-    if (!documentRecord.pinned && tabCloseMode !== 'off') {
-      const closeButton = document.createElement('button');
-      closeButton.className = 'close-tab';
-      setButtonIcon(closeButton, 'close', `Close ${documentName(documentRecord)}`);
-      closeButton.setAttribute('aria-label', `Close ${documentName(documentRecord)}`);
-      closeButton.onclick = () => runAction(() => closeTab(documentRecord));
-      tabGroup.append(closeButton);
-    }
-    elements.tabs.append(tabGroup);
   }
   const draftCount = hiddenDrafts(store.documents).length;
   elements.drafts.hidden = draftCount === 0;
@@ -2189,6 +2203,22 @@ async function applyColor(color) {
   renderFormatting();
 }
 
+async function saveColorSwatch(color, name = '') {
+  const result = upsertSavedColor(store.preferences.savedColors, color, name);
+  if (result.status === 'added' || result.status === 'updated') {
+    store.preferences.savedColors = result.colors;
+    await persist();
+  }
+  return result;
+}
+
+async function removeColorSwatch(color) {
+  const next = removeSavedColor(store.preferences.savedColors, color);
+  store.preferences.savedColors = next;
+  await persist();
+  return next;
+}
+
 async function openImageDialog(editTarget = null) {
   capture();
   const bookmark = editTarget ? null : editor.selectionBookmark();
@@ -2294,10 +2324,14 @@ async function initialize() {
       if (command === 'setColor') return runAction(() => applyColor(value));
       if (command === 'chooseColor') return runAction(chooseAndApplyColor);
       if (command === 'clearColor') return runAction(() => formatDocument('clearColor'));
+      if (command === 'font') return runAction(() => formatDocument('font', value));
+      if (command === 'clearFont') return runAction(() => formatDocument('clearFont'));
       if (command === 'turnInto') return runAction(() => formatDocument('turnInto', value));
-      return runAction(() => formatDocument(command));
+      return runAction(() => formatDocument(command, value));
     },
     {
+      getSavedColors: () => store.preferences.savedColors || [],
+      onRemoveSavedColor: color => runAction(() => removeColorSwatch(color)),
       onOpenUrl: href => runAction(async () => {
         if (/^(?:https?:\/\/|mailto:)/i.test(href || '')) await invoke('open_external_url', { url: href });
         else await openLinkedTarget(href, { isWiki: false });
@@ -2422,6 +2456,7 @@ async function initialize() {
     }, {
       axis: 'x',
       sameGroup: (source, row) => source.dataset.pinned === row.dataset.pinned,
+      onDragEnd: () => { if (pendingTabRender) { pendingTabRender = false; render(); } },
     });
   installContextMenuGuard(document);
   elements['find-toggle'].onclick = () => findReplace.isOpen() ? findReplace.close() : findReplace.open(false, selectedSearchText());
@@ -2535,11 +2570,95 @@ async function initialize() {
     button.onclick = () => { tablePicker.close(); return runAction(() => formatDocument(button.dataset.tableAction)); };
   }
   elements.heading.onchange = () => runAction(() => formatDocument('heading', elements.heading.value));
-  colorPicker = new ColorPicker(elements, mode => { store.preferences.colorMode = mode; void persist().catch(() => {}); });
+  colorPicker = new ColorPicker(
+    elements,
+    mode => { store.preferences.colorMode = mode; void persist().catch(() => {}); },
+    {
+      onSaveColor: (color, name) => saveColorSwatch(color, name),
+      onRemoveSavedColor: color => removeColorSwatch(color),
+    },
+  );
   for (const id of ['apply-color', 'choose-color']) elements[id].onmousedown = event => event.preventDefault();
   elements['apply-color'].onclick = () => runAction(() => applyColor(store.preferences.lastColor));
+  const toolbarColorMenu = elements['toolbar-color-menu'];
+  let toolbarColorBookmark = null;
+  const closeToolbarColorMenu = () => {
+    if (!toolbarColorMenu || toolbarColorMenu.hidden) return;
+    toolbarColorMenu.hidden = true;
+    elements['choose-color']?.setAttribute('aria-expanded', 'false');
+    toolbarColorBookmark = null;
+  };
+  const renderToolbarColorMenu = () => {
+    if (!toolbarColorMenu) return;
+    toolbarColorMenu.replaceChildren();
+    const swatchHost = document.createElement('div');
+    swatchHost.className = 'color-swatches-host';
+    renderColorSwatches(swatchHost, {
+      savedColors: store.preferences.savedColors || [],
+      preserveFocus: true,
+      onSelect: hex => {
+        const savedBookmark = toolbarColorBookmark;
+        closeToolbarColorMenu();
+        void runAction(async () => {
+          if (savedBookmark) editor.restoreSelection(savedBookmark);
+          await applyColor(hex);
+        });
+      },
+      onRemoveSaved: hex => void runAction(async () => {
+        await removeColorSwatch(hex);
+        if (!toolbarColorMenu.hidden) renderToolbarColorMenu();
+      }),
+    });
+    const divider = document.createElement('hr');
+    divider.className = 'block-menu-divider';
+    divider.setAttribute('role', 'separator');
+    const chooseItem = document.createElement('button');
+    chooseItem.type = 'button';
+    chooseItem.className = 'block-menu-item block-type-item';
+    chooseItem.setAttribute('role', 'menuitem');
+    chooseItem.append(createIcon('format_color_text'), document.createTextNode('Choose Color…'));
+    chooseItem.onmousedown = event => event.preventDefault();
+    chooseItem.onclick = () => {
+      const savedBookmark = toolbarColorBookmark;
+      closeToolbarColorMenu();
+      void runAction(async () => {
+        if (savedBookmark) editor.restoreSelection(savedBookmark);
+        await chooseAndApplyColor();
+      });
+    };
+    const clearItem = document.createElement('button');
+    clearItem.type = 'button';
+    clearItem.className = 'block-menu-item block-type-item';
+    clearItem.setAttribute('role', 'menuitem');
+    clearItem.append(createIcon('format_clear'), document.createTextNode('Clear Color'));
+    clearItem.onmousedown = event => event.preventDefault();
+    clearItem.onclick = () => {
+      const savedBookmark = toolbarColorBookmark;
+      closeToolbarColorMenu();
+      void runAction(async () => {
+        if (savedBookmark) editor.restoreSelection(savedBookmark);
+        await formatDocument('clearColor');
+      });
+    };
+    toolbarColorMenu.append(swatchHost, divider, chooseItem, clearItem);
+  };
+  document.addEventListener('pointerdown', event => {
+    if (!toolbarColorMenu || toolbarColorMenu.hidden) return;
+    if (event.target.closest?.('.popup-menu')) return;
+    if (toolbarColorMenu.contains(event.target) || elements['choose-color']?.contains(event.target)) return;
+    closeToolbarColorMenu();
+  }, true);
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && toolbarColorMenu && !toolbarColorMenu.hidden) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeToolbarColorMenu();
+    }
+  }, true);
+  window.addEventListener('resize', closeToolbarColorMenu);
   elements['font-menu'].onmousedown = event => event.preventDefault();
   elements['font-menu'].onclick = () => {
+    closeToolbarColorMenu();
     const bookmark = editor.selectionBookmark();
     const current = editor.formattingState()?.font || null;
     const applyFont = font => runAction(async () => {
@@ -2553,13 +2672,25 @@ async function initialize() {
       ...NEXUS_FONTS.map(font => ({ label: font, fontFamily: font, checked: current === font, action: () => applyFont(font) })),
     ], { className: 'font-menu' });
   };
-  elements['choose-color'].onclick = () => runAction(async () => {
-    capture();
-    const bookmark = editor.selectionBookmark();
-    const color = await colorPicker.open(store.preferences);
-    editor.restoreSelection(bookmark);
-    if (color) await applyColor(color);
-  });
+  elements['choose-color'].onclick = () => {
+    if (!toolbarColorMenu) return runAction(chooseAndApplyColor);
+    if (!toolbarColorMenu.hidden) {
+      closeToolbarColorMenu();
+      return;
+    }
+    toolbarColorBookmark = editor.selectionBookmark();
+    renderToolbarColorMenu();
+    toolbarColorMenu.hidden = false;
+    elements['choose-color'].setAttribute('aria-expanded', 'true');
+    const anchor = (elements['choose-color'].closest('.color-control') || elements['choose-color']).getBoundingClientRect();
+    const menuWidth = toolbarColorMenu.offsetWidth || 200;
+    const menuHeight = toolbarColorMenu.offsetHeight || 180;
+    const left = Math.max(8, Math.min(anchor.left, window.innerWidth - menuWidth - 8));
+    const fitsBelow = anchor.bottom + 4 + menuHeight <= window.innerHeight - 8;
+    const top = fitsBelow ? anchor.bottom + 4 : Math.max(8, anchor.top - menuHeight - 4);
+    toolbarColorMenu.style.left = `${Math.round(left)}px`;
+    toolbarColorMenu.style.top = `${Math.round(top)}px`;
+  };
   if (elements['format-show-all']) {
     elements['format-show-all'].onmousedown = event => event.preventDefault();
     elements['format-show-all'].onclick = () => {

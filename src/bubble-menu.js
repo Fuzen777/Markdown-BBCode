@@ -1,6 +1,7 @@
 // ==> Section 1 - Shared Selection Formatting Toolbar <==
 import { setButtonIcon, setMenuItemLabel, createIcon } from './icons.js';
 import { isFormatFeatureVisible } from './format-capabilities.js';
+import { renderColorSwatches } from './color-swatches.js';
 
 const bubbleItems = [
   { command: 'bold', icon: 'format_bold', ariaLabel: 'Bold Selection', label: 'Bold' },
@@ -28,8 +29,6 @@ const turnIntoItems = [
   ['centerBlock', 'Centered Block'],
   ['rightBlock', 'Right-Aligned Block'],
 ];
-
-const colorSwatches = ['#e6a050', '#d9534f', '#3e9974', '#528ad4', '#9b6bcc', '#d4a017', '#2aa198', '#7a8291'];
 
 function createVisualAdapter(editor) {
   return {
@@ -75,6 +74,8 @@ export class BubbleMenu {
     this.host = host;
     this.onCommand = onCommand;
     this.getFormatFilter = options.getFormatFilter || (() => null);
+    this.getSavedColors = options.getSavedColors || (() => []);
+    this.onRemoveSavedColor = options.onRemoveSavedColor || null;
     this.menu = document.createElement('div');
     this.menu.className = 'bubble-menu';
     this.menu.setAttribute('role', 'toolbar');
@@ -143,21 +144,9 @@ export class BubbleMenu {
     this.colorMenu.setAttribute('aria-label', 'Selection Color Menu');
     this.colorMenu.hidden = true;
 
-    const swatchRow = document.createElement('div');
-    swatchRow.className = 'bubble-swatches';
-    for (const color of colorSwatches) {
-      const swatch = document.createElement('button');
-      swatch.type = 'button';
-      swatch.className = 'bubble-swatch';
-      swatch.style.backgroundColor = color;
-      swatch.title = color;
-      swatch.setAttribute('aria-label', `Color ${color}`);
-      swatch.onclick = () => {
-        this.closeDropdowns();
-        this.onCommand('setColor', color);
-      };
-      swatchRow.append(swatch);
-    }
+    this.swatchHost = document.createElement('div');
+    this.swatchHost.className = 'color-swatches-host';
+    this.renderSwatches();
     const chooseBtn = document.createElement('button');
     chooseBtn.type = 'button';
     chooseBtn.className = 'block-menu-item block-type-item';
@@ -178,7 +167,7 @@ export class BubbleMenu {
       this.closeDropdowns();
       this.onCommand('clearColor');
     };
-    this.colorMenu.append(swatchRow, chooseBtn, clearBtn);
+    this.colorMenu.append(this.swatchHost, chooseBtn, clearBtn);
     this.colorMoreButton.onclick = () => this.toggleDropdown(this.colorMenu, this.colorMoreButton);
     this.colorWrap.append(this.colorMoreButton, this.colorMenu);
     this.menu.append(this.colorWrap);
@@ -187,6 +176,7 @@ export class BubbleMenu {
 
     this.boundUpdate = () => this.update();
     this.boundOutside = event => {
+      if (event.target.closest?.('.popup-menu')) return;
       if (!this.menu.contains(event.target)) this.closeDropdowns();
     };
     this.boundKey = event => {
@@ -213,10 +203,27 @@ export class BubbleMenu {
     this.colorMoreButton.setAttribute('aria-expanded', 'false');
   }
 
+  renderSwatches() {
+    renderColorSwatches(this.swatchHost, {
+      savedColors: this.getSavedColors(),
+      onSelect: hex => {
+        this.closeDropdowns();
+        this.onCommand('setColor', hex);
+      },
+      onRemoveSaved: this.onRemoveSavedColor
+        ? async hex => {
+            await this.onRemoveSavedColor(hex);
+            this.renderSwatches();
+          }
+        : null,
+    });
+  }
+
   toggleDropdown(dropdown, trigger) {
     const opening = dropdown.hidden;
     this.closeDropdowns();
     if (!opening) return;
+    if (dropdown === this.colorMenu) this.renderSwatches();
     dropdown.style.left = '0';
     dropdown.style.right = 'auto';
     dropdown.hidden = false;
@@ -266,7 +273,7 @@ export class BubbleMenu {
   update() {
     if (this.adapter.isDestroyed() || !this.adapter.isEditable() || !this.adapter.hasSelection()) { this.hide(); return; }
     if (!this.adapter.hasFocus() && !this.menu.contains(document.activeElement)) { this.hide(); return; }
-    const openBlockMenu = document.querySelector('.block-menu:not([hidden]), .hybrid-insert-menu, .hybrid-action-menu, .hybrid-slash-menu:not([hidden])');
+    const openBlockMenu = document.querySelector('.block-menu:not([hidden]), .hybrid-insert-menu, .hybrid-action-menu, .hybrid-inline-menu, .hybrid-slash-menu:not([hidden])');
     if (openBlockMenu) { this.hide(); return; }
 
     this.syncCapabilities();

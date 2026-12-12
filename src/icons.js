@@ -28,6 +28,8 @@ const menuIcons = {
   delete: 'delete', add: 'add', divider: 'horizontal_rule', spoiler: 'visibility_off', center: 'format_align_center', right: 'format_align_right',
   image: 'image', toggle: 'arrow_drop_down', wrap: 'info', properties: 'list_alt', comment: 'notes',
   presets: 'format_color_text',
+  bold: 'format_bold', italic: 'format_italic', underline: 'format_underlined', strike: 'format_strikethrough',
+  inlineCode: 'code', link: 'link', clear: 'format_clear', color: 'format_color_text',
 };
 const menuIconAliases = { toggleBlock: 'toggle', bulletList: 'bullet', orderedList: 'numbered', taskList: 'task', blockquote: 'quote', codeBlock: 'code', horizontalRule: 'divider', spoilerBlock: 'spoiler', centerBlock: 'center', rightBlock: 'right', htmlComment: 'comment' };
 
@@ -84,6 +86,8 @@ function installTooltips() {
     claimNativeTitle(button);
     hide();
     current = button;
+    const host = button.closest('dialog[open]') || document.body;
+    if (tooltip.parentElement !== host) host.append(tooltip);
     tooltip.textContent = button.dataset.tooltip;
     tooltip.hidden = false;
     button.setAttribute('aria-describedby', tooltip.id);

@@ -23,6 +23,7 @@ import {
 import { findDetailedMatches, splitMatchRanges, searchSliceClasses } from './find-replace.js';
 import { STANDARD_CALLOUT_TYPES } from './callout.js';
 import { isFormatFeatureVisible } from './format-capabilities.js';
+import { buildInlineCommands } from './inline-commands.js';
 import {
   normalizeLigaturesMode,
   findLigatureMatchesInPlainText,
@@ -2057,9 +2058,132 @@ export class HybridEditor {
     return this.turnIntoItemOrBlock(unit || { kind: 'block', blockIndex: this.activeIndex, type: block?.type }, targetType, true);
   }
 
+  openInlineCommandMenu(selFrom, selTo) {
+    if (this.readonly || !this.code) return false;
+    this.callbacks.onHideBubbleMenu?.();
+    const caretCoords = this.code.coordsAtPos(selFrom);
+    const activeUnitRect = this.host.querySelector('.hybrid-block.active')?.getBoundingClientRect();
+    const anchor = caretCoords || activeUnitRect || { left: 100, top: 100, bottom: 120 };
+
+    this.closeMenus();
+    const menu = document.createElement('div');
+    menu.className = 'block-dropdown-menu hybrid-turn-menu hybrid-inline-menu';
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', 'Format Selection');
+    menu.style.visibility = 'hidden';
+
+    const sectionRecords = [];
+    const filterInput = this.attachMenuFilter(menu, 'Filter Formatting', () => {
+      for (const rec of sectionRecords) {
+        rec.title.hidden = !rec.buttons.some(btn => !btn.hidden);
+      }
+    });
+    filterInput.placeholder = 'Filter formatting…';
+
+    const groups = buildInlineCommands({
+      format: this.callbacks.getFormatFilter?.() ?? null,
+      savedColors: this.callbacks.getSavedColors?.() ?? [],
+    });
+
+    for (const group of groups) {
+      const title = document.createElement('div');
+      title.className = 'block-menu-title';
+      title.textContent = group.section;
+      menu.append(title);
+      const sectionButtons = [];
+
+      for (const item of group.items) {
+        const option = document.createElement('button');
+        option.type = 'button';
+        option.className = 'block-menu-item';
+        option.setAttribute('role', 'menuitem');
+        if (item.icon) {
+          setMenuItemLabel(option, item.icon, item.label);
+        } else if (item.swatch) {
+          option.classList.add('block-type-item');
+          const dot = document.createElement('span');
+          dot.className = 'inline-color-dot';
+          dot.style.backgroundColor = item.swatch;
+          option.replaceChildren(dot, document.createTextNode(item.label));
+        } else if (item.fontFamily) {
+          option.textContent = item.label;
+          option.style.fontFamily = item.fontFamily;
+        } else {
+          option.textContent = item.label;
+        }
+        option.dataset.filterText = [item.label, ...(item.aliases || [])].join(' ').toLowerCase();
+        option.onclick = () => {
+          const savedScrollTop = this.scroller.scrollTop;
+          this.closeMenus();
+          this.code?.focus();
+          if (this.code) {
+            const current = this.code.state.selection.main;
+            if (current.from !== selFrom || current.to !== selTo) {
+              this.code.dispatch({ selection: { anchor: selFrom, head: selTo } });
+            }
+          }
+          this.callbacks.onInlineCommand?.(item.command, item.value);
+          this.scroller.scrollTop = savedScrollTop;
+        };
+        menu.append(option);
+        sectionButtons.push(option);
+      }
+
+      sectionRecords.push({ title, buttons: sectionButtons });
+    }
+
+    const originalOnInput = filterInput.oninput;
+    filterInput.oninput = () => {
+      originalOnInput?.();
+      const emptyEl = menu.querySelector('.block-menu-empty');
+      if (emptyEl) emptyEl.textContent = 'No Matching Commands';
+    };
+
+    menu.onkeydown = event => {
+      const buttons = [...menu.querySelectorAll('button:not(:disabled)')].filter(btn => !btn.hidden);
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        this.closeMenus();
+        this.code?.focus();
+      } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && buttons.length) {
+        event.preventDefault();
+        event.stopPropagation();
+        const nextIdx = this.highlightedMenuIndex(menu) + (event.key === 'ArrowDown' ? 1 : -1);
+        this.setMenuHighlight(menu, nextIdx);
+      }
+    };
+    menu.onfocusout = event => {
+      if (event.relatedTarget && !menu.contains(event.relatedTarget)) this.closeMenus();
+    };
+    const onOutside = event => {
+      if (!menu.contains(event.target)) this.closeMenus();
+    };
+    const timer = setTimeout(() => {
+      if (menu.isConnected) document.addEventListener('pointerdown', onOutside);
+    }, 0);
+    this.activeMenuCleanup = () => {
+      clearTimeout(timer);
+      document.removeEventListener('pointerdown', onOutside);
+    };
+
+    this.host.append(menu);
+    const menuWidth = menu.offsetWidth || 230;
+    const menuHeight = menu.offsetHeight || 280;
+    const fitsBelow = anchor.bottom + 4 + menuHeight <= window.innerHeight - 8;
+    const top = fitsBelow ? anchor.bottom + 4 : Math.max(8, anchor.top - menuHeight - 4);
+    const left = Math.max(8, Math.min(anchor.left, window.innerWidth - menuWidth - 8));
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(top)}px`;
+    menu.style.visibility = '';
+    this.setMenuHighlight(menu, 0);
+    filterInput.focus({ preventScroll: true });
+    return true;
+  }
+
   openTurnIntoMenu() {
     if (this.readonly) return false;
-    if (this.host.querySelector('.hybrid-turn-standalone')) {
+    if (this.host.querySelector('.hybrid-turn-standalone, .hybrid-inline-menu')) {
       this.closeMenus();
       this.code?.focus();
       return true;
@@ -2069,7 +2193,11 @@ export class HybridEditor {
     if (wasEditing) {
       const block = this.blocks[this.activeIndex];
       if (!block || block.type === 'space') return false;
-      const headOffset = block.start + this.code.state.selection.main.head;
+      const main = this.code.state.selection.main;
+      if (main.from !== main.to && block.type !== 'code') {
+        return this.openInlineCommandMenu(main.from, main.to);
+      }
+      const headOffset = block.start + main.head;
       unit = this.units[this.unitIndexForOffset(headOffset)] || { kind: 'block', blockIndex: this.activeIndex, start: block.start, end: block.end, raw: block.raw, indent: 0, type: block.type };
     } else if (this.selectedIndices.size) {
       const candidate = this.units[this.selectionCursor];

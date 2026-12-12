@@ -980,8 +980,7 @@ test('MDBB-010: Turn Into on nested list items preserves unselected items, neste
     window.blockEditor.commands.setTextSelection({ from: bullet1Pos, to: bullet2Pos });
   });
   await expect(page.locator('.tiptap')).toBeFocused();
-  await page.keyboard.press('Control+/');
-  await page.locator('.block-menu').getByRole('menuitem', { name: 'Task List', exact: true }).click();
+  await page.evaluate(() => window.blockEditor.chain().focus().formatListItem('taskList', true).run());
   const afterTask = await page.evaluate(() => window.blockEditor.getJSON().content.map(n => n.type));
   expect(afterTask).toEqual(['heading', 'taskList', 'bulletList', 'paragraph', 'heading', 'paragraph']);
   await expect(page.locator('.tiptap ul[data-type="taskList"] > li > div > ul > li > p')).toHaveText('Bullet 2');

@@ -5,7 +5,7 @@
   "title": "Keep tab drags active when held in place",
   "description": "BUG - Drag and drop in the tabs bar will cancel if the current item is held for too long.",
   "type": "bug",
-  "status": "pending",
+  "status": "done",
   "priority": 5,
   "labels": [
     "quick-win",
@@ -22,10 +22,19 @@
       "body": "### Agent-Ready Spec\n\n- **Root Cause**: `setInterval(runExternalCheck, 3000)` (`src/main.js:2497-2514`) invokes `store.checkExternal(store.active)` (`src/documents.js:230-273`), which unconditionally calls `this.onChange()` (`render()`) at line `271` even when `outcome.status === 'unchanged'`. `render()` (`src/main.js:446`) unconditionally calls `elements.tabs.replaceChildren()`, detaching `gesture.row` so `reorder-drag.js:193` (`!gesture.row.isConnected`) aborts the drag on the next `pointermove`. The 750 ms autosave `store.flush()` (`src/documents.js:214`) causes the exact same teardown.\n- **Fix**:\n  1. Do not call `onChange()` in `checkExternal` when nothing changed, and skip/defer `#tabs` DOM replacement (or reconcile without detaching nodes) while a tab drag gesture is active.\n  2. Harden `src/reorder-drag.js`: call `setPointerCapture(event.pointerId)` on drag start, set `touch-action: none` on draggable rows (`src/style.css`), and verify `event.pointerId === gesture?.id` in `pointercancel` (`line 225`).\n- **Effort (`s`)**: Small fixes in `src/documents.js`, `src/main.js`, `src/reorder-drag.js`, `src/style.css` + Playwright test holding a file-backed tab drag >3.5 s and across autosave.",
       "created_at": "2026-12-11T17:06:56Z",
       "updated_at": "2026-12-11T17:06:56Z"
+    },
+    {
+      "id": "ddab9edd-f4b6-4e90-9e63-01a5f0b6df4f",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Updated `checkExternal` in `src/documents.js` to suppress `onChange()` when nothing changed, deferred `#tabs` DOM replacement during `.reorder-dragging` in `src/main.js` (`onDragEnd`), and added pointer capture, matching `pointerId` checks in `pointercancel`, and `touch-action: none` in `src/reorder-drag.js` and `src/style.css`. Verified with unit tests and a >3.6 s dirty file-backed tab drag Playwright test (261/261 & 196/196).",
+      "created_at": "2026-12-12T02:18:43Z",
+      "updated_at": "2026-12-12T02:18:43Z"
     }
   ],
   "effort": "s",
+  "changelog_entry": "Fixed tab drag-and-drop cancelling when held in place past autosave or external-poll intervals.",
   "created_at": "2026-11-29T02:01:37Z",
-  "updated_at": "2026-12-11T17:06:56Z",
-  "closed_at": null
+  "updated_at": "2026-12-12T02:18:43Z",
+  "closed_at": "2026-12-12T02:18:43Z"
 }

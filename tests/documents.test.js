@@ -372,3 +372,25 @@ test('tabCloseButton preference normalizes, persists, and falls back safely', as
   await fallbackStore.restore();
   assert.equal(fallbackStore.preferences.tabCloseButton, 'hover');
 });
+
+test('MDBB-026: checkExternal suppresses onChange when disk revision and error state are unchanged', async () => {
+  const backend = backendFixture();
+  await backend.saveFile('Note.md', 'Body', null);
+  let changeCount = 0;
+  const store = new DocumentStore(backend, () => { changeCount++; });
+  const doc = await store.open('Note.md');
+  changeCount = 0;
+
+  const first = await store.checkExternal(doc);
+  assert.equal(first.status, 'unchanged');
+  assert.equal(changeCount, 0);
+
+  await backend.saveFile('Note.md', 'Body updated externally', doc.revision);
+  const second = await store.checkExternal(doc);
+  assert.equal(second.status, 'merged');
+  assert.equal(changeCount, 1);
+
+  const third = await store.checkExternal(doc);
+  assert.equal(third.status, 'unchanged');
+  assert.equal(changeCount, 1);
+});

@@ -800,6 +800,44 @@ const EditorStarterKit = StarterKit.extend({
           },
         });
       }
+      if (extension.name === 'listItem') {
+        const baseParse = extension.config.parseMarkdown;
+        const baseRender = extension.config.renderMarkdown;
+        return extension.extend({
+          parseMarkdown(token, helpers) {
+            const parsed = baseParse ? baseParse(token, helpers) : [];
+            const firstToken = token?.tokens?.[0];
+            const inlineTokens = firstToken?.type === 'text' ? firstToken.tokens : null;
+            const isStandaloneNbsp = Array.isArray(inlineTokens)
+              && inlineTokens.length === 1
+              && inlineTokens[0].type === 'text'
+              && (inlineTokens[0].raw === '&nbsp;' || inlineTokens[0].raw === '\u00A0');
+            if (isStandaloneNbsp && parsed && !Array.isArray(parsed) && parsed.type === 'listItem') {
+              const lead = parsed.content?.[0];
+              if (
+                lead?.type === 'paragraph'
+                && lead.content?.length === 1
+                && lead.content[0].type === 'text'
+                && !lead.content[0].marks?.length
+                && (lead.content[0].text === '&nbsp;' || lead.content[0].text === '\u00A0')
+              ) {
+                parsed.content[0] = { type: 'paragraph', content: [] };
+              }
+            }
+            return parsed;
+          },
+          renderMarkdown(node, helpers, ctx) {
+            const output = baseRender ? baseRender(node, helpers, ctx) : '';
+            const first = node?.content?.[0];
+            const emptyLeading = first?.type === 'paragraph' && !(first.content?.length);
+            const nestedBulletAfterFirst = (ctx?.level ?? 1) > 1 && ctx?.parentType === 'bulletList' && (ctx?.index ?? 0) > 0;
+            if (emptyLeading && nestedBulletAfterFirst && output.startsWith('- &nbsp;')) {
+              return `- ${output.slice('- &nbsp;'.length)}`;
+            }
+            return output;
+          },
+        });
+      }
       if (extension.name === 'blockquote') {
         return extension.extend({
           addInputRules() { return []; },
