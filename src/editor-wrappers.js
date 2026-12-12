@@ -4,6 +4,7 @@
 // with the .mdbbcode first-heading lint rule.
 export const EDITOR_WRAPPERS = Object.freeze([
   { name: 'center', element: 'div', opening: /^<div\s+style=(['"])\s*text-align:\s*center\s*;?\s*\1\s*>/i },
+  { name: 'right', element: 'div', opening: /^<div\s+style=(['"])\s*text-align:\s*right\s*;?\s*\1\s*>/i },
   { name: 'color', element: 'span', opening: /^<span\s+style=(['"])\s*color:\s*[^'"]*?\s*;?\s*\1\s*>/i },
   { name: 'font', element: 'span', opening: /^<span\s+style=(['"])\s*font-family:\s*[^'"]*?\s*;?\s*\1\s*>/i },
 ]);

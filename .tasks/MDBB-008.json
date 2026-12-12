@@ -8,13 +8,24 @@
   "status": "pending",
   "priority": 5,
   "labels": [
-    "quick-win"
+    "quick-win",
+    "agent-ready"
   ],
   "order": 6000.0,
   "parent": null,
   "blocked_by": [],
-  "comments": [],
+  "comments": [
+    {
+      "id": "1dd16648-7885-477f-ba6f-bb92568214a4",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "### Agent-Ready Spec\n\n- **Root Cause** (`src/style.css:213, 495-497, 504-514`): `.tiptap p { margin: 0 0 1em; }` is only cleared by `li > p:last-child` and `li > div > p:last-child`. When a list item contains a nested `<ul>`/`<ol>` (`<li><p>Parent</p><ul>…</ul></li>`), `<p>` is not `:last-child` and keeps a `1em` bottom margin (~3× the `0.35em` sibling gap; task items also add `margin-top: 0.35em` on nested lists).\n- **Fix**: Clear/align the bottom margin on `<p>` directly preceding a nested list (`li > p:has(+ :is(ul, ol))` and `li[data-type=taskItem] > div > p:has(+ :is(ul, ol))`) so parent-to-child spacing matches the `0.35em` item gap while preserving `1em` spacing between multiple paragraphs inside a loose list item.\n- **Effort (`xs`)**: Targeted CSS rule in `src/style.css` + Playwright spacing regression check.",
+      "created_at": "2026-12-11T17:04:54Z",
+      "updated_at": "2026-12-11T17:04:54Z"
+    }
+  ],
+  "effort": "xs",
   "created_at": "2026-11-29T02:01:13Z",
-  "updated_at": "2026-11-29T02:01:13Z",
+  "updated_at": "2026-12-11T17:04:54Z",
   "closed_at": null
 }

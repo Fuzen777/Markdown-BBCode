@@ -22,6 +22,7 @@ import {
 } from './source-formatting.js';
 import { findDetailedMatches, splitMatchRanges, searchSliceClasses } from './find-replace.js';
 import { STANDARD_CALLOUT_TYPES } from './callout.js';
+import { isFormatFeatureVisible } from './format-capabilities.js';
 import {
   normalizeLigaturesMode,
   findLigatureMatchesInPlainText,
@@ -157,8 +158,8 @@ function highlightPreviewMatches(preview, previewMatches) {
 
 function blockEndsWithHeading(block) {
   if (block?.type === 'heading') return true;
-  if (block?.type !== 'centerBlock') return false;
-  const open = block.raw.match(/^<div\s+style=(['"])\s*text-align:\s*center\s*;?\s*\1\s*>/i);
+  if (block?.type !== 'centerBlock' && block?.type !== 'rightBlock') return false;
+  const open = block.raw.match(/^<div\s+style=(['"])\s*text-align:\s*(?:center|right)\s*;?\s*\1\s*>/i);
   const close = block.raw.match(/<\/div\s*>\s*$/i);
   if (!open || !close) return false;
   const inner = block.raw.slice(open[0].length, close.index).trimEnd();
@@ -180,6 +181,7 @@ export const blockTemplates = {
   toggle: '<details>\n<summary>Toggle</summary>\n\nDetails\n\n</details>',
   spoiler: '||\n\nHidden text\n\n||',
   center: '<div style="text-align: center">\n\nCentered text\n\n</div>',
+  right: '<div style="text-align: right">\n\nRight-aligned text\n\n</div>',
   divider: '---',
   comment: '<!-- Comment -->',
   table: '| Column 1 | Column 2 |\n| --- | --- |\n| Text | Text |',
@@ -208,6 +210,7 @@ const hybridBlockItems = [
   { key: 'toggle', label: 'Toggle', aliases: ['collapse', 'fold', 'details'] },
   { key: 'spoiler', label: 'Spoiler Block', aliases: ['hidden', 'spoilerblock'] },
   { key: 'center', label: 'Centered Block', aliases: ['align', 'centerblock'] },
+  { key: 'right', label: 'Right-Aligned Block', aliases: ['align', 'rightblock', 'alignright'] },
   { key: 'divider', label: 'Divider', aliases: ['hr', 'div', 'line', 'separator'] },
   { key: 'comment', label: 'Comment', aliases: ['html', 'note', 'remark', '<!--'] },
   { key: 'image', label: 'Image', aliases: ['img', 'picture', 'photo'] },
@@ -229,6 +232,7 @@ const turnIntoChoices = [
   ['toggle', 'Toggle'],
   ['spoilerBlock', 'Spoiler Block'],
   ['centerBlock', 'Centered Block'],
+  ['rightBlock', 'Right-Aligned Block'],
 ];
 
 const wrapOptions = [
@@ -237,6 +241,7 @@ const wrapOptions = [
   { key: 'spoilerBlock', label: 'Spoiler Block' },
   { key: 'blockquote', label: 'Quote' },
   { key: 'centerBlock', label: 'Centered Block' },
+  { key: 'rightBlock', label: 'Right-Aligned Block' },
 ];
 
 function clickedPlainOffset(root, clientX, clientY) {
@@ -268,6 +273,7 @@ function wrapCombinedMarkdown(combined, targetType, newline) {
   if (targetType === 'blockquote') return lines.map(line => (line ? `> ${line}` : '>')).join(newline);
   if (targetType === 'spoilerBlock') return `||${newline.repeat(2)}${clean}${newline.repeat(2)}||`;
   if (targetType === 'centerBlock') return `<div style="text-align: center">${newline.repeat(2)}${clean}${newline.repeat(2)}</div>`;
+  if (targetType === 'rightBlock') return `<div style="text-align: right">${newline.repeat(2)}${clean}${newline.repeat(2)}</div>`;
   return clean;
 }
 
@@ -553,6 +559,15 @@ export class HybridEditor {
     this.linkPopover.hidden = true;
   }
 
+  syncFormatFilter() {
+    const format = this.callbacks.getFormatFilter?.() ?? null;
+    if (this.wrapMenu) {
+      for (const item of this.wrapMenu.children) {
+        if (item.dataset?.feature) item.hidden = !isFormatFeatureVisible(format, item.dataset.feature);
+      }
+    }
+  }
+
   createMultiBar() {
     const bar = document.createElement('div');
     bar.className = 'multi-block-bar';
@@ -587,6 +602,7 @@ export class HybridEditor {
       item.type = 'button';
       item.className = 'block-menu-item';
       item.setAttribute('role', 'menuitem');
+      item.dataset.feature = option.key;
       setMenuItemLabel(item, option.key, option.label);
       item.onclick = () => {
         this.wrapMenu.hidden = true;
@@ -594,7 +610,10 @@ export class HybridEditor {
       };
       this.wrapMenu.append(item);
     }
-    this.wrapButton.onclick = () => { this.wrapMenu.hidden = !this.wrapMenu.hidden; };
+    this.wrapButton.onclick = () => {
+      this.syncFormatFilter();
+      this.wrapMenu.hidden = !this.wrapMenu.hidden;
+    };
     wrapWrap.append(this.wrapButton, this.wrapMenu);
 
     this.presetsButton = makeBtn('format_color_text', 'Style Presets', () => {
@@ -1349,8 +1368,10 @@ export class HybridEditor {
     empty.className = 'block-menu-empty';
     empty.textContent = 'No Matching Blocks';
 
+    const format = this.callbacks.getFormatFilter?.() ?? null;
     const items = [];
     for (const item of hybridBlockItems) {
+      if (!isFormatFeatureVisible(format, item.key)) continue;
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'block-menu-item';
@@ -1761,7 +1782,9 @@ export class HybridEditor {
         const filterInput = this.attachMenuFilter(sub, 'Filter Turn Into Blocks', subMenuItems => {
           sub.dataset.hasMatches = String(subMenuItems.some(btn => !btn.hidden));
         });
+        const format = this.callbacks.getFormatFilter?.() ?? null;
         for (const [key, label] of turnIntoChoices) {
+          if (!isFormatFeatureVisible(format, key)) continue;
           const opt = document.createElement('button');
           opt.type = 'button';
           opt.className = 'block-menu-item';
@@ -2082,7 +2105,9 @@ export class HybridEditor {
       }
     };
 
+    const format = this.callbacks.getFormatFilter?.() ?? null;
     for (const [key, label] of turnIntoChoices) {
+      if (!isFormatFeatureVisible(format, key)) continue;
       const option = document.createElement('button');
       option.type = 'button';
       option.className = 'block-menu-item';
@@ -2162,8 +2187,8 @@ export class HybridEditor {
     }
     const remainingBefore = beforePieces.join('');
     const remainingAfter = afterPieces.join('');
-    // Centering wraps each block on its own, so every block keeps its own alignment.
-    const wrapped = targetType === 'centerBlock'
+    // Aligning wraps each block on its own, so every block keeps its own alignment.
+    const wrapped = (targetType === 'centerBlock' || targetType === 'rightBlock')
       ? this.joinBlocks(movedRaws.filter(raw => raw.trim()).map(raw => wrapCombinedMarkdown(raw, targetType, this.newline)))
       : wrapCombinedMarkdown(this.joinBlocks(movedRaws), targetType, this.newline);
     const prefixAndWrapped = this.joinBlocks([remainingBefore, wrapped].filter(Boolean));
@@ -2241,7 +2266,9 @@ export class HybridEditor {
       this.onChange();
     };
 
+    const format = this.callbacks.getFormatFilter?.() ?? null;
     for (const item of hybridBlockItems) {
+      if (!isFormatFeatureVisible(format, item.key)) continue;
       const button = document.createElement('button');
       setMenuItemLabel(button, item.key, item.label);
       button.setAttribute('role', 'menuitem');

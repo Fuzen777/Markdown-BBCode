@@ -8,13 +8,24 @@
   "status": "pending",
   "priority": 5,
   "labels": [
-    "quick-win"
+    "quick-win",
+    "agent-ready"
   ],
   "order": 13000.0,
   "parent": null,
   "blocked_by": [],
-  "comments": [],
+  "comments": [
+    {
+      "id": "14fdc85d-4723-453c-898d-a653105c6949",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "### Agent-Ready Spec\n\n- **Root Cause** (`src/markdown.js:245-248`): `TextColor.parseHTML` only matches `#[\\da-f]{3,6}`, so copying colored text from Visual/Hybrid/browser — where Chromium puts CSS `color: rgb(r, g, b)` / `rgba(...)` in clipboard HTML — drops the color mark on paste. Also lacks a property boundary `(?:^|;)\\s*`, allowing `background-color: #...` to false-match `color:`.\n- **Fix**:\n  - Update `TextColor.parseHTML` to match `(?:^|;)\\s*color\\s*:` and accept `#hex`, `rgb(...)`, and `rgba(...)` (converting via `rgbToHex` in `src/colors.js`).\n  - Also harden `FontFamily.parseHTML` (`src/markdown.js:269-272`) to handle multi-font fallback stacks (picking the first matching Nexus font). All other `parseHTML` rules were audited and do not share this bug.\n- **Effort (`xs`)**: Targeted parser fix in `src/markdown.js` + copy-paste unit and Playwright tests.",
+      "created_at": "2026-12-11T17:06:56Z",
+      "updated_at": "2026-12-11T17:06:56Z"
+    }
+  ],
+  "effort": "xs",
   "created_at": "2026-11-29T02:01:25Z",
-  "updated_at": "2026-11-29T02:01:25Z",
+  "updated_at": "2026-12-11T17:06:56Z",
   "closed_at": null
 }

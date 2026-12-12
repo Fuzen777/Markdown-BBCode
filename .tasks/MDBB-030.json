@@ -7,12 +7,24 @@
   "type": "task",
   "status": "pending",
   "priority": 5,
-  "labels": [],
+  "labels": [
+    "agent-ready"
+  ],
   "order": 16000.0,
   "parent": null,
   "blocked_by": [],
-  "comments": [],
+  "comments": [
+    {
+      "id": "1ad9dab0-0541-4531-a39a-8173b559172f",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "### Agent-Ready Spec\n\n- **Confirmed Scope (Online Image Fixes Only)**:\n  1. **Signed-URL-safe retry**: Fix `Retry Image` in Visual (`src/inline-overlays.js:204-206`) and Hybrid (`src/hybrid-editor.js:959-961`) so retries do **not** append `?_mbb_retry=...` query params (which break HMAC-signed CDN URLs like Discord/S3/CloudFront); reload cleanly via cache-bypass fetch/blob or Rust fallback. Also fix the Visual mount race where `<img>` errors fire before `InlineOverlays` attaches `error`/`load` listeners (`src/visual-editor.js:202, 255`).\n  2. **Extensionless CDN URL detection**: Broaden `isImageUrl` / empty-selection paste auto-embed (`src/markdown.js:95-107, 481-508`, `src/visual-editor.js:115-132`, `src/hybrid-editor.js:1200-1219`) to recognize extensionless image CDN URLs (e.g. Steam UGC, Discord, Imgur, Nexus) or verify `Content-Type: image/*` via a lightweight probe.\n  3. **Rust proxy fallback for hotlink-blocked hosts**: Add an on-demand Rust Tauri command (invoked only as fallback after direct WebView2 `<img>` failure, enforcing `http(s)`-only URL validation, size cap, and timeout) to fetch image bytes for display while keeping the Markdown URL untouched on disk.\n  4. **Hybrid image pill**: Add the Edit / Copy URL / Delete hover pill to Hybrid `.hybrid-preview` images (matching Visual's `InlineOverlays`), and support editing existing image URL/alt in Hybrid via `openImageDialog` (`src/main.js:2082-2133`).\n  5. **Linked-image Nexus export**: Update `bbcodeNode` (`src/markdown.js:1437`) so `image` nodes respect their `link` mark and export `[![alt](img)](href)` as `[url=href][img]img[/img][/url]`, and percent-encode `[` / `]` in `safeUrl` like `safeSteamUrl`.\n- **Explicitly Out Of Scope**: Local relative image rendering (`./img.png`), clipboard screenshot/drag-drop local asset saving, click-to-zoom lightbox, and offline image download/caching.\n- **Effort (`m`)**: Frontend image overlay/retry/paste fixes + small Rust fallback fetch command + Nexus export fix + unit/Playwright tests.",
+      "created_at": "2026-12-11T17:06:56Z",
+      "updated_at": "2026-12-11T17:06:56Z"
+    }
+  ],
+  "effort": "m",
   "created_at": "2026-11-29T02:01:43Z",
-  "updated_at": "2026-11-29T02:01:43Z",
+  "updated_at": "2026-12-11T17:06:56Z",
   "closed_at": null
 }

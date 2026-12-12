@@ -61,6 +61,8 @@ test('MD041 settings still control the .mdbbcode rule: off, error, level and .md
 
 test('editor wrapper stripping handles nesting and leaves other HTML alone', () => {
   assert.equal(stripLeadingEditorWrappers('<div style="text-align: center"> <span style=\'color: #fff;\'># T'), '# T');
+  assert.equal(stripLeadingEditorWrappers('<div style="text-align: right"># T'), '# T');
   assert.equal(stripLeadingEditorWrappers('<div class="x"># T'), '<div class="x"># T');
   assert.equal(stripLeadingEditorWrappers('<div style="text-align: center">'), '');
+  assert.deepEqual(codes('<div style="text-align: right">\n\n# Right Heading\n\n</div>\n', mdbbcode(PROJECT_CONFIG)).filter(c => c === 'MD041'), []);
 });

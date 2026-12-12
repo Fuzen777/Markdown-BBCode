@@ -8,13 +8,24 @@
   "status": "pending",
   "priority": 5,
   "labels": [
-    "quick-win"
+    "quick-win",
+    "agent-ready"
   ],
   "order": 8000.0,
   "parent": null,
   "blocked_by": [],
-  "comments": [],
+  "comments": [
+    {
+      "id": "e49e495f-5eed-4e47-bedf-ba9a23b07f81",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "### Agent-Ready Spec\n\n- **Primary Root Cause** (`src/block-controls.js:1728`): Inside `convertSelectedUnits()`, `flushKept()` runs `pieces.push(list.copy(keptBuffer))` where `keptBuffer` is a plain JS `Array`, not a ProseMirror `Fragment`. `Node.prototype.copy(array)` creates a corrupt node (`nodeSize: NaN`), causing `tr.replaceWith(op.from, op.to, pieces)` (`line 1751`) to drop the entire list (including unselected trailing items). Fix with `list.type.create(list.attrs, keptBuffer)` (or `list.copy(Fragment.from(keptBuffer))`).\n- **Confirmed Secondary Requirements**:\n  1. Nested sub-lists inside a converted parent list item keep their own list type unless also targeted (matching `DESIGN.md` Visual List Conversion).\n  2. Also fix text-selection `formatListItem()` (`src/visual-list-items.js:17-69, 255`) where selecting text across a parent item and its nested child causes `selectedSiblingItems()` to return `null` and fall back to `commands.toggleList()`, over-converting unselected outer siblings.\n- **Effort (`s`)**: Exact ProseMirror fix in `src/block-controls.js` and `src/visual-list-items.js` + regression tests using the ticket's exact nested-list reproduction.",
+      "created_at": "2026-12-11T17:04:54Z",
+      "updated_at": "2026-12-11T17:04:54Z"
+    }
+  ],
+  "effort": "s",
   "created_at": "2026-11-29T02:01:16Z",
-  "updated_at": "2026-11-29T02:01:16Z",
+  "updated_at": "2026-12-11T17:04:54Z",
   "closed_at": null
 }

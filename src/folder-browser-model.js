@@ -157,7 +157,7 @@ export function detectTextFormat(content) {
     .replace(/^[ \t]*(?:[-*+]|\d+\.)[ \t]+\[[ xX]\]/gm, '')
     .replace(/!?\[[^\]]*\]\([^)]*\)/g, '');
 
-  const bbcodePattern = /(?<!\\)\[(?:\/(?:b|i|u|s|strike|url|img|size|color|font|center|spoiler|quote|code|list|olist|h1|h2|h3|table|tr|th|td|hr|noparse|heading|youtube)|(?:b|i|u|s|strike|url|img|center|spoiler|quote|code|list|olist|h1|h2|h3|table|tr|th|td|hr|noparse|heading|youtube)|(?:url|size|color|font|img|quote|list)=[^\]\r\n]+)\]/i;
+  const bbcodePattern = /(?<!\\)\[(?:\/(?:b|i|u|s|strike|url|img|size|color|font|center|right|spoiler|quote|code|list|olist|h1|h2|h3|table|tr|th|td|hr|noparse|heading|youtube)|(?:b|i|u|s|strike|url|img|center|right|spoiler|quote|code|list|olist|h1|h2|h3|table|tr|th|td|hr|noparse|heading|youtube)|(?:url|size|color|font|img|quote|list)=[^\]\r\n]+)\]/i;
   if (bbcodePattern.test(stripped)) return 'bbcode';
 
   const hasFencedCode = normalized.split('\n').some(line => Boolean(matchOpeningFence(line)));

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-043",
+  "aliases": [],
+  "title": "Align Steam BBCode export spacing and parser rules",
+  "description": "Port the Steam BBCode spacing and parser alignment rules established in Steam BBCode (`v0.2.6`):\n\n1. **Uniform single-newline block spacing (`src/steam-bbcode.js`)**: Emit `\\n` before and after every block (`blockquote`, `heading`, `bulletList`/`orderedList`/`taskList`, `table`, `horizontalRule`, `codeBlock`), keeping `\\n\\n` only between consecutive paragraphs (replaces the current `\\n\\n` around `blockquote`/`table`/`horizontalRule`, `\\n\\n` before `heading`/`codeBlock`, and `0` newlines after `codeBlock`).\n2. **Compact lists and tables**: Keep existing zero-newline `[list][*]...[/list]`, `[olist][*]...[/olist]`, and `[table][tr][th]...[/table]` output.\n3. **Space-separated `[table ...]` attributes (`src/bbcode-import.js`)**: Preserve Steam's `[table noborder=1 equalcells=1]` flags safely instead of stripping them, while keeping normal prose like `[i think so]` literal.\n4. **Block-only Steam `[code]`**: Steam has no native inline code tag (`[code]` renders as a block `bb_code` box); audit inline backtick export/whitespace behavior (`dropWhitespaceAfterCode`) and consider warning or documenting when exporting inline code to Steam.\n5. **Tests**: Update Steam export assertions in `tests/markdown.test.js` to match the unified rules.",
+  "type": "improvement",
+  "status": "pending",
+  "priority": 6,
+  "labels": [],
+  "order": 22000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [],
+  "effort": "s",
+  "template": "feature",
+  "created_at": "2026-12-11T18:50:25Z",
+  "updated_at": "2026-12-11T18:50:25Z",
+  "closed_at": null
+}

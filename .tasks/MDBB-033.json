@@ -7,12 +7,24 @@
   "type": "feature",
   "status": "pending",
   "priority": 5,
-  "labels": [],
+  "labels": [
+    "agent-ready"
+  ],
   "order": 17000.0,
   "parent": null,
   "blocked_by": [],
-  "comments": [],
+  "comments": [
+    {
+      "id": "3d0ec5e3-4122-4fad-af38-b26e06e9f004",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "### Agent-Ready Spec\n\n- **Context Menu & Keyboard**:\n  - Add a `Delete` action at the bottom of the Navigator RMB menu (`FolderBrowser.openItemContextMenu`, `src/folder-browser.js:1322-1360`) below a `'divider'`, styled with `danger: true` and `delete.svg`, for **both files and folders**.\n  - Wire keyboard `Delete` in `handleTreeKeydown` **only** when the Navigator tree itself has focus (never hijacking editor `Delete`).\n- **Deletion Mechanism & Confirmation**:\n  - Add a Tauri command `delete_path` in `src-tauri/src/main.rs` (locking `AppState.writeLock`) that moves the target file or folder to the **Windows Recycle Bin** (via `trash` crate or Win32 `SHFileOperationW` with `FO_DELETE | FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT`).\n  - **Confirmation rule**: delete single files directly to Recycle Bin without a prompt; show a confirmation dialog for **folders** (naming the folder and noting that its contents will move to the Recycle Bin).\n- **Open Tabs & State Cleanup**:\n  - For any open tab matching a deleted file (or located inside a deleted folder): **auto-close clean tabs (including pinned tabs)**, and **keep dirty tabs open** in the existing `File Missing On Disk` state (`error: { kind: 'missing', ... }`) so unsaved edits are preserved.\n  - Refresh the tree and prune deleted paths (and descendants) from `pinnedFolders`, `recentFolders`, `manualOrder`, `createdFolders`, `expandedPaths`, and `fileLinkIndex`. If the current Navigator root folder is deleted, unlock/step up cleanly to its parent (or empty state).\n- **Effort (`m`)**: Rust Recycle Bin command, Folder Browser menu/keyboard/confirm UI, open-tab and navigator state cleanup, and unit/Playwright tests.",
+      "created_at": "2026-12-11T17:06:56Z",
+      "updated_at": "2026-12-11T17:06:56Z"
+    }
+  ],
+  "effort": "m",
   "created_at": "2026-11-29T02:03:42Z",
-  "updated_at": "2026-11-29T02:03:42Z",
+  "updated_at": "2026-12-11T17:06:56Z",
   "closed_at": null
 }

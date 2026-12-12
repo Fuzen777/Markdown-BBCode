@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-041",
+  "aliases": [],
+  "title": "Sometimes, double click on a file from explorer doesn’t open the file if the app is already open",
+  "description": "## Steps to Reproduce\n\nUnknown. Need to figure out why it happens.\n\n## Expected\n\n## Actual\n",
+  "type": "bug",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 20000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "91265e96-2ed3-4007-9800-cc45875284ca",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "### Agent-Ready Spec\n\n- **Primary Root Cause (Elevation / UIPI Mismatch)**:\n  - Launching Markdown BBCode from an elevated tool (e.g. Everything) starts the primary instance at High IL. `tauri-plugin-single-instance` creates its mutex (`...-sim`) and `-siw` HWND with default High-IL ACLs and never calls `ChangeWindowMessageFilterEx(WM_COPYDATA)`. Subsequent double-clicks from non-elevated Windows Explorer (Medium IL) get `ERROR_ACCESS_DENIED` on the mutex, attempt to boot a second instance against the same elevated WebView2 `data_directory` (`src-tauri/src/main.rs:1897`), fail silently, or have `WM_COPYDATA` dropped by UIPI.\n- **Primary Fix — Auto-De-Elevate On Windows Launch** (`src-tauri/src/main.rs`):\n  - At the very start of `main()` (before single-instance plugin setup, WebView2 init, or recovery I/O; skipped for `--graceful-close`, automated tests, or when a re-launch guard flag/env like `--no-deelevate` is already set so it can never loop):\n    1. Check whether the current process token is elevated (`OpenProcessToken` + `GetTokenInformation(TokenElevation)`).\n    2. If elevated, spawn the same executable with the exact CLI args (+ loop-guard flag) at **Medium IL** via Explorer's shell token (`GetShellWindow()` → `GetWindowThreadProcessId` → `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` → `OpenProcessToken` → `DuplicateTokenEx` → `CreateProcessWithTokenW`, or COM `IShellDispatch2::ShellExecute`) and exit `0` immediately.\n    3. If Explorer is unavailable, Explorer itself is elevated, or de-elevation fails, fall back safely to continuing launch normally (never crash or loop) and record a short diagnostic entry.\n    4. Keep `scripts/package.mjs`'s elevated-close helper intact as defense-in-depth. (Bonus: running at Medium IL also fixes Explorer drag-and-drop into the window and eliminates UAC prompts on `npm run portable`.)\n- **Secondary Reliability Fixes (Include All)**:\n  1. **Emit order & restore** (`src-tauri/src/main.rs:1850-1854`): call `window.show()`, `window.unminimize()`, and `window.set_focus()` cleanly alongside emitting `open-files` (do not emit only before restore while minimized/throttled).\n  2. **Focus/activation pending-path drain** (`src/main.js:2502-2513`): drain `invoke('take_pending_paths')` inside `handleWindowActivated` (when `startupComplete`) so any missed `open-files` event recovers immediately on focus/visibility.\n  3. **Empty `openPaths([])` guard** (`src/main.js:1667-1718`): return early if `!paths?.length` so rapid duplicate `open-files` events do not unnecessarily recreate the active editor via `showDocument()`.\n  4. **`argumentPaths` hardening** (`src-tauri/src/main.rs:1626-1636`): ignore empty strings `\"\"` and skip only known `--...` app flags instead of dropping user filenames starting with `-` (e.g. `-notes.md`).\n  5. **Handoff resilience & logging**: guard `open-files` / `actionQueue` against getting stuck after modal cancellation/errors, and write a tiny bounded diagnostic log line in app data when de-elevation or single-instance handoff fails.\n- **Effort (`m`)**: Win32 token de-elevation helper + single-instance/restore/arg fixes in `src-tauri/src/main.rs`, frontend drain/guard fixes in `src/main.js`, and Rust + JS unit tests.",
+      "created_at": "2026-12-11T22:46:49Z",
+      "updated_at": "2026-12-11T22:46:49Z"
+    },
+    {
+      "id": "ad15cb2a-678e-4f74-99e1-81897d5126fa",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented MDBB-041 in `src-tauri/src/main.rs` (auto-de-elevation onto Explorer's Medium-IL shell token with `--no-deelevate` loop guard, bounded `launch-diagnostics.log`, `argumentPaths` hardening for `-` filenames, `window.show()`/`unminimize()`/`set_focus()`, and conditional `open-files` emit) and `src/main.js` (`openPaths([])` guard, active-tab non-reload, serialized `drainPendingPaths()` on `open-files`/focus/activation/dialog-close, and `showModal()` guard). Verified with Rust `cargo test` (26/26), `cargo clippy`, and Playwright `tests/editor.spec.js` (185/185); added manual check for live elevated Everything -> Explorer double-click verification.",
+      "created_at": "2026-12-12T00:06:40Z",
+      "updated_at": "2026-12-12T00:06:40Z"
+    }
+  ],
+  "effort": "m",
+  "template": "bug",
+  "review_since": "2026-12-12T00:06:40Z",
+  "changelog_entry": "Fixed Explorer double-clicks failing to open files in an already-open elevated window via Windows launch auto-de-elevation and activation/modal-close path draining.",
+  "created_at": "2026-12-11T17:19:23Z",
+  "updated_at": "2026-12-12T00:06:40Z",
+  "closed_at": null
+}

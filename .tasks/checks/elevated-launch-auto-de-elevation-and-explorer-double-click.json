@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "id": "elevated-launch-auto-de-elevation-and-explorer-double-click",
+  "title": "Elevated Launch Auto-De-Elevation And Explorer Double-Click",
+  "steps": "1. Launch `Markdown BBCode.exe` from an elevated tool (e.g., Everything running as Administrator).\n2. Verify in Task Manager / Process Explorer that the running `Markdown BBCode.exe` process is not elevated (Medium integrity level).\n3. Double-click a `.md` or `.mdbbcode` file in non-elevated Windows Explorer while the app is open (and also try while minimized or behind another window).\n4. Confirm the file opens in the existing window and no error entries appear in `launch-diagnostics.log`.",
+  "expected": "Markdown BBCode launches non-elevated (Medium IL), and double-clicking another Markdown file in Windows Explorer opens it as a tab in the existing window and focuses the window without errors.",
+  "tasks": [
+    "MDBB-041"
+  ],
+  "runs": [],
+  "created_at": "2026-12-12T00:08:34Z",
+  "updated_at": "2026-12-12T00:08:34Z"
+}

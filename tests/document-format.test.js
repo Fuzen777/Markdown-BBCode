@@ -1,7 +1,7 @@
 // ==> Section 1 - Frontmatter Preservation And On-Demand Export <==
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readDocumentSource, withDocumentMetadata, documentToBBCode, documentToBBCodeWithWarnings, hasDocumentContent, readBBCodeFormatProperty, withBBCodeFormatProperty } from '../src/document-format.js';
+import { readDocumentSource, withDocumentMetadata, documentToBBCode, documentToBBCodeWithWarnings, hasDocumentContent, readBBCodeFormatProperty, withBBCodeFormatProperty, saveAsDialogFilters } from '../src/document-format.js';
 import { DocumentStore } from '../src/documents.js';
 import { backendFixture } from './backend.js';
 
@@ -103,4 +103,27 @@ test('bbcodeFormat property switches dialects per document across .md and .mdbbc
   const invalid = '---\nbbcodeFormat: forum\n---\nBody';
   assert.equal(readBBCodeFormatProperty(invalid), null);
   assert.throws(() => documentToBBCode(invalid, 'Guide.mdbbcode'), /Unsupported Target: forum/);
+});
+
+test('saveAsDialogFilters labels .mdbbcode cleanly and puts the active extension first', () => {
+  assert.deepEqual(saveAsDialogFilters('C:\\Docs\\Guide.mdbbcode'), [
+    { name: 'Markdown BBCode Documents', extensions: ['mdbbcode'] },
+    { name: 'Markdown Documents', extensions: ['md'] },
+    { name: 'Text Documents', extensions: ['txt'] },
+  ]);
+  assert.deepEqual(saveAsDialogFilters('C:\\Docs\\Notes.TXT'), [
+    { name: 'Text Documents', extensions: ['txt'] },
+    { name: 'Markdown Documents', extensions: ['md'] },
+    { name: 'Markdown BBCode Documents', extensions: ['mdbbcode'] },
+  ]);
+  assert.deepEqual(saveAsDialogFilters('C:\\Docs\\Page.md'), [
+    { name: 'Markdown Documents', extensions: ['md'] },
+    { name: 'Markdown BBCode Documents', extensions: ['mdbbcode'] },
+    { name: 'Text Documents', extensions: ['txt'] },
+  ]);
+  assert.deepEqual(saveAsDialogFilters(''), [
+    { name: 'Markdown Documents', extensions: ['md'] },
+    { name: 'Markdown BBCode Documents', extensions: ['mdbbcode'] },
+    { name: 'Text Documents', extensions: ['txt'] },
+  ]);
 });

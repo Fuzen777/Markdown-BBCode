@@ -190,7 +190,9 @@ export class MarkdownEditor {
           onAddProperties: () => this.showProperties({ add: true }),
           getLigaturesMode: () => this.ligaturesMode,
         });
-        this.bubbleMenu = new BubbleMenu(this.hybridView.createBubbleAdapter(), this.hybridElement, (command, value) => this.onBubbleCommand(command, value));
+        this.bubbleMenu = new BubbleMenu(this.hybridView.createBubbleAdapter(), this.hybridElement, (command, value) => this.onBubbleCommand(command, value), {
+          getFormatFilter: () => this.overlayCallbacks.getFormatFilter?.() ?? null,
+        });
       } catch (error) { warning = this.fallBackToSource(error, 'hybrid', source); }
     }
     if (mode === 'visual') {
@@ -250,10 +252,13 @@ export class MarkdownEditor {
           onInsertImage: () => this.overlayCallbacks.onInsertImage?.(),
           onAddProperties: () => this.showProperties({ add: true }),
           onStylePresets: request => this.overlayCallbacks.onStylePresets?.(request),
+          getFormatFilter: () => this.overlayCallbacks.getFormatFilter?.() ?? null,
         });
         this.tableControls = new TableEdgeControls(this.editor, this.visualElement);
         this.inlineOverlays = new InlineOverlays(this.editor, this.visualElement, this.overlayCallbacks);
-        this.bubbleMenu = new BubbleMenu(this.editor, this.visualElement, (command, value) => this.onBubbleCommand(command, value));
+        this.bubbleMenu = new BubbleMenu(this.editor, this.visualElement, (command, value) => this.onBubbleCommand(command, value), {
+          getFormatFilter: () => this.overlayCallbacks.getFormatFilter?.() ?? null,
+        });
       } catch (error) { warning = this.fallBackToSource(error, 'visual', source); }
     }
     this.hybridElement.hidden = this.mode !== 'hybrid';
@@ -540,12 +545,20 @@ export class MarkdownEditor {
       task: active('taskList'), table: active('table'), tableHeader, callout: active('callout'),
       bullet: active('bulletList'), numbered: active('orderedList'), quote: active('blockquote'),
       code: active('codeBlock') || active('code'), link: active('link'), image: active('image'),
-      spoiler: active('spoiler') || active('spoilerBlock'), center: active('centerBlock'),
+      spoiler: active('spoiler') || active('spoilerBlock'), center: active('centerBlock'), right: active('rightBlock'),
       color: active('textColor') ? editor.getAttributes('textColor').color : null,
       font: active('fontFamily') ? editor.getAttributes('fontFamily').font : null,
     };
   }
   sourceMode() { return this.mode === 'source'; }
+  syncFormatFilter() {
+    if (this.bubbleMenu) {
+      this.bubbleMenu.syncCapabilities();
+      if (!this.bubbleMenu.menu.hidden) this.bubbleMenu.update();
+    }
+    this.blockControls?.syncFormatFilter?.();
+    this.hybridView?.syncFormatFilter?.();
+  }
   activeLinkHref() { return this.mode === 'visual' && this.editor?.isActive('link') ? this.editor.getAttributes('link').href || '' : ''; }
   duplicateCurrent() {
     if (this.readonly) return false;
@@ -760,12 +773,13 @@ export class MarkdownEditor {
         if (value === 'toggle' || value === 'toggleBlock') return chain.setToggleBlock();
         if (value === 'spoilerBlock') return this.editor.isActive('spoilerBlock') ? chain.lift('spoilerBlock') : chain.wrapIn('spoilerBlock');
         if (value === 'centerBlock') return chain.toggleCenter();
+        if (value === 'rightBlock') return chain.toggleRight();
         return null;
       },
       addRowBefore: () => chain.addRowBefore(), addRowAfter: () => chain.addRowAfter(), deleteRow: () => chain.deleteRow(),
       addColumnBefore: () => chain.addColumnBefore(), addColumnAfter: () => chain.addColumnAfter(), deleteColumn: () => chain.deleteColumn(),
       toggleHeaderRow: () => chain.toggleHeaderRow(), deleteTable: () => chain.deleteTable(),
-      code: () => chain.toggleCodeBlock(), inlineCode: () => chain.toggleCode(), center: () => chain.toggleCenter(),
+      code: () => chain.toggleCodeBlock(), inlineCode: () => chain.toggleCode(), center: () => chain.toggleCenter(), right: () => chain.toggleRight(),
       color: () => chain.setMark('textColor', { color: value }), clearColor: () => chain.unsetMark('textColor'),
       font: () => chain.setMark('fontFamily', { font: value }), clearFont: () => chain.unsetMark('fontFamily'), clear: () => chain.unsetAllMarks(),
       heading: () => {

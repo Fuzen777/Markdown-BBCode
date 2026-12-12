@@ -7,12 +7,24 @@
   "type": "improvement",
   "status": "pending",
   "priority": 5,
-  "labels": [],
+  "labels": [
+    "agent-ready"
+  ],
   "order": 1000.0,
   "parent": null,
   "blocked_by": [],
-  "comments": [],
+  "comments": [
+    {
+      "id": "f8474f1f-3b81-411a-ae89-fb23bc5b7613",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "### Agent-Ready Spec\n\n- **Goal**: Optimize Visual, Hybrid, and Source transparently for large files (~270k+ chars, e.g. `Tsundoku\\AGENTS.md`) with **no forced mode switch**. Review OpenKnowledge's large-file handling approach (if accessible) before finalizing the implementation design.\n- **Confirmed Hot Spots To Address**:\n  1. **Visual per-keystroke serialization & UI rebuild** (`src/visual-editor.js:241, 414-424`, `src/main.js:537-547`): stop running full-doc `serializeMarkdown()` synchronously on every keystroke; defer/debounce serialization and avoid full `#tabs.replaceChildren()`, synchronous `countWords()` / YAML re-parsing, and redundant outline DOM rebuilds on every edit.\n  2. **Visual per-transaction full-doc walks**: scope `Ligatures` decorations (`src/ligatures.js:344-377`) to viewport/changed ranges and cache/map `BlockControls` units (`src/block-controls.js:1078-1098`); deduplicate `selectionUpdate` + `transaction` listeners in `InlineOverlays` (`src/inline-overlays.js:78-79`) and `BubbleMenu` (`src/bubble-menu.js:66`).\n  3. **Visual load** (`src/markdown.js:1197-1249`): remove redundant double Marked lexing / duplicate doc construction where safe.\n  4. **Hybrid** (`src/hybrid-editor.js`, `src/markdown.js:1490-1546`): replace char-by-char `segmentMarkdown` string concatenation, virtualize or lazily render off-screen preview blocks instead of synchronous full-doc `parseMarkdown` + `generateHTML` + ligatures TreeWalker, avoid full `buildUnits()` on every keystroke and full `querySelectorAll`/`getBoundingClientRect` on `pointerdown`, and bound/delta-optimize `undoStack` (coordinate with @MDBB-004).\n  5. **Source** (`src/source-formatting.js:265-356`, `src/visual-editor.js:872-889`): eliminate `O(N²)` scans in `inspectMarkdownFormatting` on multi-line selections and localize `Replace`-mode ligature exclusion scanning.\n  6. **Linting & persistence**: avoid the second full `editor.val()` serialize in `trackEditingBlock()` (`src/main.js:710-743`), reduce/throttle 250 ms full-session IPC recovery writes and 3 s external-check churn on large files, and throttle Find/Replace backdrop updates.\n  7. **Safety ceiling**: heavy live decorations may auto-pause only above a high ceiling (e.g. >500 KB) while keeping ~270k files smooth across all modes.\n- **Effort (`xl`)**: Cross-cutting profiling, editor/rendering virtualization across Visual, Hybrid, Source, persistence, and performance benchmarks/tests.",
+      "created_at": "2026-12-11T17:00:51Z",
+      "updated_at": "2026-12-11T17:00:51Z"
+    }
+  ],
+  "effort": "xl",
   "created_at": "2026-11-29T01:54:43Z",
-  "updated_at": "2026-11-29T01:55:14Z",
+  "updated_at": "2026-12-11T17:00:51Z",
   "closed_at": null
 }

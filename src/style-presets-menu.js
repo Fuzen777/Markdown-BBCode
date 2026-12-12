@@ -4,6 +4,7 @@
 import { openPopupMenu } from './popup-menu.js';
 import { showToast } from './toasts.js';
 import { isMdbbcode, readDocumentSource } from './document-format.js';
+import { readExplicitBBCodeFormat } from './format-capabilities.js';
 import {
   applyStylePreset, blockTypeLabel, createPreset, flavorLabel, normalizeStylePresets, presetBlock, presetBlockAt, presetBlocksIn,
   presetBlockType, presetsFor, sameStyle, styleIsEmpty, styleSummary,
@@ -28,9 +29,9 @@ export async function saveStylePresets(backend, next) {
 // for ('nexus', 'steam', or null for a file without a BBCode format).
 function documentContext(host) {
   const text = host.editor.val();
-  const mdbbcode = isMdbbcode(host.path());
-  const parsed = readDocumentSource(text, mdbbcode);
-  const flavor = parsed.explicitTarget || mdbbcode ? (['nexus', 'steam'].includes(parsed.target) ? parsed.target : 'nexus') : null;
+  const path = host.path();
+  const parsed = readDocumentSource(text, isMdbbcode(path));
+  const flavor = readExplicitBBCodeFormat(text, path);
   return { text, body: parsed.body, prefixLength: text.length - parsed.body.length, flavor };
 }
 

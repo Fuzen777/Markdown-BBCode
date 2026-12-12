@@ -7,12 +7,24 @@
   "type": "bug",
   "status": "pending",
   "priority": 5,
-  "labels": [],
+  "labels": [
+    "agent-ready"
+  ],
   "order": 500.0,
   "parent": null,
   "blocked_by": [],
-  "comments": [],
+  "comments": [
+    {
+      "id": "c0960998-b040-486a-a3da-dfcb9dbdd26f",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "### Agent-Ready Spec\n\n- **Scope**: Pinned **tabs** already reorder via drag and keyboard (hold-cancel bug is tracked separately in @MDBB-026). This task adds reordering for **pinned folders** (`store.folderBrowser.pinnedFolders`).\n- **Interaction**: Enable pointer drag-and-drop reordering in **both**:\n  1. The root switcher dropdown (`#folder-switcher-menu`, `FolderBrowser.renderSwitcherMenu` at `src/folder-browser.js:676-742`).\n  2. The empty-root launch view (`#folder-tree`, `FolderBrowser.renderEmptyState` at `src/folder-browser.js:807-846`).\n- **Implementation Notes**:\n  - Reuse `src/reorder-drag.js` (coordinate with @MDBB-026's pointer-capture hardening).\n  - Add `data-path` attributes to pinned-folder rows in both views.\n  - Guard `boundOutside` (`src/folder-browser.js:153-157`) so pointer dragging inside `#folder-switcher-menu` does not dismiss the dropdown.\n  - Keep normal click-to-open and `×` unpin clicks working (respecting `reorder-drag.js`'s drag threshold / `skipClick`).\n  - Persist the new order immediately in `session.json` (`folderBrowser.pinnedFolders`) and keep both views synced.\n- **Effort (`s`)**: Reuses existing `reorder-drag.js` on two small folder-browser lists plus model helper and UI tests.",
+      "created_at": "2026-12-11T17:00:51Z",
+      "updated_at": "2026-12-11T17:00:51Z"
+    }
+  ],
+  "effort": "s",
   "created_at": "2026-11-29T01:59:55Z",
-  "updated_at": "2026-11-29T02:00:45Z",
+  "updated_at": "2026-12-11T17:00:51Z",
   "closed_at": null
 }

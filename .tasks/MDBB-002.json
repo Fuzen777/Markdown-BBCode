@@ -7,12 +7,24 @@
   "type": "bug",
   "status": "pending",
   "priority": 5,
-  "labels": [],
+  "labels": [
+    "agent-ready"
+  ],
   "order": 750.0,
   "parent": null,
   "blocked_by": [],
-  "comments": [],
+  "comments": [
+    {
+      "id": "d42ce092-142b-48c3-b9e2-b48b9c74cf08",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "### Agent-Ready Spec\n\n- **Placement & UI**: Add a quick-toggle icon button in the Navigator header action bar (`.folder-sidebar-actions` in `index.html:100-110`; widen `#folder-sidebar` `min-width` slightly from `170px` in `src/style.css:744` if needed so all 7 icons fit comfortably). Add a Material Symbols Rounded SVG icon under `src/assets/icons/`, expose `aria-pressed`, and use a custom `data-tooltip` (never duplicate native `title`).\n- **Behavior**:\n  - Defaults to `false`.\n  - Toggling ON does **not** collapse already-open siblings — it takes effect on the **next** folder expansion.\n  - When enabled, expanding a folder collapses its currently-expanded sibling folders (same parent) and prunes their expanded descendants from `FolderBrowser.expandedPaths` (`src/folder-browser.js:50, 1073-1085`).\n  - Applies at **every** nesting level (including subfolders of subfolders).\n  - Programmatic reveals (`Reveal Active File`, `Show In Folder Browser`, `expandAncestors`, `focusFolder`) obey the setting along the expanded ancestor chain.\n- **Persistence & Settings**: Persist under `folderBrowser.collapseSiblings` in `session.json` (`src/folder-browser-model.js:203-213`, `src/documents.js`) and mirror as a toggle in `Settings > General` (`src/settings/settings-dialog.js`) through the same setter.\n- **Effort (`s`)**: Single persisted boolean, sibling-pruning helper, header button + Settings toggle, and unit/Playwright tests.",
+      "created_at": "2026-12-11T17:00:51Z",
+      "updated_at": "2026-12-11T17:00:51Z"
+    }
+  ],
+  "effort": "s",
   "created_at": "2026-11-29T01:56:21Z",
-  "updated_at": "2026-11-29T02:00:47Z",
+  "updated_at": "2026-12-11T17:00:51Z",
   "closed_at": null
 }

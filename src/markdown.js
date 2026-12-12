@@ -1,7 +1,7 @@
 // ==> Section 1 - Markdown Extension Delimiters <==
 import { Mark, Node, Extension, InputRule, markInputRule, textblockTypeInputRule, getSchema, isNodeActive, mergeAttributes } from '@tiptap/core';
 import { NodeRange, Slice } from '@tiptap/pm/model';
-import { findWrapping } from '@tiptap/pm/transform';
+import { findWrapping, liftTarget } from '@tiptap/pm/transform';
 import { Plugin, PluginKey, EditorState, TextSelection } from '@tiptap/pm/state';
 import { liftListItem } from '@tiptap/pm/schema-list';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
@@ -142,47 +142,102 @@ const SpoilerBlock = Node.create({
   },
 });
 
-const CenterBlock = Node.create({
-  name: 'centerBlock', group: 'block', content: 'block+', defining: true,
-  parseHTML: () => [{ tag: 'div', getAttrs: element => element.style.textAlign === 'center' ? {} : false }],
-  renderHTML: () => ['div', { style: 'text-align: center' }, 0],
-  parseMarkdown: (token, helpers) => helpers.createNode('centerBlock', {}, helpers.parseChildren(token.tokens)),
-  renderMarkdown: (node, helpers) => `<div style="text-align: center">\n\n${helpers.renderChildren(node, '\n\n')}\n\n</div>`,
-  addCommands() {
-    return {
-      // Centering several blocks gives each block its own wrapper, so a block always carries its own alignment.
-      toggleCenter: () => ({ state, tr, dispatch, commands }) => {
-        const type = state.schema.nodes.centerBlock;
-        if (isNodeActive(state, type)) return commands.lift(type);
-        const range = state.selection.$from.blockRange(state.selection.$to);
-        if (!range || range.endIndex - range.startIndex < 2) return commands.wrapIn(type);
-        const childRanges = [];
-        let position = range.start;
-        for (let index = range.startIndex; index < range.endIndex; index++) {
-          const child = range.parent.child(index);
-          const childRange = new NodeRange(state.doc.resolve(position), state.doc.resolve(position + child.nodeSize), range.depth);
-          childRanges.push({ childRange, wrapping: findWrapping(childRange, type) });
-          position += child.nodeSize;
+const ALIGNMENT_BLOCK_TYPES = new Set(['centerBlock', 'rightBlock']);
+
+function alignmentAncestorDepth($from, $to, nodeType) {
+  const maxDepth = Math.min($from.depth, $to.depth);
+  for (let depth = maxDepth; depth > 0; depth--) {
+    if ($from.before(depth) === $to.before(depth) && $from.node(depth).type === nodeType) return depth;
+  }
+  return -1;
+}
+
+function wrapRangePerBlock(tr, range, type, apply = true) {
+  if (range.endIndex - range.startIndex < 2) {
+    const wrapping = findWrapping(range, type);
+    if (!wrapping) return false;
+    if (apply) tr.wrap(range, wrapping);
+    return true;
+  }
+  const childRanges = [];
+  let position = range.start;
+  for (let index = range.startIndex; index < range.endIndex; index++) {
+    const child = range.parent.child(index);
+    const childRange = new NodeRange(tr.doc.resolve(position), tr.doc.resolve(position + child.nodeSize), range.depth);
+    const wrapping = findWrapping(childRange, type);
+    if (!wrapping) return false;
+    childRanges.push({ childRange, wrapping });
+    position += child.nodeSize;
+  }
+  if (apply) {
+    for (const { childRange, wrapping } of childRanges.reverse()) tr.wrap(childRange, wrapping);
+  }
+  return true;
+}
+
+// Aligning several blocks gives each block its own wrapper, and switching between Center and Right swaps or re-wraps without nesting.
+function toggleAlignmentCommand(typeName, otherTypeName) {
+  return ({ state, tr, dispatch, commands }) => {
+    const type = state.schema.nodes[typeName];
+    const otherType = state.schema.nodes[otherTypeName];
+    if (!type) return false;
+    if (isNodeActive(state, type)) return commands.lift(type);
+    if (otherType && isNodeActive(state, otherType)) {
+      const { $from, $to } = state.selection;
+      const depth = alignmentAncestorDepth($from, $to, otherType);
+      if (depth > 0) {
+        const otherNode = $from.node(depth);
+        if (otherNode.childCount === 1 || ($from.index(depth) === 0 && $to.indexAfter(depth) === otherNode.childCount)) {
+          if (dispatch) tr.setNodeMarkup($from.before(depth), type);
+          return true;
         }
-        if (childRanges.some(entry => !entry.wrapping)) return commands.wrapIn(type);
-        if (dispatch) {
-          for (const { childRange, wrapping } of childRanges.reverse()) tr.wrap(childRange, wrapping);
+        const liftRange = $from.blockRange($to, node => node === otherNode);
+        const target = liftRange ? liftTarget(liftRange) : null;
+        if (liftRange && target !== null) {
+          if (!dispatch) return true;
+          tr.lift(liftRange, target);
+          const $liftedFrom = tr.selection.$from;
+          const $liftedTo = tr.selection.$to;
+          const nextRange = new NodeRange(
+            tr.doc.resolve($liftedFrom.before(target + 1)),
+            tr.doc.resolve($liftedTo.after(target + 1)),
+            target,
+          );
+          return wrapRangePerBlock(tr, nextRange, type, true);
         }
-        return true;
-      },
-    };
-  },
-  markdownTokenizer: {
-    name: 'centerBlock', level: 'block', start: source => source.toLowerCase().indexOf('<div'),
-    tokenize(source, tokens, lexer) {
-      const opening = source.match(/^<div\s+style=(['"])\s*text-align:\s*center\s*;?\s*\1\s*>/i);
-      if (!opening) return;
-      const match = closingDelimiter(source, opening[0].length, /^<\/div\s*>/i, /^<div\b[^>]*>/i);
-      if (!match) return;
-      return { type: 'centerBlock', ...match, tokens: lexer.blockTokens(match.content.trim()) };
+      }
+    }
+    const range = state.selection.$from.blockRange(state.selection.$to);
+    return range ? wrapRangePerBlock(tr, range, type, Boolean(dispatch)) : false;
+  };
+}
+
+function createAlignmentBlock(name, align, commandName, otherName) {
+  const openingPattern = new RegExp(`^<div\\s+style=(['"])\\s*text-align:\\s*${align}\\s*;?\\s*\\1\\s*>`, 'i');
+  return Node.create({
+    name, group: 'block', content: 'block+', defining: true,
+    parseHTML: () => [{ tag: 'div', getAttrs: element => (element.style.textAlign === align ? {} : false) }],
+    renderHTML: () => ['div', { style: `text-align: ${align}` }, 0],
+    parseMarkdown: (token, helpers) => helpers.createNode(name, {}, helpers.parseChildren(token.tokens)),
+    renderMarkdown: (node, helpers) => `<div style="text-align: ${align}">\n\n${helpers.renderChildren(node, '\n\n')}\n\n</div>`,
+    addCommands() {
+      return { [commandName]: () => toggleAlignmentCommand(name, otherName) };
     },
-  },
-});
+    markdownTokenizer: {
+      name, level: 'block', start: source => source.toLowerCase().indexOf('<div'),
+      tokenize(source, tokens, lexer) {
+        const opening = source.match(openingPattern);
+        if (!opening) return;
+        const match = closingDelimiter(source, opening[0].length, /^<\/div\s*>/i, /^<div\b[^>]*>/i);
+        if (!match) return;
+        return { type: name, ...match, tokens: lexer.blockTokens(match.content.trim()) };
+      },
+    },
+  });
+}
+
+const CenterBlock = createAlignmentBlock('centerBlock', 'center', 'toggleCenter', 'rightBlock');
+const RightBlock = createAlignmentBlock('rightBlock', 'right', 'toggleRight', 'centerBlock');
 
 const TextColor = Mark.create({
   name: 'textColor',
@@ -654,7 +709,7 @@ function trailingSeparatorNewlines(token) {
 
 function trailingCenterHeadingToken(token) {
   let current = token;
-  while (current?.type === 'centerBlock') {
+  while (current && ALIGNMENT_BLOCK_TYPES.has(current.type)) {
     const tokens = (current.tokens || []).filter(child => child && child.type !== 'space');
     current = tokens.at(-1);
   }
@@ -663,7 +718,7 @@ function trailingCenterHeadingToken(token) {
 
 function endsWithHeadingNode(node) {
   let current = node;
-  while (current?.type === 'centerBlock') {
+  while (current && ALIGNMENT_BLOCK_TYPES.has(current.type)) {
     current = current.content?.at(-1);
   }
   return current?.type === 'heading';
@@ -671,7 +726,7 @@ function endsWithHeadingNode(node) {
 
 function endsWithTightHeading(node) {
   let current = node;
-  while (current?.type === 'centerBlock') {
+  while (current && ALIGNMENT_BLOCK_TYPES.has(current.type)) {
     current = current.content?.at(-1);
   }
   return current?.type === 'heading' && Boolean(current?.attrs?.tightAfter);
@@ -699,7 +754,7 @@ function markTightHeadings(tokens) {
       token.tightAfter = isTightNext;
     } else if (token.type === 'heading') {
       token.tightAfter = Boolean(token.tightAfter || isTightNext);
-    } else if (token.type === 'centerBlock' && isTightNext) {
+    } else if (ALIGNMENT_BLOCK_TYPES.has(token.type) && isTightNext) {
       const innerHeading = trailingCenterHeadingToken(token);
       if (innerHeading) innerHeading.tightAfter = true;
     }
@@ -1048,7 +1103,7 @@ const UniversalBlockInputRules = Extension.create({
 
 export const editorExtensions = [
   EditorStarterKit.configure({ trailingNode: false, link: { openOnClick: false, autolink: false } }),
-  Image.configure({ inline: true, allowBase64: false, HTMLAttributes: { referrerpolicy: 'no-referrer' } }), RawInlineHtml, HtmlComment, HtmlBlock, WikiLink, InlineSpoiler, SpoilerBlock, CenterBlock, TextColor, FontFamily, Callout, ToggleSummary, ToggleBlock,
+  Image.configure({ inline: true, allowBase64: false, HTMLAttributes: { referrerpolicy: 'no-referrer' } }), RawInlineHtml, HtmlComment, HtmlBlock, WikiLink, InlineSpoiler, SpoilerBlock, CenterBlock, RightBlock, TextColor, FontFamily, Callout, ToggleSummary, ToggleBlock,
   TaskList, TaskItem.configure({ nested: true }), Table, TableRow, TableCell, TableHeader, SearchHighlight, Ligatures, BlockHighlight, ActivePlaceholder, SmartUrlPaste, MarkdownPaste, ListIndentShortcuts, VisualListItems, UniversalBlockInputRules,
 ];
 // The upstream serializer does not know that literal pipes delimit our custom spoiler marks.
@@ -1152,7 +1207,7 @@ export function parseMarkdown(source) {
   if (!documentModel.content?.length) documentModel.content = [{ type: 'paragraph' }];
   const normalizeBlocks = node => {
     node.content?.forEach(normalizeBlocks);
-    if (!['doc', 'blockquote', 'listItem', 'centerBlock', 'spoilerBlock', 'callout', 'toggleBlock', 'taskItem', 'tableCell', 'tableHeader'].includes(node.type)) return;
+    if (!['doc', 'blockquote', 'listItem', 'centerBlock', 'rightBlock', 'spoilerBlock', 'callout', 'toggleBlock', 'taskItem', 'tableCell', 'tableHeader'].includes(node.type)) return;
     if (node.type === 'toggleBlock') {
       const first = node.content?.[0]?.type === 'toggleSummary' ? node.content[0] : { type: 'toggleSummary' };
       const rest = node.content?.[0]?.type === 'toggleSummary' ? (node.content || []).slice(1) : (node.content || []);
@@ -1211,16 +1266,76 @@ function isSingleNewlineBlock(node) {
   return node?.type === 'horizontalRule'
     || node?.type === 'blockquote'
     || node?.type === 'callout'
-    || node?.type === 'codeBlock';
+    || node?.type === 'codeBlock'
+    || node?.type === 'table';
 }
 
-// A quote, callout, code block or divider inside a centered block keeps its single-newline spacing:
-// a blank line beside [center][quote] opens a large gap on Nexus.
+const YOUTUBE_ID_PATTERN = /^[0-9A-Za-z_-]{11}$/;
+
+export function extractYouTubeId(value) {
+  let parsed;
+  try {
+    parsed = new URL(String(value || '').trim());
+  } catch {
+    return null;
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) return null;
+  const host = parsed.hostname.toLowerCase().replace(/^(?:www\.|m\.)/, '');
+  if (host === 'youtu.be') {
+    const match = parsed.pathname.match(/^\/([0-9A-Za-z_-]{11})(?:\/|$)/);
+    return match ? match[1] : null;
+  }
+  if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
+    if (parsed.pathname === '/watch' || parsed.pathname === '/watch/') {
+      const videoId = parsed.searchParams.get('v') || '';
+      return YOUTUBE_ID_PATTERN.test(videoId) ? videoId : null;
+    }
+    const match = parsed.pathname.match(/^\/(?:embed|live|shorts)\/([0-9A-Za-z_-]{11})(?:\/|$)/);
+    return match ? match[1] : null;
+  }
+  return null;
+}
+
+function urlsMatch(visible, href) {
+  const normalize = value => String(value || '').trim().replace(/\/+$/, '');
+  return normalize(visible) === normalize(href);
+}
+
+function nexusSoleYouTubeId(paragraphNode) {
+  const children = (paragraphNode?.content || []).filter(child => {
+    if (child.type === 'text' && !(child.marks || []).length && !String(child.text || '').trim()) return false;
+    if (child.type === 'hardBreak') return false;
+    return true;
+  });
+  if (!children.length) return null;
+
+  if (children.length === 1 && children[0].type === 'image') {
+    return extractYouTubeId(children[0].attrs?.src || '');
+  }
+
+  if (children.every(child => child.type === 'text' && (child.marks || []).length === 1 && child.marks[0].type === 'link')) {
+    const href = children[0].marks[0].attrs?.href || '';
+    if (children.every(child => (child.marks[0].attrs?.href || '') === href)) {
+      const visible = children.map(child => child.text || '').join('').trim();
+      if (urlsMatch(visible, href)) return extractYouTubeId(href);
+    }
+  }
+
+  if (children.every(child => child.type === 'text' && !(child.marks || []).length)) {
+    const text = children.map(child => child.text || '').join('').trim();
+    if (text && !/\s/.test(text)) return extractYouTubeId(text);
+  }
+
+  return null;
+}
+
+// A quote, callout, code block, table or divider inside an aligned block keeps its single-newline spacing:
+// a blank line beside [center][quote] or [right][quote] opens a large gap on Nexus.
 function centeredEdgeBlock(node, edge) {
-  if (node?.type !== 'centerBlock') return null;
+  if (!ALIGNMENT_BLOCK_TYPES.has(node?.type)) return null;
   let current = node;
-  while (current?.type === 'centerBlock') current = edge === 'first' ? current.content?.[0] : current.content?.at(-1);
-  return ['horizontalRule', 'blockquote', 'callout', 'codeBlock'].includes(current?.type) ? current : null;
+  while (current && ALIGNMENT_BLOCK_TYPES.has(current.type)) current = edge === 'first' ? current.content?.[0] : current.content?.at(-1);
+  return ['horizontalRule', 'blockquote', 'callout', 'codeBlock', 'table'].includes(current?.type) ? current : null;
 }
 
 function nexusSeparatorNewlines(previousNode, nextNode) {
@@ -1254,11 +1369,26 @@ function headingBlankRuns(nodes) {
 }
 
 function formatNexusList(tag, items) {
-  const rendered = (items || []).map(bbcodeNode).join('\n');
+  const rendered = (items || []).map(item => bbcodeNode(item, false)).join('\n');
   return rendered ? `[${tag}]${rendered}\n[/list]` : `[${tag}][/list]`;
 }
 
-function joinNexusBlocks(nodes) {
+function formatNexusTableCell(tag, node) {
+  const body = joinNexusBlocks(node.content, false);
+  if (!body) return `[${tag}][/${tag}]`;
+  const align = node.attrs?.align;
+  if (align === 'center') {
+    const alreadyCentered = node.content?.length === 1 && node.content[0]?.type === 'centerBlock';
+    return `[${tag}]${alreadyCentered ? body : `[center]${body}[/center]`}[/${tag}]`;
+  }
+  if (align === 'right') {
+    const alreadyRight = node.content?.length === 1 && node.content[0]?.type === 'rightBlock';
+    return `[${tag}]${alreadyRight ? body : `[right]${body}[/right]`}[/${tag}]`;
+  }
+  return `[${tag}]${body}[/${tag}]`;
+}
+
+function joinNexusBlocks(nodes, allowEmbed = true) {
   const list = nodes || [];
   const { skipped, blankLines } = headingBlankRuns(list);
   let result = '';
@@ -1266,31 +1396,39 @@ function joinNexusBlocks(nodes) {
   for (let index = 0; index < list.length; index++) {
     if (skipped.has(index)) continue;
     if (previous >= 0) result += '\n'.repeat(nexusSeparatorNewlines(list[previous], list[index]) + (blankLines.get(previous) || 0));
-    result += bbcodeNode(list[index]);
+    result += bbcodeNode(list[index], allowEmbed);
     previous = index;
   }
   return result;
 }
 
-function bbcodeNode(node) {
+export function bbcodeNode(node, allowEmbed = true) {
   if (node.type === 'text') {
     let content = node.text;
-    for (const mark of [...(withoutWikiLink(withoutRawInlineHtml(node)).marks || [])].reverse()) {
-      const wrappers = { bold: ['[b]', '[/b]'], italic: ['[i]', '[/i]'], underline: ['[u]', '[/u]'], strike: ['[s]', '[/s]'], spoiler: ['[spoiler]', '[/spoiler]'], code: ['[code]', '[/code]'] };
+    const marks = withoutWikiLink(withoutRawInlineHtml(node)).marks || [];
+    const hasCode = marks.some(mark => mark.type === 'code');
+    for (const mark of [...marks].reverse()) {
+      if (hasCode && mark.type === 'fontFamily') continue;
+      const wrappers = { bold: ['[b]', '[/b]'], italic: ['[i]', '[/i]'], underline: ['[u]', '[/u]'], strike: ['[s]', '[/s]'], spoiler: ['[spoiler]', '[/spoiler]'], code: ['[font=Courier New]', '[/font]'] };
       const wrapper = mark.type === 'textColor' ? [`[color=${normalizeColor(mark.attrs.color)}]`, '[/color]']
         : mark.type === 'fontFamily' ? [`[font=${normalizeFontName(mark.attrs.font) || 'Georgia'}]`, '[/font]']
         : mark.type === 'link' ? [`[url=${safeUrl(mark.attrs.href)}]`, '[/url]'] : wrappers[mark.type];
       if (!wrapper) throw new Error(`Unsupported text formatting: ${mark.type}`);
-      if (mark.type === 'code' && /\[\/code\]/i.test(content)) throw new Error('Code contains a closing BBCode code tag and cannot be exported safely.');
       content = wrapper[0] + content + wrapper[1];
     }
     return content;
   }
-  const inline = () => (node.content || []).map(bbcodeNode).join('');
-  const blocks = () => joinNexusBlocks(node.content);
+  const inline = () => (node.content || []).map(child => bbcodeNode(child, false)).join('');
+  const blocks = () => joinNexusBlocks(node.content, allowEmbed);
   switch (node.type) {
     case 'doc': return blocks();
-    case 'paragraph': return inline();
+    case 'paragraph': {
+      if (allowEmbed) {
+        const youtubeId = nexusSoleYouTubeId(node);
+        if (youtubeId) return `[youtube]${youtubeId}[/youtube]`;
+      }
+      return inline();
+    }
     case 'heading': return `[size=${7 - node.attrs.level}][b]${inline()}[/b][/size]`;
     case 'hardBreak': return '\n';
     case 'horizontalRule': return '[line]';
@@ -1302,15 +1440,16 @@ function bbcodeNode(node) {
       const children = node.content || [];
       const summaryNode = children[0]?.type === 'toggleSummary' ? children[0] : null;
       const bodyNodes = summaryNode ? children.slice(1) : children;
-      const summary = summaryNode ? (summaryNode.content || []).map(bbcodeNode).join('') : '';
+      const summary = summaryNode ? (summaryNode.content || []).map(child => bbcodeNode(child, false)).join('') : '';
       const headingLevel = Number(summaryNode?.attrs?.headingLevel) || 0;
       const formattedSummary = summary
         ? (headingLevel > 0 ? `[size=${7 - headingLevel}][b]${summary}[/b][/size]` : `[b]${summary}[/b]`)
         : '';
-      const body = joinNexusBlocks(bodyNodes);
+      const body = joinNexusBlocks(bodyNodes, allowEmbed);
       return `[spoiler]${formattedSummary ? `${formattedSummary}${body ? '\n' : ''}` : ''}${body}[/spoiler]`;
     }
     case 'centerBlock': return `[center]${blocks()}[/center]`;
+    case 'rightBlock': return `[right]${blocks()}[/right]`;
     case 'spoilerBlock': return `[spoiler]${blocks()}[/spoiler]`;
     case 'codeBlock': {
       const text = (node.content || []).map(child => child.text || '').join('');
@@ -1321,16 +1460,19 @@ function bbcodeNode(node) {
     case 'orderedList':
       if (node.attrs?.start && node.attrs.start !== 1) throw new Error('Nexus export supports numbered lists starting at 1.');
       return formatNexusList('list=1', node.content);
-    case 'listItem': return `[*]${blocks()}`;
+    case 'listItem': return `[*]${joinNexusBlocks(node.content, false)}`;
     case 'taskList': return formatNexusList('list', node.content);
-    case 'taskItem': return `[*][${node.attrs.checked ? 'x' : ' '}] ${blocks()}`;
-    case 'table': return (node.content || []).map(bbcodeNode).join('\n');
-    case 'tableRow': return (node.content || []).map(bbcodeNode).join(' | ');
-    case 'tableHeader': return `[b]${blocks()}[/b]`;
-    case 'tableCell': return blocks();
+    case 'taskItem': return `[*][${node.attrs.checked ? 'x' : ' '}] ${joinNexusBlocks(node.content, false)}`;
+    case 'table': {
+      const rows = (node.content || []).map(row => bbcodeNode(row, false)).join('\n');
+      return rows ? `[table]\n${rows}\n[/table]` : '[table][/table]';
+    }
+    case 'tableRow': return `[tr]${(node.content || []).map(cell => bbcodeNode(cell, false)).join('')}[/tr]`;
+    case 'tableHeader': return formatNexusTableCell('th', node);
+    case 'tableCell': return formatNexusTableCell('td', node);
     case 'callout': {
       const children = node.content || [];
-      const body = joinNexusBlocks(children);
+      const body = joinNexusBlocks(children, allowEmbed);
       const titleGap = children.length ? '\n'.repeat(nexusSeparatorNewlines({ type: 'heading' }, children[0])) : '';
       const content = `[b]${calloutTitle(node.attrs)}[/b]${body ? titleGap + body : ''}`;
       return `[quote]${node.attrs.fold ? '[spoiler]' + content + '[/spoiler]' : content}[/quote]`;
@@ -1511,7 +1653,6 @@ function convertMarkdownToBBCode(source, target) {
   }
   const warnings = new Set();
   const inspect = node => {
-    if (node.type === 'table') warnings.add('Tables are exported as text rows; column alignment is not retained.');
     if (node.type === 'taskList') warnings.add('Task checkboxes are exported as text, not interactive controls.');
     if (node.type === 'callout') warnings.add('Callouts are exported as titled quotes; collapsible callouts use spoilers.');
     if ((isRawInlineHtml(node) && !isInlineHtmlComment(node)) || node.type === 'htmlBlock') warnings.add(RAW_HTML_WARNING);

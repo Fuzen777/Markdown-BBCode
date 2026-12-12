@@ -30,9 +30,9 @@ test('inline code coexists with bold, italic, strike, link, spoiler and color an
 });
 
 test('BBCode converters nest code innermost for combined marks', () => {
-  assert.equal(markdownToBBCodeWithWarnings('**`x`**', 'nexus').bbcode, '[b][code]x[/code][/b]');
+  assert.equal(markdownToBBCodeWithWarnings('**`x`**', 'nexus').bbcode, '[b][font=Courier New]x[/font][/b]');
   assert.equal(markdownToBBCodeWithWarnings('*`x`*', 'steam').bbcode, '[i][code]x[/code][/i]');
-  assert.equal(markdownToBBCodeWithWarnings('[`x`](https://example.com)', 'nexus').bbcode, '[url=https://example.com][code]x[/code][/url]');
+  assert.equal(markdownToBBCodeWithWarnings('[`x`](https://example.com)', 'nexus').bbcode, '[url=https://example.com][font=Courier New]x[/font][/url]');
   assert.equal(markdownToBBCodeWithWarnings('||`x`||', 'steam').bbcode, '[spoiler][code]x[/code][/spoiler]');
 });
 

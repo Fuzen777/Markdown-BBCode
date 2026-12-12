@@ -9,10 +9,12 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashSet, VecDeque},
+    ffi::c_void,
     fs,
     io::{Cursor, Write},
     path::{Component, Path, PathBuf},
     sync::Mutex,
+    time::{SystemTime, UNIX_EPOCH},
 };
 use tauri::{Emitter, Manager};
 use tauri_plugin_updater::UpdaterExt;
@@ -1623,9 +1625,18 @@ async fn install_update(
 }
 
 // ==> Section 3 - Portable Window Lifecycle <==
+const GRACEFUL_CLOSE_FLAG: &str = "--graceful-close";
+const NO_DEELEVATE_FLAG: &str = "--no-deelevate";
+const MAX_DIAGNOSTIC_LOG_BYTES: usize = 16 * 1024;
+const DIAGNOSTIC_LOG_FILE: &str = "launch-diagnostics.log";
+
+fn isKnownAppFlag(argument: &str) -> bool {
+    matches!(argument, GRACEFUL_CLOSE_FLAG | NO_DEELEVATE_FLAG)
+}
+
 fn argumentPaths(arguments: impl Iterator<Item = String>, workingDirectory: &Path) -> Vec<String> {
     arguments
-        .filter(|argument| !argument.starts_with('-'))
+        .filter(|argument| !argument.trim().is_empty() && !isKnownAppFlag(argument))
         .map(|argument| {
             workingDirectory
                 .join(argument)
@@ -1642,7 +1653,462 @@ where
 {
     arguments
         .into_iter()
-        .any(|arg| arg.as_ref() == "--graceful-close")
+        .any(|arg| arg.as_ref() == GRACEFUL_CLOSE_FLAG)
+}
+
+fn hasNoDeelevateFlag<I, S>(arguments: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    arguments
+        .into_iter()
+        .any(|arg| arg.as_ref() == NO_DEELEVATE_FLAG)
+}
+
+fn shouldAttemptDeelevate<I, S>(arguments: I, noDeelevateEnv: bool, cdpEnv: bool) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    if noDeelevateEnv || cdpEnv {
+        return false;
+    }
+    let collected: Vec<String> = arguments
+        .into_iter()
+        .map(|arg| arg.as_ref().to_owned())
+        .collect();
+    !hasGracefulCloseFlag(collected.iter()) && !hasNoDeelevateFlag(collected.iter())
+}
+
+fn appendDiagnosticLog(dataDirectory: &Path, message: &str) {
+    let cleanMessage = message.replace(['\r', '\n'], " ");
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    let line = format!("[{timestamp} pid={}] {cleanMessage}\n", std::process::id());
+    let logPath = dataDirectory.join(DIAGNOSTIC_LOG_FILE);
+    let mut combined = fs::read_to_string(&logPath).unwrap_or_default();
+    combined.push_str(&line);
+    if combined.len() > MAX_DIAGNOSTIC_LOG_BYTES {
+        let targetKeep = MAX_DIAGNOSTIC_LOG_BYTES / 2;
+        let mut trimStart = combined.len().saturating_sub(targetKeep);
+        while !combined.is_char_boundary(trimStart) && trimStart < combined.len() {
+            trimStart += 1;
+        }
+        if let Some(newlineOffset) = combined[trimStart..].find('\n') {
+            trimStart += newlineOffset + 1;
+        }
+        if trimStart < combined.len() {
+            combined = combined[trimStart..].to_owned();
+        } else {
+            combined = line;
+            if combined.len() > MAX_DIAGNOSTIC_LOG_BYTES {
+                let mut start = combined.len() - MAX_DIAGNOSTIC_LOG_BYTES;
+                while !combined.is_char_boundary(start) {
+                    start += 1;
+                }
+                combined = combined[start..].to_owned();
+            }
+        }
+    }
+    let _ = fs::write(&logPath, combined);
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn quoteWindowsArg(argument: &str) -> String {
+    if !argument.is_empty()
+        && !argument
+            .chars()
+            .any(|ch| matches!(ch, ' ' | '\t' | '\n' | '\x0B' | '"'))
+    {
+        return argument.to_owned();
+    }
+    let mut quoted = String::from('"');
+    let mut backslashes = 0usize;
+    for ch in argument.chars() {
+        if ch == '\\' {
+            backslashes += 1;
+        } else if ch == '"' {
+            for _ in 0..(backslashes * 2 + 1) {
+                quoted.push('\\');
+            }
+            quoted.push('"');
+            backslashes = 0;
+        } else {
+            for _ in 0..backslashes {
+                quoted.push('\\');
+            }
+            backslashes = 0;
+            quoted.push(ch);
+        }
+    }
+    for _ in 0..(backslashes * 2) {
+        quoted.push('\\');
+    }
+    quoted.push('"');
+    quoted
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn buildDeelevateCommandLine(executablePath: &Path, rawArgs: &[String]) -> String {
+    let mut parts = Vec::with_capacity(rawArgs.len() + 2);
+    parts.push(quoteWindowsArg(&executablePath.to_string_lossy()));
+    parts.push(NO_DEELEVATE_FLAG.to_owned());
+    for arg in rawArgs {
+        if arg != NO_DEELEVATE_FLAG {
+            parts.push(quoteWindowsArg(arg));
+        }
+    }
+    parts.join(" ")
+}
+
+#[cfg(target_os = "windows")]
+enum DeelevateOutcome {
+    NotElevated,
+    Relaunched,
+    Fallback(String),
+}
+
+#[cfg(target_os = "windows")]
+fn tryDeelevateOnLaunch(
+    executablePath: &Path,
+    rawArgs: &[String],
+    workingDirectory: &Path,
+) -> DeelevateOutcome {
+    use std::os::windows::ffi::OsStrExt;
+
+    const TOKEN_ASSIGN_PRIMARY: u32 = 0x0001;
+    const TOKEN_DUPLICATE: u32 = 0x0002;
+    const TOKEN_QUERY: u32 = 0x0008;
+    const TOKEN_ADJUST_PRIVILEGES: u32 = 0x0020;
+    const TOKEN_ADJUST_DEFAULT: u32 = 0x0080;
+    const TOKEN_ADJUST_SESSIONID: u32 = 0x0100;
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const TOKEN_ELEVATION_CLASS: u32 = 20;
+    const SECURITY_IMPERSONATION: u32 = 2;
+    const TOKEN_PRIMARY: u32 = 1;
+    const SE_PRIVILEGE_ENABLED: u32 = 0x0000_0002;
+
+    #[repr(C)]
+    struct Luid {
+        lowPart: u32,
+        highPart: i32,
+    }
+
+    #[repr(C)]
+    struct LuidAndAttributes {
+        luid: Luid,
+        attributes: u32,
+    }
+
+    #[repr(C)]
+    struct TokenPrivileges {
+        privilegeCount: u32,
+        privileges: [LuidAndAttributes; 1],
+    }
+
+    #[repr(C)]
+    struct TokenElevation {
+        tokenIsElevated: u32,
+    }
+
+    #[repr(C)]
+    struct StartupInfoW {
+        cb: u32,
+        lpReserved: *mut u16,
+        lpDesktop: *mut u16,
+        lpTitle: *mut u16,
+        dwX: u32,
+        dwY: u32,
+        dwXSize: u32,
+        dwYSize: u32,
+        dwXCountChars: u32,
+        dwYCountChars: u32,
+        dwFillAttribute: u32,
+        dwFlags: u32,
+        wShowWindow: u16,
+        cbReserved2: u16,
+        lpReserved2: *mut u8,
+        hStdInput: *mut c_void,
+        hStdOutput: *mut c_void,
+        hStdError: *mut c_void,
+    }
+
+    #[repr(C)]
+    struct ProcessInformation {
+        hProcess: *mut c_void,
+        hThread: *mut c_void,
+        dwProcessId: u32,
+        dwThreadId: u32,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn OpenProcess(desiredAccess: u32, inheritHandle: i32, processId: u32) -> *mut c_void;
+        fn CloseHandle(object: *mut c_void) -> i32;
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetShellWindow() -> *mut c_void;
+        fn GetWindowThreadProcessId(hwnd: *mut c_void, processId: *mut u32) -> u32;
+    }
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn OpenProcessToken(
+            processHandle: *mut c_void,
+            desiredAccess: u32,
+            tokenHandle: *mut *mut c_void,
+        ) -> i32;
+        fn GetTokenInformation(
+            tokenHandle: *mut c_void,
+            tokenInformationClass: u32,
+            tokenInformation: *mut c_void,
+            tokenInformationLength: u32,
+            returnLength: *mut u32,
+        ) -> i32;
+        fn LookupPrivilegeValueW(systemName: *const u16, name: *const u16, luid: *mut Luid) -> i32;
+        fn AdjustTokenPrivileges(
+            tokenHandle: *mut c_void,
+            disableAllPrivileges: i32,
+            newState: *const TokenPrivileges,
+            bufferLength: u32,
+            previousState: *mut c_void,
+            returnLength: *mut u32,
+        ) -> i32;
+        fn DuplicateTokenEx(
+            existingToken: *mut c_void,
+            desiredAccess: u32,
+            tokenAttributes: *const c_void,
+            impersonationLevel: u32,
+            tokenType: u32,
+            newToken: *mut *mut c_void,
+        ) -> i32;
+        fn CreateProcessWithTokenW(
+            token: *mut c_void,
+            logonFlags: u32,
+            applicationName: *const u16,
+            commandLine: *mut u16,
+            creationFlags: u32,
+            environment: *const c_void,
+            currentDirectory: *const u16,
+            startupInfo: *const StartupInfoW,
+            processInformation: *mut ProcessInformation,
+        ) -> i32;
+    }
+
+    struct OwnedHandle(*mut c_void);
+    impl Drop for OwnedHandle {
+        fn drop(&mut self) {
+            if !self.0.is_null() && self.0 != (-1isize as *mut c_void) {
+                unsafe {
+                    CloseHandle(self.0);
+                }
+            }
+        }
+    }
+
+    fn toWideNull(value: &str) -> Vec<u16> {
+        std::ffi::OsStr::new(value)
+            .encode_wide()
+            .chain(Some(0))
+            .collect()
+    }
+
+    fn isTokenElevated(token: *mut c_void) -> Option<bool> {
+        let mut elevation = TokenElevation { tokenIsElevated: 0 };
+        let mut returned = 0u32;
+        let ok = unsafe {
+            GetTokenInformation(
+                token,
+                TOKEN_ELEVATION_CLASS,
+                (&mut elevation as *mut TokenElevation).cast::<c_void>(),
+                std::mem::size_of::<TokenElevation>() as u32,
+                &mut returned,
+            )
+        };
+        (ok != 0).then_some(elevation.tokenIsElevated != 0)
+    }
+
+    fn enablePrivilege(token: *mut c_void, name: &str) {
+        let wideName = toWideNull(name);
+        let mut luid = Luid {
+            lowPart: 0,
+            highPart: 0,
+        };
+        if unsafe { LookupPrivilegeValueW(std::ptr::null(), wideName.as_ptr(), &mut luid) } == 0 {
+            return;
+        }
+        let privileges = TokenPrivileges {
+            privilegeCount: 1,
+            privileges: [LuidAndAttributes {
+                luid,
+                attributes: SE_PRIVILEGE_ENABLED,
+            }],
+        };
+        unsafe {
+            AdjustTokenPrivileges(
+                token,
+                0,
+                &privileges,
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            );
+        }
+    }
+
+    let mut rawSelfToken: *mut c_void = std::ptr::null_mut();
+    if unsafe {
+        OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES,
+            &mut rawSelfToken,
+        )
+    } == 0
+    {
+        return DeelevateOutcome::NotElevated;
+    }
+    let selfToken = OwnedHandle(rawSelfToken);
+    if !isTokenElevated(selfToken.0).unwrap_or(false) {
+        return DeelevateOutcome::NotElevated;
+    }
+
+    enablePrivilege(selfToken.0, "SeIncreaseQuotaPrivilege");
+    enablePrivilege(selfToken.0, "SeImpersonatePrivilege");
+
+    let shellHwnd = unsafe { GetShellWindow() };
+    if shellHwnd.is_null() {
+        return DeelevateOutcome::Fallback(
+            "de-elevation skipped: Explorer shell window unavailable".into(),
+        );
+    }
+    let mut shellPid = 0u32;
+    unsafe { GetWindowThreadProcessId(shellHwnd, &mut shellPid) };
+    if shellPid == 0 {
+        return DeelevateOutcome::Fallback(
+            "de-elevation skipped: Explorer shell PID unavailable".into(),
+        );
+    }
+
+    let rawShellProcess = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, shellPid) };
+    if rawShellProcess.is_null() {
+        return DeelevateOutcome::Fallback(format!(
+            "de-elevation OpenProcess failed: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let shellProcess = OwnedHandle(rawShellProcess);
+
+    let mut rawShellToken: *mut c_void = std::ptr::null_mut();
+    if unsafe {
+        OpenProcessToken(
+            shellProcess.0,
+            TOKEN_DUPLICATE | TOKEN_QUERY,
+            &mut rawShellToken,
+        )
+    } == 0
+    {
+        return DeelevateOutcome::Fallback(format!(
+            "de-elevation OpenProcessToken(shell) failed: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let shellToken = OwnedHandle(rawShellToken);
+    if isTokenElevated(shellToken.0).unwrap_or(true) {
+        return DeelevateOutcome::Fallback(
+            "de-elevation skipped: Explorer shell process is elevated".into(),
+        );
+    }
+
+    let mut rawPrimaryToken: *mut c_void = std::ptr::null_mut();
+    let desiredAccess = TOKEN_QUERY
+        | TOKEN_ASSIGN_PRIMARY
+        | TOKEN_DUPLICATE
+        | TOKEN_ADJUST_DEFAULT
+        | TOKEN_ADJUST_SESSIONID;
+    if unsafe {
+        DuplicateTokenEx(
+            shellToken.0,
+            desiredAccess,
+            std::ptr::null(),
+            SECURITY_IMPERSONATION,
+            TOKEN_PRIMARY,
+            &mut rawPrimaryToken,
+        )
+    } == 0
+    {
+        return DeelevateOutcome::Fallback(format!(
+            "de-elevation DuplicateTokenEx failed: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let primaryToken = OwnedHandle(rawPrimaryToken);
+
+    let exeWide: Vec<u16> = executablePath
+        .as_os_str()
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    let mut cmdWide = toWideNull(&buildDeelevateCommandLine(executablePath, rawArgs));
+    let cwdWide: Option<Vec<u16>> = (!workingDirectory.as_os_str().is_empty()).then(|| {
+        workingDirectory
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect()
+    });
+    let mut startupInfo: StartupInfoW = unsafe { std::mem::zeroed() };
+    startupInfo.cb = std::mem::size_of::<StartupInfoW>() as u32;
+    let mut procInfo = ProcessInformation {
+        hProcess: std::ptr::null_mut(),
+        hThread: std::ptr::null_mut(),
+        dwProcessId: 0,
+        dwThreadId: 0,
+    };
+
+    let created = unsafe {
+        CreateProcessWithTokenW(
+            primaryToken.0,
+            0,
+            exeWide.as_ptr(),
+            cmdWide.as_mut_ptr(),
+            0,
+            std::ptr::null(),
+            cwdWide.as_ref().map_or(std::ptr::null(), Vec::as_ptr),
+            &startupInfo,
+            &mut procInfo,
+        )
+    };
+    if created == 0 {
+        return DeelevateOutcome::Fallback(format!(
+            "de-elevation CreateProcessWithTokenW failed: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let _childProcess = OwnedHandle(procInfo.hProcess);
+    let _childThread = OwnedHandle(procInfo.hThread);
+    DeelevateOutcome::Relaunched
+}
+
+#[cfg(not(target_os = "windows"))]
+enum DeelevateOutcome {
+    NotElevated,
+    Relaunched,
+    Fallback(String),
+}
+
+#[cfg(not(target_os = "windows"))]
+fn tryDeelevateOnLaunch(
+    _executablePath: &Path,
+    _rawArgs: &[String],
+    _workingDirectory: &Path,
+) -> DeelevateOutcome {
+    DeelevateOutcome::NotElevated
 }
 
 struct ContextMenuEntry {
@@ -1826,8 +2292,19 @@ fn main() {
         .to_path_buf();
     let isPortable = detectPortableMode(&executableDir);
     let workingDirectory = std::env::current_dir().unwrap_or_default();
-    let gracefulCloseRequested = hasGracefulCloseFlag(std::env::args().skip(1));
-    let pendingPaths = argumentPaths(std::env::args().skip(1), &workingDirectory);
+    let rawArgs: Vec<String> = std::env::args().skip(1).collect();
+    let noDeelevateEnv = std::env::var_os("MBB_NO_DEELEVATE").is_some();
+    let cdpEnv = std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_some();
+    let mut deelevateFallbackNote: Option<String> = None;
+    if shouldAttemptDeelevate(rawArgs.iter(), noDeelevateEnv, cdpEnv) {
+        match tryDeelevateOnLaunch(&executablePath, &rawArgs, &workingDirectory) {
+            DeelevateOutcome::Relaunched => std::process::exit(0),
+            DeelevateOutcome::Fallback(reason) => deelevateFallbackNote = Some(reason),
+            DeelevateOutcome::NotElevated => {}
+        }
+    }
+    let gracefulCloseRequested = hasGracefulCloseFlag(rawArgs.iter());
+    let pendingPaths = argumentPaths(rawArgs.into_iter(), &workingDirectory);
     tauri::Builder::default()
         .manage(PendingState {
             pendingPaths: Mutex::new(pendingPaths),
@@ -1840,17 +2317,38 @@ fn main() {
                     }
                     return;
                 }
+                let resolved = argumentPaths(
+                    arguments.into_iter().skip(1),
+                    Path::new(&workingDirectory),
+                );
                 let state = app.state::<PendingState>();
                 if let Ok(mut pendingPaths) = state.pendingPaths.lock() {
-                    pendingPaths.extend(argumentPaths(
-                        arguments.into_iter().skip(1),
-                        Path::new(&workingDirectory),
-                    ));
+                    pendingPaths.extend(resolved.iter().cloned());
+                } else if let Some(appState) = app.try_state::<AppState>() {
+                    appendDiagnosticLog(
+                        &appState.dataDirectory,
+                        "single-instance handoff: failed to lock pendingPaths",
+                    );
                 }
-                let _ = app.emit("open-files", ());
                 if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
                     let _ = window.unminimize();
                     let _ = window.set_focus();
+                } else if let Some(appState) = app.try_state::<AppState>() {
+                    appendDiagnosticLog(
+                        &appState.dataDirectory,
+                        "single-instance handoff: main window unavailable",
+                    );
+                }
+                if !resolved.is_empty() {
+                    if let Err(error) = app.emit("open-files", ()) {
+                        if let Some(appState) = app.try_state::<AppState>() {
+                            appendDiagnosticLog(
+                                &appState.dataDirectory,
+                                &format!("single-instance emit open-files failed: {error}"),
+                            );
+                        }
+                    }
                 }
             },
         ))
@@ -1868,6 +2366,9 @@ fn main() {
             };
             fs::create_dir_all(&dataDirectory)
                 .expect("Application data folder must be writable. Move the app to a writable folder.");
+            if let Some(note) = deelevateFallbackNote.take() {
+                appendDiagnosticLog(&dataDirectory, &note);
+            }
             app.manage(AppState {
                 dataDirectory: dataDirectory.clone(),
                 writeLock: Mutex::new(()),
@@ -1918,15 +2419,18 @@ fn main() {
                     }
                     tauri::DragDropEvent::Drop { paths, .. } => {
                         let _ = window.emit("file-drag", false);
-                        let state = window.state::<PendingState>();
-                        if let Ok(mut pendingPaths) = state.pendingPaths.lock() {
-                            pendingPaths.extend(
-                                paths.iter().map(|path| path.to_string_lossy().into_owned()),
-                            );
+                        if !paths.is_empty() {
+                            let state = window.state::<PendingState>();
+                            if let Ok(mut pendingPaths) = state.pendingPaths.lock() {
+                                pendingPaths.extend(
+                                    paths.iter().map(|path| path.to_string_lossy().into_owned()),
+                                );
+                            }
+                            let _ = window.show();
+                            let _ = window.unminimize();
+                            let _ = window.set_focus();
+                            let _ = window.emit("open-files", ());
                         }
-                        let _ = window.emit("open-files", ());
-                        let _ = window.unminimize();
-                        let _ = window.set_focus();
                     }
                     _ => {}
                 }
@@ -2444,14 +2948,74 @@ mod tests {
         assert!(hasGracefulCloseFlag(["--graceful-close"]));
         assert!(hasGracefulCloseFlag(["notes.md", "--graceful-close"]));
         assert!(!hasGracefulCloseFlag(["notes.md", "--other-flag"]));
+        assert!(hasNoDeelevateFlag(["--no-deelevate"]));
+        assert!(!hasNoDeelevateFlag(["notes.md"]));
+
+        assert!(shouldAttemptDeelevate(["doc.md"], false, false));
+        assert!(!shouldAttemptDeelevate(["--graceful-close"], false, false));
+        assert!(!shouldAttemptDeelevate(
+            ["--no-deelevate", "doc.md"],
+            false,
+            false
+        ));
+        assert!(!shouldAttemptDeelevate(["doc.md"], true, false));
+        assert!(!shouldAttemptDeelevate(["doc.md"], false, true));
 
         let args = vec![
             "--graceful-close".to_owned(),
+            "--no-deelevate".to_owned(),
+            "".to_owned(),
+            "   ".to_owned(),
             "doc.md".to_owned(),
-            "-x".to_owned(),
+            "-notes.md".to_owned(),
         ];
         let paths = argumentPaths(args.into_iter(), Path::new(r"C:\Workspace"));
-        assert_eq!(paths, vec![r"C:\Workspace\doc.md".to_owned()]);
+        assert_eq!(
+            paths,
+            vec![
+                r"C:\Workspace\doc.md".to_owned(),
+                r"C:\Workspace\-notes.md".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn quotes_windows_deelevate_command_line_safely() {
+        assert_eq!(quoteWindowsArg("simple.md"), "simple.md");
+        assert_eq!(quoteWindowsArg(""), "\"\"");
+        assert_eq!(
+            quoteWindowsArg(r"C:\My Docs\readme.md"),
+            "\"C:\\My Docs\\readme.md\""
+        );
+        assert_eq!(quoteWindowsArg("a\"b"), "\"a\\\"b\"");
+        assert_eq!(quoteWindowsArg("trail\\"), "trail\\");
+        assert_eq!(quoteWindowsArg("trail dir\\"), "\"trail dir\\\\\"");
+        assert_eq!(quoteWindowsArg("-notes.md"), "-notes.md");
+
+        let cmd = buildDeelevateCommandLine(
+            Path::new(r"D:\Apps\Markdown BBCode\Markdown BBCode.exe"),
+            &[
+                r"C:\My Docs\guide.md".to_owned(),
+                "-notes.md".to_owned(),
+                "--no-deelevate".to_owned(),
+            ],
+        );
+        assert_eq!(
+            cmd,
+            "\"D:\\Apps\\Markdown BBCode\\Markdown BBCode.exe\" --no-deelevate \"C:\\My Docs\\guide.md\" -notes.md"
+        );
+    }
+
+    #[test]
+    fn bounds_diagnostic_log_size() {
+        let dir = tempfile::tempdir().unwrap();
+        for index in 0..300 {
+            appendDiagnosticLog(dir.path(), &format!("entry-{index:03} {}", "x".repeat(120)));
+        }
+        let log = fs::read_to_string(dir.path().join(DIAGNOSTIC_LOG_FILE)).unwrap();
+        assert!(log.len() <= MAX_DIAGNOSTIC_LOG_BYTES);
+        assert!(log.contains("entry-299"));
+        assert!(!log.contains("entry-000"));
     }
 
     #[test]

@@ -8,13 +8,24 @@
   "status": "pending",
   "priority": 5,
   "labels": [
-    "quick-win"
+    "quick-win",
+    "agent-ready"
   ],
   "order": 5000.0,
   "parent": null,
   "blocked_by": [],
-  "comments": [],
+  "comments": [
+    {
+      "id": "c293b170-dde6-447b-865b-d2bb87d80017",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "### Agent-Ready Spec\n\n- **Scope**: Converting **either a single block OR a multi-block selection** via `Turn Into -> Code Block` (Visual and Hybrid) produces **one single code block** preserving the raw Markdown/HTML source.\n- **Exact Requirements**:\n  1. **Single block** (`src/block-controls.js:157-165, 1646`, `src/visual-editor.js:758`, `src/hybrid-editor.js:1897-1962`, `src/source-formatting.js:774-800`): preserve raw Markdown/HTML source (headings, lists, quotes, callouts, toggles, alignment wrappers, inline Markdown/HTML) instead of flattening via `textBetween` / `unwrapBlockLines`. Also allow `table`, `htmlBlock`, `htmlComment`, and `horizontalRule` to convert into `codeBlock` (Visual currently excludes them via `isFixedBlock`/`hasTable`).\n  2. **Multi-block** (`convertSelectedUnits` in `src/block-controls.js:1662-1796`, `turnIntoSelected` in `src/hybrid-editor.js:1964-2033`): combine all selected units in document order into **one** code block rather than N separate code blocks.\n  3. **Non-contiguous selections (`Ctrl+Click`)**: merge into one code block at the first selected block's position, removing the remaining selected blocks cleanly (matching `wrapSelected` at `src/block-controls.js:2275-2323`).\n  4. **Fencing & undo**: use dynamic CommonMark fence lengths (` ```` `, etc.) whenever inner backticks exist; apply in a single undo step and keep block selection active.\n- **Effort (`m`)**: Visual ProseMirror serialization (reusing `wrapUnitsAsPayload` + `serializeMarkdown`) + Hybrid/source-formatting refactor + single/multi/non-contiguous/table/HTML tests.",
+      "created_at": "2026-12-11T17:00:51Z",
+      "updated_at": "2026-12-11T17:00:51Z"
+    }
+  ],
+  "effort": "m",
   "created_at": "2026-11-29T02:01:12Z",
-  "updated_at": "2026-11-29T02:01:12Z",
+  "updated_at": "2026-12-11T17:00:51Z",
   "closed_at": null
 }

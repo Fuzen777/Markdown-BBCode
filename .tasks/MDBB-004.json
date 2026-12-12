@@ -8,13 +8,24 @@
   "status": "pending",
   "priority": 5,
   "labels": [
-    "quick-win"
+    "quick-win",
+    "agent-ready"
   ],
   "order": 2000.0,
   "parent": null,
   "blocked_by": [],
-  "comments": [],
+  "comments": [
+    {
+      "id": "3403dfee-9b74-4aa7-82da-264d532d2ef1",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "### Agent-Ready Spec\n\n- **Scope**: Per-tab undo/redo must survive **both tab switches AND mode switches (`Visual ↔ Hybrid ↔ Source`)** within the running session (in-memory per tab, cleared on app close — no cross-restart undo persistence).\n- **Hardening Requirements**:\n  1. Stop wiping history inside `editor.load()` (`src/visual-editor.js:153-267`) during tab/mode switches (`src/main.js:559-584, 622`). Maintain per-tab in-memory history plus cursor/scroll restoration across switches.\n  2. Replace Source mode's fragile native `<textarea>` undo with an explicit bounded undo/redo stack (coalescing rapid typing bursts and surviving programmatic formatting, lint fixes, and tab/mode switches).\n  3. Bound Hybrid's currently unbounded `undoStack` (`src/hybrid-editor.js:291-292, 812-818`) and cap per-tab history depth (e.g. ~100 steps) to protect memory on large files (coordinate with @MDBB-001).\n  4. Ensure mode switches preserve prior undo steps seamlessly (mode-aware bridge or unified per-tab snapshot entries restoring prior content + selection/scroll cleanly) without breaking autosave, external 3-way sync, or Visual lint-fix patching (`src/doc-patch.js`).\n- **Effort (`l`)**: Touches tab/mode lifecycle (`src/main.js`), all three editor modes (`src/visual-editor.js`, `src/hybrid-editor.js`), Source undo replacement, and thorough undo/switch regression tests.",
+      "created_at": "2026-12-11T17:00:51Z",
+      "updated_at": "2026-12-11T17:00:51Z"
+    }
+  ],
+  "effort": "l",
   "created_at": "2026-11-29T02:01:07Z",
-  "updated_at": "2026-11-29T02:01:07Z",
+  "updated_at": "2026-12-11T17:00:51Z",
   "closed_at": null
 }

@@ -1,5 +1,6 @@
 // ==> Section 1 - Shared Selection Formatting Toolbar <==
 import { setButtonIcon, setMenuItemLabel, createIcon } from './icons.js';
+import { isFormatFeatureVisible } from './format-capabilities.js';
 
 const bubbleItems = [
   { command: 'bold', icon: 'format_bold', ariaLabel: 'Bold Selection', label: 'Bold' },
@@ -25,6 +26,7 @@ const turnIntoItems = [
   ['callout', 'Callout'],
   ['spoilerBlock', 'Spoiler Block'],
   ['centerBlock', 'Centered Block'],
+  ['rightBlock', 'Right-Aligned Block'],
 ];
 
 const colorSwatches = ['#e6a050', '#d9534f', '#3e9974', '#528ad4', '#9b6bcc', '#d4a017', '#2aa198', '#7a8291'];
@@ -52,6 +54,7 @@ function createVisualAdapter(editor) {
       code: editor.isActive('codeBlock'),
       spoilerBlock: editor.isActive('spoilerBlock'),
       centerBlock: editor.isActive('centerBlock'),
+      rightBlock: editor.isActive('rightBlock'),
       bold: editor.isActive('bold'),
       italic: editor.isActive('italic'),
       underline: editor.isActive('underline'),
@@ -67,10 +70,11 @@ function createVisualAdapter(editor) {
 }
 
 export class BubbleMenu {
-  constructor(target, host, onCommand) {
+  constructor(target, host, onCommand, options = {}) {
     this.adapter = typeof target?.getState === 'function' ? target : createVisualAdapter(target);
     this.host = host;
     this.onCommand = onCommand;
+    this.getFormatFilter = options.getFormatFilter || (() => null);
     this.menu = document.createElement('div');
     this.menu.className = 'bubble-menu';
     this.menu.setAttribute('role', 'toolbar');
@@ -100,6 +104,7 @@ export class BubbleMenu {
       item.type = 'button';
       item.className = 'block-menu-item';
       item.setAttribute('role', 'menuitem');
+      item.dataset.feature = key;
       setMenuItemLabel(item, key, label);
       item.onclick = () => {
         this.closeDropdowns();
@@ -232,8 +237,25 @@ export class BubbleMenu {
     if (state.quote) return 'Quote';
     if (state.code) return 'Code';
     if (state.spoilerBlock) return 'Spoiler';
-    if (state.centerBlock) return 'Center';
+    if (state.centerBlock || state.center) return 'Center';
+    if (state.rightBlock || state.right) return 'Right';
     return 'Text';
+  }
+
+  syncCapabilities() {
+    const format = this.getFormatFilter();
+    for (const item of this.turnMenu.children) {
+      if (item.dataset?.feature) item.hidden = !isFormatFeatureVisible(format, item.dataset.feature);
+    }
+    for (const [command, button] of this.buttons) {
+      button.hidden = !isFormatFeatureVisible(format, command);
+    }
+    const colorVisible = isFormatFeatureVisible(format, 'color');
+    this.colorWrap.hidden = !colorVisible;
+    if (!colorVisible) {
+      this.colorMenu.hidden = true;
+      this.colorMoreButton.setAttribute('aria-expanded', 'false');
+    }
   }
 
   hide() {
@@ -246,6 +268,8 @@ export class BubbleMenu {
     if (!this.adapter.hasFocus() && !this.menu.contains(document.activeElement)) { this.hide(); return; }
     const openBlockMenu = document.querySelector('.block-menu:not([hidden]), .hybrid-insert-menu, .hybrid-action-menu, .hybrid-slash-menu:not([hidden])');
     if (openBlockMenu) { this.hide(); return; }
+
+    this.syncCapabilities();
 
     const coords = this.adapter.getCoords();
     if (!coords?.[0] || !coords?.[1]) { this.hide(); return; }

@@ -1,11 +1,11 @@
 // ==> Section 1 - Isolated Desktop Fixture <==
 import { test, expect } from '@playwright/test';
 
-async function openDocument(page, source, mode = 'hybrid') {
-  await page.addInitScript(({ source, mode }) => {
+async function openDocument(page, source, mode = 'hybrid', filePath = 'C:\\Hybrid Test.md') {
+  await page.addInitScript(({ source, mode, filePath }) => {
     let callbackId = 0;
     let revision = 1;
-    const path = 'C:\\Hybrid Test.md';
+    const path = filePath;
     const files = { [path]: { path, content: source, revision: '1' } };
     let session = { version: 2, activeId: 'hybrid-test', documents: [{ id: 'hybrid-test', path, content: source, savedContent: source, revision: '1', mode, open: true }] };
     window.hybridDesktop = { files, path, saveCount: 0, openedUrls: [] };
@@ -68,7 +68,7 @@ async function openDocument(page, source, mode = 'hybrid') {
         throw new Error('Unexpected desktop command: ' + command);
       },
     };
-  }, { source, mode });
+  }, { source, mode, filePath });
   await page.goto('/');
   await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await expect(page.getByRole('button', { name: 'Hybrid', exact: true })).toHaveAttribute('aria-pressed', String(mode === 'hybrid'));
@@ -905,4 +905,49 @@ ${styled.replace('Door Modes', 'Settings')}
   await expect(page.locator('.style-presets-menu [role="menuitem"]')).toHaveCount(2);
   await expect(page.locator('.style-presets-menu')).not.toContainText('Apply');
   await expect(page.locator('.style-presets-menu')).toContainText('Manage Style Presets…');
+});
+
+test('Hybrid menus filter by BBCode format and headerless .mdbbcode does not force Nexus presets', async ({ page }) => {
+  await openDocument(page, '---\nbbcodeFormat: steam\n---\n\nFirst block\n\nSecond block\n', 'hybrid', 'C:\\HybridSteam.mdbbcode');
+  await page.evaluate(() => {
+    window.hybridDesktop.stylePresets = {
+      version: 1,
+      presets: [{ id: 'p1', name: 'NexusOnly', blockType: 'paragraph', flavor: 'nexus', style: { bold: true } }],
+    };
+  });
+
+  // Hybrid slash menu hides Steam-unsupported items while keeping Toggle and Image.
+  await activateBlock(page, 1);
+  await activeBlock(page).press('End');
+  await activeBlock(page).press('Enter');
+  await activeBlock(page).pressSequentially('/');
+  await expect(page.locator('.hybrid-slash-menu')).toBeVisible();
+  await expect(page.locator('.hybrid-slash-menu').getByRole('menuitem', { name: 'Toggle', exact: true })).toBeVisible();
+  await expect(page.locator('.hybrid-slash-menu').getByRole('menuitem', { name: 'Task List', exact: true })).toHaveCount(0);
+  await expect(page.locator('.hybrid-slash-menu').getByRole('menuitem', { name: 'Callout', exact: true })).toHaveCount(0);
+  await expect(page.locator('.hybrid-slash-menu').getByRole('menuitem', { name: 'Centered Block', exact: true })).toHaveCount(0);
+  await expect(page.locator('.hybrid-slash-menu').getByRole('menuitem', { name: 'Right-Aligned Block', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  // Hybrid Ctrl+/ Turn Into hides unsupported items, and Show All reveals them.
+  await page.keyboard.press('Control+/');
+  await expect(page.locator('.hybrid-turn-standalone')).toBeVisible();
+  await expect(page.locator('.hybrid-turn-standalone').getByRole('menuitem', { name: 'Task List', exact: true })).toHaveCount(0);
+  await expect(page.locator('.hybrid-turn-standalone').getByRole('menuitem', { name: 'Callout', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  await page.locator('#format-show-all').click();
+  await expect(page.locator('#format-show-all')).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Control+/');
+  await expect(page.locator('.hybrid-turn-standalone').getByRole('menuitem', { name: 'Task List', exact: true })).toBeVisible();
+  await expect(page.locator('.hybrid-turn-standalone').getByRole('menuitem', { name: 'Callout', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // Turning BBCode Format Off on a .mdbbcode file hides Show All and does not offer Nexus-only presets.
+  await page.getByRole('group', { name: 'BBCode Format', exact: true }).getByRole('button', { name: 'Off', exact: true }).click();
+  await expect(page.locator('#format-show-all')).toBeHidden();
+  await page.locator('.hybrid-block:not(.blank-block)').first().hover();
+  await page.locator('.hybrid-block:not(.blank-block)').first().getByRole('button', { name: / Actions$/ }).click();
+  await page.getByRole('menuitem', { name: 'Style Presets…', exact: true }).click();
+  await expect(page.locator('.style-presets-menu')).not.toContainText('Apply NexusOnly');
 });

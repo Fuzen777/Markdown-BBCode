@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-040",
+  "aliases": [],
+  "title": "Windows Save As says Legacy, why ?",
+  "description": "",
+  "type": "bug",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 19000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "7708ffb5-8198-4801-922a-ed17446c3f02",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "### Agent-Ready Spec\n\n- **Root Cause**:\n  1. `src/main.js:1389` hardcodes `{ name: 'Legacy MDBBCode Documents', extensions: ['mdbbcode'] }` as the second Save As filter (leftover from `0.2.0`), even though `.mdbbcode` remains a first-class supported format.\n  2. `tauri-plugin-dialog`/`rfd` always defaults Windows Save As's \"Save as type\" dropdown to `filters[0]` (`*.md`), so saving an existing `.mdbbcode` or `.txt` document defaults the dropdown to `Markdown Documents (*.md)`.\n- **Fix**:\n  1. Rename `'Legacy MDBBCode Documents'` to `'Markdown BBCode Documents'` (`*.mdbbcode`) in `src/main.js:1389`.\n  2. Dynamically order the Save As `filters` array (with a small pure helper) so the active document's current extension (`.md`, `.mdbbcode`, or `.txt` from `documentRecord.path || documentRecord.suggestedPath`) is placed first, defaulting to `Markdown Documents (*.md)` for unsaved/other documents.\n  3. Keep Open/Import/Export dialog filters unchanged (none say \"Legacy\").\n- **Effort (`xs`)**: Label rename + small filter-ordering helper in `src/main.js` and unit test.",
+      "created_at": "2026-12-11T22:46:49Z",
+      "updated_at": "2026-12-11T22:46:49Z"
+    },
+    {
+      "id": "35e39682-0e7c-4ad0-8073-e1ffddd06ba3",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented MDBB-040 via `saveAsDialogFilters` in `src/document-format.js` and wired it into `saveDocument` in `src/main.js`. Verified with `tests/document-format.test.js` (`npm test` 253/253) and `tests/editor.spec.js` (`npm run test:ui` 185/185).",
+      "created_at": "2026-12-12T00:06:40Z",
+      "updated_at": "2026-12-12T00:06:40Z"
+    }
+  ],
+  "effort": "xs",
+  "template": "bug",
+  "changelog_entry": "Renamed Save As `.mdbbcode` filter to `Markdown BBCode Documents` and ordered Save As filters with the active extension first.",
+  "files": [
+    {
+      "path": ".tasks/files/MDBB-040/Screenshot 2026-12-11 180733.png"
+    }
+  ],
+  "created_at": "2026-12-11T17:07:41Z",
+  "updated_at": "2026-12-12T00:06:40Z",
+  "closed_at": "2026-12-12T00:06:40Z"
+}

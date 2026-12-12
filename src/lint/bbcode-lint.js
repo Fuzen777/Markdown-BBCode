@@ -13,8 +13,8 @@ const WARNING_CODES = [
   [/^Task checkboxes are exported as text/, 'TASK'],
   [/^Text color has no Steam BBCode tag/, 'COLOR'],
   [/^Centered alignment has no Steam BBCode tag/, 'CENTER'],
+  [/^Right alignment has no Steam BBCode tag/, 'RIGHT'],
   [/^Steam ordered lists always start at 1/, 'OL-START'],
-  [/^Tables are exported as text rows/, 'TABLE'],
   [/^Wiki backlinks have no BBCode target/, 'WIKILINK'],
 ];
 

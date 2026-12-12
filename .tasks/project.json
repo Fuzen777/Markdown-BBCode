@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "Markdown BBCode",
   "prefix": "MDBB",
-  "next_id": 39,
+  "next_id": 44,
   "default_template": null,
   "types": [
     {

@@ -25,11 +25,11 @@ const menuIcons = {
   paragraph: 'format_paragraph', heading1: 'format_h1', heading2: 'format_h2', heading3: 'format_h3',
   bullet: 'format_list_bulleted', numbered: 'format_list_numbered', task: 'checklist', quote: 'format_quote',
   code: 'code', callout: 'info', table: 'table', duplicate: 'content_copy', up: 'arrow_upward', down: 'arrow_downward',
-  delete: 'delete', add: 'add', divider: 'horizontal_rule', spoiler: 'visibility_off', center: 'format_align_center',
+  delete: 'delete', add: 'add', divider: 'horizontal_rule', spoiler: 'visibility_off', center: 'format_align_center', right: 'format_align_right',
   image: 'image', toggle: 'arrow_drop_down', wrap: 'info', properties: 'list_alt', comment: 'notes',
   presets: 'format_color_text',
 };
-const menuIconAliases = { toggleBlock: 'toggle', bulletList: 'bullet', orderedList: 'numbered', taskList: 'task', blockquote: 'quote', codeBlock: 'code', horizontalRule: 'divider', spoilerBlock: 'spoiler', centerBlock: 'center', htmlComment: 'comment' };
+const menuIconAliases = { toggleBlock: 'toggle', bulletList: 'bullet', orderedList: 'numbered', taskList: 'task', blockquote: 'quote', codeBlock: 'code', horizontalRule: 'divider', spoilerBlock: 'spoiler', centerBlock: 'center', rightBlock: 'right', htmlComment: 'comment' };
 
 export function setMenuItemLabel(button, key, label) {
   button.replaceChildren(createIcon(menuIcons[menuIconAliases[key] || key]), document.createTextNode(label));
@@ -45,7 +45,7 @@ export function initializeIcons() {
     'find-toggle': 'search', 'preview-bbcode': 'preview', 'preview-close': 'close',
     'find-prev': 'arrow_upward', 'find-next': 'arrow_downward', 'find-close': 'close',
   };
-  const formats = { bold: 'format_bold', italic: 'format_italic', underline: 'format_underlined', strike: 'format_strikethrough', bullet: 'format_list_bulleted', numbered: 'format_list_numbered', task: 'checklist', table: 'table', callout: 'info', quote: 'format_quote', code: 'code', link: 'link', image: 'image', spoiler: 'visibility_off', center: 'format_align_center', clear: 'format_clear' };
+  const formats = { bold: 'format_bold', italic: 'format_italic', underline: 'format_underlined', strike: 'format_strikethrough', bullet: 'format_list_bulleted', numbered: 'format_list_numbered', task: 'checklist', table: 'table', callout: 'info', quote: 'format_quote', code: 'code', link: 'link', image: 'image', spoiler: 'visibility_off', center: 'format_align_center', right: 'format_align_right', clear: 'format_clear' };
   for (const [id, name] of Object.entries(actions)) {
     const button = document.getElementById(id);
     setButtonIcon(button, name, undefined, button.title || button.textContent.trim());

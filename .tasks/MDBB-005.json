@@ -8,7 +8,8 @@
   "status": "pending",
   "priority": 5,
   "labels": [
-    "quick-win"
+    "quick-win",
+    "agent-ready"
   ],
   "order": 3000.0,
   "parent": null,
@@ -21,9 +22,18 @@
       "body": "We’ll want the usual ones, but also include BBCode.",
       "created_at": "2026-11-29T08:45:37Z",
       "updated_at": "2026-11-29T08:45:37Z"
+    },
+    {
+      "id": "7f5fb182-a91e-4352-bec9-8b56fcb33335",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "### Agent-Ready Spec\n\n- **Scope**: Add syntax highlighting to fenced code blocks in **Visual** and **Hybrid** (both inactive `.hybrid-preview` and active CodeMirror blocks; Source stays plain `<textarea>`).\n- **Architecture & Bundle**:\n  - Keep highlighting and language grammars completely **lazy-loaded** out of the main bundle (0 ms startup impact; verify `npm run build` chunk sizes).\n  - Use a curated highlighter (e.g. `highlight.js` / `lowlight`) loaded on first code block.\n  - In Visual, render highlights via ProseMirror decorations (never mutating code text or altering Markdown serialization/copy).\n- **Languages**:\n  - Cover all 21 languages already in `src/inline-overlays.js:7-29` (`ini`, `lua`, `papyrus`, `xml`, `json`, `yaml`, `toml`, `javascript`, `typescript`, `python`, `bash`, `powershell`, `css`, `html`, `markdown`, `sql`, `c`, `cpp`, `csharp`, `rust`).\n  - Add a custom **BBCode** grammar highlighting `[tag]`, `[tag=val]`, `[/tag]`, `[*]`, attributes/URLs, and add `bbcode` to the `codeLanguages` picker.\n  - Also include `diff`, `batch`/`cmd`, and common aliases (`js`, `ts`, `py`, `sh`, `ps1`, `cs`, `md`).\n- **Behavior & Styling**:\n  - Unlabeled code blocks remain plain monospace (no auto-detection guesses).\n  - Skip highlighting on oversized individual blocks (e.g. >50 KB) for responsiveness.\n  - Use a muted Dark/Light token color palette in `src/style.css` harmonized with `DESIGN.md` neutral surfaces and Warm Amber accents.\n- **Effort (`m`)**: Curated highlighter + custom BBCode grammar, lazy chunk wiring across Visual + Hybrid preview + Hybrid CM6, Dark/Light token CSS, and tests.",
+      "created_at": "2026-12-11T17:00:51Z",
+      "updated_at": "2026-12-11T17:00:51Z"
     }
   ],
+  "effort": "m",
   "created_at": "2026-11-29T02:01:10Z",
-  "updated_at": "2026-11-29T08:45:37Z",
+  "updated_at": "2026-12-11T17:00:51Z",
   "closed_at": null
 }

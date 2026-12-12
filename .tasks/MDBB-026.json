@@ -8,13 +8,24 @@
   "status": "pending",
   "priority": 5,
   "labels": [
-    "quick-win"
+    "quick-win",
+    "agent-ready"
   ],
   "order": 15000.0,
   "parent": null,
   "blocked_by": [],
-  "comments": [],
+  "comments": [
+    {
+      "id": "0ff45f5f-199f-4118-b1cb-caaf6ec83c4d",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "### Agent-Ready Spec\n\n- **Root Cause**: `setInterval(runExternalCheck, 3000)` (`src/main.js:2497-2514`) invokes `store.checkExternal(store.active)` (`src/documents.js:230-273`), which unconditionally calls `this.onChange()` (`render()`) at line `271` even when `outcome.status === 'unchanged'`. `render()` (`src/main.js:446`) unconditionally calls `elements.tabs.replaceChildren()`, detaching `gesture.row` so `reorder-drag.js:193` (`!gesture.row.isConnected`) aborts the drag on the next `pointermove`. The 750 ms autosave `store.flush()` (`src/documents.js:214`) causes the exact same teardown.\n- **Fix**:\n  1. Do not call `onChange()` in `checkExternal` when nothing changed, and skip/defer `#tabs` DOM replacement (or reconcile without detaching nodes) while a tab drag gesture is active.\n  2. Harden `src/reorder-drag.js`: call `setPointerCapture(event.pointerId)` on drag start, set `touch-action: none` on draggable rows (`src/style.css`), and verify `event.pointerId === gesture?.id` in `pointercancel` (`line 225`).\n- **Effort (`s`)**: Small fixes in `src/documents.js`, `src/main.js`, `src/reorder-drag.js`, `src/style.css` + Playwright test holding a file-backed tab drag >3.5 s and across autosave.",
+      "created_at": "2026-12-11T17:06:56Z",
+      "updated_at": "2026-12-11T17:06:56Z"
+    }
+  ],
+  "effort": "s",
   "created_at": "2026-11-29T02:01:37Z",
-  "updated_at": "2026-11-29T02:01:37Z",
+  "updated_at": "2026-12-11T17:06:56Z",
   "closed_at": null
 }

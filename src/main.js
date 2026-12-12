@@ -5,7 +5,8 @@ import { open, save } from '@tauri-apps/plugin-dialog';
 import { DocumentStore, documentName, pathKey, outputPath, normalizeViewportWidth, normalizeBBCodeTarget, normalizeOutlineMode, normalizePropertiesPanel, normalizeTabCloseButton, normalizeLigaturesMode, propertiesPanelCollapsed } from './documents.js';
 // Settings dialog, rule browser and project config discovery are dynamically imported on demand.
 import { MarkdownEditor } from './visual-editor.js';
-import { documentToBBCodeWithWarnings, hasDocumentContent, readDocumentSource, readBBCodeLintProperty, withBBCodeLintProperty, readLintDisableProperty, withLintDisableProperty } from './document-format.js';
+import { documentToBBCodeWithWarnings, hasDocumentContent, readDocumentSource, readBBCodeLintProperty, withBBCodeLintProperty, readLintDisableProperty, withLintDisableProperty, saveAsDialogFilters } from './document-format.js';
+import { readExplicitBBCodeFormat, isFormatFeatureVisible, syncToolbarDividers } from './format-capabilities.js';
 import { importBBCode } from './bbcode-import.js';
 import { ColorPicker } from './color-picker.js';
 import { FindReplaceController } from './find-replace.js';
@@ -99,6 +100,11 @@ let globalError = '';
 let safetyNotice = '';
 let closingWindow = false;
 let actionQueue = Promise.resolve();
+let showAllFormatting = false;
+let trackedFormatDocId = null;
+let trackedExplicitFormat = null;
+let drainingPendingPaths = false;
+let drainPendingPathsAgain = false;
 const closedTabs = [];
 const tabActivationHistory = [];
 
@@ -342,9 +348,62 @@ function selectedSearchText() {
   return '';
 }
 
+function activeExplicitBBCodeFormat() {
+  return store.active ? readExplicitBBCodeFormat(store.active.content, store.active.path) : null;
+}
+
+function syncFormatFilterState() {
+  const docId = store.active?.id ?? null;
+  const explicitFormat = activeExplicitBBCodeFormat();
+  if (docId !== trackedFormatDocId || explicitFormat !== trackedExplicitFormat) {
+    showAllFormatting = false;
+    trackedFormatDocId = docId;
+    trackedExplicitFormat = explicitFormat;
+  }
+  return {
+    explicitFormat,
+    effectiveFormat: showAllFormatting ? null : explicitFormat,
+  };
+}
+
+function renderFormatCapabilities(state) {
+  const { explicitFormat, effectiveFormat } = syncFormatFilterState();
+  const toolbar = elements['format-toolbar'];
+  if (toolbar) {
+    for (const button of toolbar.querySelectorAll('[data-format]')) {
+      button.hidden = !isFormatFeatureVisible(effectiveFormat, button.dataset.format);
+    }
+    const colorControl = elements['apply-color']?.closest('.color-control');
+    if (colorControl) colorControl.hidden = !isFormatFeatureVisible(effectiveFormat, 'color');
+    if (elements['font-menu']) elements['font-menu'].hidden = !isFormatFeatureVisible(effectiveFormat, 'font');
+    if (elements.heading) {
+      const currentHeading = state?.heading || '0';
+      for (const option of elements.heading.options) {
+        if (!['4', '5', '6'].includes(option.value)) continue;
+        const allowed = isFormatFeatureVisible(effectiveFormat, `heading${option.value}`);
+        const isCurrent = currentHeading === option.value;
+        option.hidden = !allowed && !isCurrent;
+        option.disabled = !allowed;
+      }
+    }
+    syncToolbarDividers(toolbar);
+  }
+  const showAllButton = elements['format-show-all'];
+  if (showAllButton) {
+    showAllButton.hidden = !explicitFormat;
+    showAllButton.setAttribute('aria-pressed', String(showAllFormatting));
+    const formatLabel = explicitFormat === 'steam' ? 'Steam' : 'Nexus';
+    showAllButton.dataset.tooltip = showAllFormatting
+      ? `Filter Controls For ${formatLabel}`
+      : `Show All Controls (${formatLabel} Filter Active)`;
+  }
+  editor?.syncFormatFilter?.();
+}
+
 function renderFormatting() {
   if (!editor) return;
   const state = editor.formattingState();
+  renderFormatCapabilities(state);
   for (const button of document.querySelectorAll('[data-format]')) {
     if (button.dataset.format !== 'clear') button.setAttribute('aria-pressed', String(Boolean(state?.[button.dataset.format])));
   }
@@ -1356,7 +1415,7 @@ async function choose(title, message, choices, inputValue, { promptId = null } =
   elements['dialog-dismiss'].hidden = !promptId;
   elements['dialog-dismiss-input'].checked = false;
   elements['dialog-actions'].replaceChildren();
-  return new Promise(resolve => {
+  return new Promise((resolve, reject) => {
     for (const [value, label] of choices) {
       const button = document.createElement('button');
       button.textContent = label;
@@ -1378,7 +1437,14 @@ async function choose(title, message, choices, inputValue, { promptId = null } =
       resolve(choice);
     };
     elements['choice-dialog'].returnValue = 'cancel';
-    elements['choice-dialog'].showModal();
+    try {
+      elements['choice-dialog'].showModal();
+    } catch (error) {
+      elements['dialog-input'].onkeydown = null;
+      editor.readOnly(false);
+      reject(error);
+      return;
+    }
     if (inputValue !== undefined) { elements['dialog-input'].focus(); elements['dialog-input'].select(); }
   });
 }
@@ -1386,7 +1452,8 @@ async function choose(title, message, choices, inputValue, { promptId = null } =
 async function saveDocument(documentRecord = store.active, saveAs = false) {
   capture();
   if (!documentRecord.path || saveAs) {
-    const selectedPath = await save({ defaultPath: (documentRecord.path || documentRecord.suggestedPath)?.replace(/^\\\\\?\\/, '') || `${documentName(documentRecord)}.md`, filters: [{ name: 'Markdown Documents', extensions: ['md'] }, { name: 'Legacy MDBBCode Documents', extensions: ['mdbbcode'] }, { name: 'Text Documents', extensions: ['txt'] }] });
+    const activePath = documentRecord.path || documentRecord.suggestedPath;
+    const selectedPath = await save({ defaultPath: activePath?.replace(/^\\\\\?\\/, '') || `${documentName(documentRecord)}.md`, filters: saveAsDialogFilters(activePath) });
     if (!selectedPath) return false;
     const targetPath = /\.(mdbbcode|md|markdown|txt)$/i.test(selectedPath) ? selectedPath : `${selectedPath}.md`;
     if (pathKey(documentRecord.path) === pathKey(targetPath)) return saveDocument(documentRecord, false);
@@ -1665,28 +1732,39 @@ function findOpenDocument(path, { canonicalPath = null, includeImported = true }
 }
 
 async function openPaths(paths, { forceImport = false, knownKind = null, explicitReimport = false } = {}) {
+  if (!Array.isArray(paths) || !paths.length) return;
   capture();
   const failures = [];
   let openedDir = null;
+  let needsShow = false;
+  let stateChanged = false;
   for (const path of paths) {
     try {
       const info = await backend.pathInfo(path).catch(() => null);
       if (info?.exists && info.isDir) {
         openedDir = info.path;
+        stateChanged = true;
         await folderBrowser?.openFolder(info.path, { lock: true, openSidebar: true });
         continue;
       }
       const resolvedPath = info?.exists && info.path ? info.path : path;
       const existing = findOpenDocument(resolvedPath, { canonicalPath: info?.canonicalPath, includeImported: !explicitReimport });
       if (existing) {
-        if (existing.id !== store.activeId) await finishEditingBlock();
-        store.activeId = existing.id;
+        if (existing.id !== store.activeId) {
+          await finishEditingBlock();
+          store.activeId = existing.id;
+          needsShow = true;
+          stateChanged = true;
+        }
         continue;
       }
       const fileKind = info?.kind || knownKind || null;
       if (forceImport || fileKind === 'bbcode' || /\.bbcode$/i.test(resolvedPath)) {
         const snapshot = await backend.readFile(resolvedPath);
-        await importDocument(snapshot);
+        if (await importDocument(snapshot)) {
+          needsShow = false;
+          stateChanged = true;
+        }
         const parent = parentDirectory(snapshot.path || resolvedPath);
         if (parent) {
           store.folderBrowser.recentFolders = addRecentFolder(store.folderBrowser.recentFolders, parent);
@@ -1695,7 +1773,10 @@ async function openPaths(paths, { forceImport = false, knownKind = null, explici
       } else if (fileKind === 'txt' || /\.txt$/i.test(resolvedPath)) {
         const snapshot = await backend.readFile(resolvedPath);
         if (detectTextFormat(snapshot.content) === 'bbcode') {
-          await importDocument(snapshot);
+          if (await importDocument(snapshot)) {
+            needsShow = false;
+            stateChanged = true;
+          }
           const parent = parentDirectory(snapshot.path || resolvedPath);
           if (parent) {
             store.folderBrowser.recentFolders = addRecentFolder(store.folderBrowser.recentFolders, parent);
@@ -1703,18 +1784,47 @@ async function openPaths(paths, { forceImport = false, knownKind = null, explici
           }
         } else {
           await openDocumentPath(resolvedPath, fileKind);
+          needsShow = true;
+          stateChanged = true;
         }
       } else {
         await openDocumentPath(resolvedPath, fileKind);
+        needsShow = true;
+        stateChanged = true;
       }
     }
     catch (error) { failures.push(`${path}: ${errorMessage(error)}`); }
   }
-  if (store.active) showDocument();
+  if (needsShow && store.active) showDocument();
   else if (openedDir) render();
-  await persist();
-  scheduleSave();
+  if (stateChanged) {
+    await persist();
+    scheduleSave();
+  }
   if (failures.length) throw new Error(failures.join('\n'));
+}
+
+async function drainPendingPaths() {
+  if (!startupComplete || closingWindow || anyDialogOpen()) return;
+  if (drainingPendingPaths) {
+    drainPendingPathsAgain = true;
+    return;
+  }
+  drainingPendingPaths = true;
+  try {
+    do {
+      drainPendingPathsAgain = false;
+      const paths = await invoke('take_pending_paths');
+      if (Array.isArray(paths) && paths.length) {
+        await runAction(() => openPaths(paths));
+      }
+    } while (drainPendingPathsAgain && !closingWindow && !anyDialogOpen());
+  } catch (error) {
+    globalError = errorMessage(error);
+    render();
+  } finally {
+    drainingPendingPaths = false;
+  }
 }
 
 async function closeTab(documentRecord) {
@@ -2089,7 +2199,7 @@ async function openImageDialog(editTarget = null) {
   elements['image-alt-input'].value = editTarget ? editTarget.alt : '';
   elements['image-error'].textContent = '';
 
-  const confirmed = await new Promise(resolve => {
+  const confirmed = await new Promise((resolve, reject) => {
     elements['image-cancel'].onclick = () => elements['image-dialog'].close('cancel');
     elements['image-form'].onsubmit = event => {
       event.preventDefault();
@@ -2106,7 +2216,13 @@ async function openImageDialog(editTarget = null) {
       resolve(elements['image-dialog'].returnValue === 'apply');
     };
     elements['image-dialog'].returnValue = 'cancel';
-    elements['image-dialog'].showModal();
+    try {
+      elements['image-dialog'].showModal();
+    } catch (error) {
+      editor.readOnly(false);
+      reject(error);
+      return;
+    }
     elements['image-url-input'].focus();
     elements['image-url-input'].select();
   });
@@ -2201,6 +2317,7 @@ async function initialize() {
         if (store.propertiesPanel.behavior === 'remember') void runAction(() => updatePropertiesPanel({ collapsed }));
       },
       getGlobalBBCodeTarget: () => normalizeBBCodeTarget(store.bbcodeTarget),
+      getFormatFilter: () => syncFormatFilterState().effectiveFormat,
       isLintEnabled: () => Boolean(store.lint.enabled),
       onError: error => { globalError = errorMessage(error); render(); },
     },
@@ -2443,6 +2560,14 @@ async function initialize() {
     editor.restoreSelection(bookmark);
     if (color) await applyColor(color);
   });
+  if (elements['format-show-all']) {
+    elements['format-show-all'].onmousedown = event => event.preventDefault();
+    elements['format-show-all'].onclick = () => {
+      if (!activeExplicitBBCodeFormat()) return;
+      showAllFormatting = !showAllFormatting;
+      renderFormatting();
+    };
+  }
   elements.hybrid.onclick = () => runAction(() => changeMode('hybrid'));
   elements.visual.onclick = () => runAction(() => changeMode('visual'));
   elements.source.onclick = () => runAction(() => changeMode('source'));
@@ -2479,7 +2604,12 @@ async function initialize() {
   }).catch(() => renderThemeSwitch(elements['theme-switch'], themePreference ?? 'auto'));
   await listen('request-close', () => runAction(closeWindow));
   await listen('file-drag', event => { elements['editor-host'].classList.toggle('file-drop-active', Boolean(event.payload)); });
-  await listen('open-files', () => { if (startupComplete) void runAction(async () => openPaths(await invoke('take_pending_paths'))); });
+  await listen('open-files', () => { void drainPendingPaths(); });
+  for (const dialog of document.querySelectorAll('dialog')) {
+    dialog.addEventListener('close', () => {
+      if (!anyDialogOpen()) void drainPendingPaths();
+    });
+  }
   runtimeInfo = await backend.runtimeInfo().catch(() => runtimeInfo);
   await store.restore();
   editor.setLigaturesMode(normalizeLigaturesMode(store.preferences.ligatures));
@@ -2501,6 +2631,7 @@ async function initialize() {
   };
   const handleWindowActivated = () => {
     if (!startupComplete || closingWindow || anyDialogOpen()) return;
+    void drainPendingPaths();
     runExternalCheck();
     fileLinkIndex?.invalidate();
     folderBrowser?.refreshOnWindowFocus();

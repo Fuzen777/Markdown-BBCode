@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-042",
+  "aliases": [],
+  "title": "\"Automatically sync as/with\"",
+  "description": "## Goal\n\nUsecase : for my Terraria mods, the descriptions use a .mdbbcode file, but the folder needs a .txt version to display ingame. Saving a copy as .txt after each edit is a hassle.\n\n## Behavior\n\nSetting to keep it in sync with specific files, or files in the same folder that shares the name (but not the extension).\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "pending",
+  "priority": 5,
+  "labels": [],
+  "order": 21000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [],
+  "template": "feature",
+  "created_at": "2026-12-11T17:40:12Z",
+  "updated_at": "2026-12-11T17:40:32Z",
+  "closed_at": null
+}

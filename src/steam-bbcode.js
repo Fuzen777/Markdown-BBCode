@@ -11,6 +11,7 @@ const TASK_LIST_WARNING = 'Task checkboxes are exported as text, not interactive
 const COLOR_WARNING = 'Text color has no Steam BBCode tag; color formatting was removed.';
 const FONT_WARNING = 'Fonts have no Steam BBCode tag; font formatting was removed.';
 const CENTER_WARNING = 'Centered alignment has no Steam BBCode tag; alignment was removed.';
+const RIGHT_WARNING = 'Right alignment has no Steam BBCode tag; alignment was removed.';
 const ORDERED_START_WARNING = 'Steam ordered lists always start at 1.';
 // Shared with the Nexus exporter in src/markdown.js.
 export const RAW_HTML_WARNING = 'Raw HTML is exported as plain text.';
@@ -255,8 +256,8 @@ function renderSteamInline(children, warnings) {
 
 function isTightCenteredHeading(node) {
   let current = node;
-  if (current?.type !== 'centerBlock') return false;
-  while (current?.type === 'centerBlock') current = current.content?.at(-1);
+  if (current?.type !== 'centerBlock' && current?.type !== 'rightBlock') return false;
+  while (current?.type === 'centerBlock' || current?.type === 'rightBlock') current = current.content?.at(-1);
   return current?.type === 'heading' && Boolean(current?.attrs?.tightAfter);
 }
 
@@ -264,7 +265,7 @@ function isTightCenteredHeading(node) {
 export function steamSeparatorNewlines(previousNode, previousText, nextNode) {
   if (
     previousNode?.type === 'codeBlock'
-    || ((previousNode?.type === 'paragraph' || previousNode?.type === 'centerBlock') && String(previousText || '').endsWith('[/code]'))
+    || ((previousNode?.type === 'paragraph' || previousNode?.type === 'centerBlock' || previousNode?.type === 'rightBlock') && String(previousText || '').endsWith('[/code]'))
   ) {
     return 0;
   }
@@ -377,6 +378,10 @@ function steamBlockNode(node, warnings, allowEmbed = true) {
     case 'spoilerBlock': return `[spoiler]${joinSteamBlocks(node.content, warnings, allowEmbed)}[/spoiler]`;
     case 'centerBlock': {
       warnings.add(CENTER_WARNING);
+      return joinSteamBlocks(node.content, warnings, allowEmbed);
+    }
+    case 'rightBlock': {
+      warnings.add(RIGHT_WARNING);
       return joinSteamBlocks(node.content, warnings, allowEmbed);
     }
     case 'callout': {

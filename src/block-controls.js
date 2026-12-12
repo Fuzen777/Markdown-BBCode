@@ -10,6 +10,7 @@ import { firstLineCenter } from './first-line.js';
 import { calloutExpandPluginKey, STANDARD_CALLOUT_TYPES } from './callout.js';
 import { toggleExpandPluginKey } from './toggle-details.js';
 import { insertHtmlComment, isHtmlNodeType, openHtmlNodeEditor } from './html-block.js';
+import { isFormatFeatureVisible } from './format-capabilities.js';
 
 export const preserveBlockSelectionMeta = 'preserveBlockSelection';
 // Blocks Turn Into leaves alone: a divider, and raw HTML or comments (edited as source instead).
@@ -26,7 +27,8 @@ function hasStyleableText(node) {
 }
 
 const listTypes = new Set(['bulletList', 'orderedList', 'taskList']);
-const containerTypes = new Set(['callout', 'blockquote', 'spoilerBlock', 'centerBlock', 'toggleBlock']);
+const alignmentTypes = new Set(['centerBlock', 'rightBlock']);
+const containerTypes = new Set(['callout', 'blockquote', 'spoilerBlock', 'centerBlock', 'rightBlock', 'toggleBlock']);
 const realContainerTypes = new Set(['callout', 'toggleBlock', 'blockquote', 'spoilerBlock']);
 
 const blockTypes = [
@@ -43,6 +45,7 @@ const blockTypes = [
   { key: 'toggle', label: 'Toggle', aliases: ['collapse', 'fold', 'details'] },
   { key: 'spoilerBlock', label: 'Spoiler Block', aliases: ['spoiler', 'hidden'] },
   { key: 'centerBlock', label: 'Centered Block', aliases: ['center', 'align'] },
+  { key: 'rightBlock', label: 'Right-Aligned Block', aliases: ['right', 'align', 'alignright'] },
   { key: 'horizontalRule', label: 'Divider', aliases: ['hr', 'div', 'line', 'separator'], insertOnly: true },
   { key: 'htmlComment', label: 'Comment', aliases: ['html', 'note', 'remark', '<!--'], insertOnly: true },
   { key: 'image', label: 'Image', aliases: ['img', 'picture', 'photo'], insertOnly: true },
@@ -145,7 +148,7 @@ function paragraphBlocks(node) {
   if (node.type.name === 'paragraph' || node.type.name === 'toggleSummary') return [{ type: 'paragraph', ...(node.toJSON().content ? { content: node.toJSON().content } : {}) }];
   if (node.type.name === 'heading') return [{ type: 'paragraph', content: node.toJSON().content }];
   if (node.type.name === 'codeBlock') return node.textContent.split('\n').map(text => ({ type: 'paragraph', content: text ? [{ type: 'text', text }] : undefined }));
-  if (['bulletList', 'orderedList', 'taskList', 'listItem', 'taskItem', 'blockquote', 'callout', 'centerBlock', 'spoilerBlock', 'toggleBlock'].includes(node.type.name)) {
+  if (['bulletList', 'orderedList', 'taskList', 'listItem', 'taskItem', 'blockquote', 'callout', 'centerBlock', 'rightBlock', 'spoilerBlock', 'toggleBlock'].includes(node.type.name)) {
     const children = Array.from({ length: node.childCount }, (_, index) => node.child(index)).flatMap(paragraphBlocks);
     return node.type.name === 'callout' && node.attrs.title ? [{ type: 'paragraph', content: [{ type: 'text', text: node.attrs.title, marks: [{ type: 'bold' }] }] }, ...children] : children;
   }
@@ -179,18 +182,18 @@ function blockContent(type, original, schema, extraAttrs = {}) {
   return [{ type, attrs: type === 'callout' ? { type: 'note', title: '', fold: null, ...extraAttrs } : undefined, content: paragraphs }];
 }
 
-// Centering is a block's alignment, not a container: turning a centered block into a quote, callout or spoiler
-// puts the new container outside and keeps the centered content inside it, which Nexus exports as [quote][center].
+// Alignment is a block's layout, not a container: turning an aligned block into a quote, callout or spoiler
+// puts the new container outside and keeps the aligned content inside it, which Nexus exports as [quote][center] or [quote][right].
 const centeringKeepers = new Set(['blockquote', 'callout', 'spoilerBlock']);
 
 function centeredConversion(unit, type, schema, extraAttrs = {}) {
   if (!unit || !centeringKeepers.has(type)) return null;
   let wrapper = null;
   let position = 0;
-  if (unit.node.type.name === 'centerBlock') {
+  if (alignmentTypes.has(unit.node.type.name)) {
     wrapper = unit.node;
     position = unit.position;
-  } else if (unit.kind === 'containerChild' && unit.parentType === 'centerBlock' && unit.parentContainer.childCount === 1) {
+  } else if (unit.kind === 'containerChild' && alignmentTypes.has(unit.parentType) && unit.parentContainer.childCount === 1) {
     wrapper = unit.parentContainer;
     position = unit.parentContainerPos;
   }
@@ -553,6 +556,7 @@ export class BlockControls {
       item.type = 'button';
       item.className = 'block-menu-item';
       item.setAttribute('role', 'menuitem');
+      item.dataset.feature = option.key;
       setMenuItemLabel(item, option.key, option.label);
       item.onclick = () => {
         this.wrapMenu.hidden = true;
@@ -560,7 +564,10 @@ export class BlockControls {
       };
       this.wrapMenu.append(item);
     }
-    this.wrapButton.onclick = () => { this.wrapMenu.hidden = !this.wrapMenu.hidden; };
+    this.wrapButton.onclick = () => {
+      this.syncFormatFilter();
+      this.wrapMenu.hidden = !this.wrapMenu.hidden;
+    };
     wrapWrap.append(this.wrapButton, this.wrapMenu);
 
     this.presetsButton = makeIconBtn('format_color_text', 'Style Presets', () => {
@@ -600,10 +607,10 @@ export class BlockControls {
 
   currentUnit() { return this.units[this.activeIndex]; }
 
-  // A Centered Block around a single block is that block's alignment rather than a container: moves carry the wrapper along and land beside it, never inside it.
+  // An alignment wrapper around a single block is that block's alignment rather than a container: moves carry the wrapper along and land beside it, never inside it.
   movableUnit(unit) {
     let current = unit;
-    while (current?.kind === 'containerChild' && current.parentType === 'centerBlock' && current.parentContainer.childCount === 1) {
+    while (current?.kind === 'containerChild' && alignmentTypes.has(current.parentType) && current.parentContainer.childCount === 1) {
       const wrapper = this.units.find(candidate => candidate.kind !== 'listItem' && candidate.position === current.parentContainerPos);
       if (!wrapper) break;
       current = wrapper;
@@ -611,17 +618,17 @@ export class BlockControls {
     return current;
   }
 
-  // A block leaving a shared Centered Block takes the centering with it in a wrapper of its own.
+  // A block leaving a shared alignment wrapper takes its alignment with it in a wrapper of its own.
   keepCentering(units, target, mode) {
     const schema = this.editor.schema;
     return units.map(unit => {
-      if (unit.kind !== 'containerChild' || unit.parentType !== 'centerBlock') return unit;
+      if (unit.kind !== 'containerChild' || !alignmentTypes.has(unit.parentType)) return unit;
       const wrapperStart = unit.parentContainerPos;
       const wrapperEnd = wrapperStart + unit.parentContainer.nodeSize;
       const staysInside = mode === 'into-container'
         ? target.position >= wrapperStart && target.position < wrapperEnd
         : target.position > wrapperStart && target.position < wrapperEnd;
-      return staysInside ? unit : { ...unit, node: schema.nodes.centerBlock.create(null, unit.node) };
+      return staysInside ? unit : { ...unit, node: schema.nodes[unit.parentType].create(null, unit.node) };
     });
   }
 
@@ -1130,9 +1137,10 @@ export class BlockControls {
     const allowConversion = selectedEntries.length
       ? selectedEntries.some(entry => entry.unit && !hasTable(entry.unit.node) && !isFixedBlock(entry.unit.node))
       : Boolean(current && !hasTable(current.node) && !isFixedBlock(current.node));
+    const format = this.callbacks.getFormatFilter?.() ?? null;
     const types = blockTypes.filter(type => {
       const schemaKey = type.key.replace(/heading\d/, 'heading').replace('toggle', 'toggleBlock');
-      return type.key === 'properties' || Boolean(this.editor.schema.nodes[schemaKey]);
+      return (type.key === 'properties' || Boolean(this.editor.schema.nodes[schemaKey])) && isFormatFeatureVisible(format, type.key);
     });
     const typeButtons = [];
     const promoButtons = [];
@@ -1273,6 +1281,15 @@ export class BlockControls {
 
   visibleMenuButtons() {
     return [...this.menu.querySelectorAll('button:not(:disabled)')].filter(button => !button.hidden);
+  }
+
+  syncFormatFilter() {
+    const format = this.callbacks.getFormatFilter?.() ?? null;
+    if (this.wrapMenu) {
+      for (const item of this.wrapMenu.children) {
+        if (item.dataset?.feature) item.hidden = !isFormatFeatureVisible(format, item.dataset.feature);
+      }
+    }
   }
 
   highlightMenu() {

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getSchema } from '@tiptap/core';
-import { parseMarkdown, serializeMarkdown, parsePastedMarkdown, stripMarkdownFormatting, markdownToBBCode, markdownToBBCodeWithWarnings, segmentMarkdown, isHttpUrl, isImageUrl, editorExtensions } from '../src/markdown.js';
+import { parseMarkdown, serializeMarkdown, parsePastedMarkdown, stripMarkdownFormatting, markdownToBBCode, markdownToBBCodeWithWarnings, bbcodeNode, segmentMarkdown, isHttpUrl, isImageUrl, editorExtensions } from '../src/markdown.js';
 import { bbcodeProblems } from '../src/lint/bbcode-lint.js';
 import { WIKI_LINK_WARNING } from '../src/steam-bbcode.js';
 import { importBBCode } from '../src/bbcode-import.js';
@@ -33,7 +33,7 @@ test('multi-paragraph spoilers keep paragraph boundaries', () => {
 test('block HTML and comments open as raw nodes that keep their source and spacing', () => {
   const script = parseMarkdown('<script>alert(1)</script>');
   assert.deepEqual(script.content.map(node => [node.type, node.attrs.raw]), [['htmlBlock', '<script>alert(1)</script>']]);
-  assert.equal(parseMarkdown('<div style="text-align: right">text</div>').content[0].type, 'htmlBlock');
+  assert.equal(parseMarkdown('<div style="text-align: justify">text</div>').content[0].type, 'htmlBlock');
   assert.throws(() => markdownToBBCode('[bad](javascript:alert)'), /HTTP/);
   const koma = 'Intro\n\n<!-- koma:start -->\n## Issue Tracking\n\n- Run it.\n- Log it.\n<!-- koma:end -->\n';
   const documentModel = parseMarkdown(koma);
@@ -168,18 +168,23 @@ test('task lists preserve checkbox state, nested bullets and multiple paragraphs
   assert.equal(exported.warnings.length, 1);
 });
 
-test('GFM tables preserve aligned columns and inline content with export warnings', () => {
+test('GFM tables export natively to Nexus BBCode with aligned columns and zero warnings', () => {
   const source = '| Name | Value |\n| :--- | ---: |\n| **One** | `a\\|b` |\n| Two | [Link](https://example.com) |';
   const documentModel = parseMarkdown(source);
   assert.equal(documentModel.content[0].type, 'table');
   assert.equal(documentModel.content[0].content[0].content[1].attrs.align, 'right');
   assert.deepEqual(parseMarkdown(serializeMarkdown(documentModel)), documentModel);
   const exported = markdownToBBCodeWithWarnings(source);
-  assert.match(exported.bbcode, /\[b\]Name\[\/b\] \| \[b\]Value/);
-  assert.equal(exported.warnings.length, 1);
-  assert.equal(exported.blockOffsets.length, 1);
-  assert.equal(exported.blockOffsets[0].startLine, 0);
-  assert.equal(exported.totalLines, 3);
+  assert.equal(exported.bbcode, [
+    '[table]',
+    '[tr][th]Name[/th][th][right]Value[/right][/th][/tr]',
+    '[tr][td][b]One[/b][/td][td][right][font=Courier New]a|b[/font][/right][/td][/tr]',
+    '[tr][td]Two[/td][td][right][url=https://example.com]Link[/url][/right][/td][/tr]',
+    '[/table]',
+  ].join('\n'));
+  assert.deepEqual(exported.warnings, []);
+  assert.deepEqual(exported.blockOffsets, [{ startLine: 0, endLine: 5 }]);
+  assert.equal(exported.totalLines, 5);
 });
 
 test('unsupported markup inside task items and table cells is never silently dropped', () => {
@@ -376,7 +381,7 @@ test('Nexus BBCode keeps single newlines around [quote], callouts and [code] blo
     'S02Y — Second paragraph inside the same bullet item.',
     '[quote]S02Z — Nested Blockquote inside bullet list item.[/quote]',
     '[code]S02AA — Nested Code block inside bullet list item[/code]',
-    '[*]S02AB — Inline marks in list item: [b]bold[/b], [i]italic[/i], [code]inline code[/code], [spoiler]inline spoiler[/spoiler], [color=#e6a050]warm amber[/color], [url=https://www.nexusmods.com/]Nexus Mods[/url]',
+    '[*]S02AB — Inline marks in list item: [b]bold[/b], [i]italic[/i], [font=Courier New]inline code[/font], [spoiler]inline spoiler[/spoiler], [color=#e6a050]warm amber[/color], [url=https://www.nexusmods.com/]Nexus Mods[/url]',
     '[/list]',
   ].join('\n');
   assert.equal(markdownToBBCode(listPatternSource), listPatternExpected);
@@ -885,15 +890,188 @@ test('Nexus BBCode never puts a blank line after a heading, whatever block follo
     '[img]https://a.b/c.png[/img]',
     '',
     '[size=3][b]Table[/b][/size]',
-    '[b]A[/b] | [b]B[/b]',
-    '1 | 2',
-    '',
+    '[table]',
+    '[tr][th]A[/th][th]B[/th][/tr]',
+    '[tr][td]1[/td][td]2[/td][/tr]',
+    '[/table]',
     '[size=2][b]Quote[/b][/size]',
     '[quote]Q[/quote]',
   ].join('\n'));
   assert.equal(markdownToBBCode('# Title\n\nIntro', 'steam'), '[h1]Title[/h1]\nIntro');
 });
 
+test('Nexus BBCode gives [table] single-newline surrounding spacing, glued lists, intentional blanks, and centered spacing', () => {
+  const tbl = '| A | B |\n| - | - |\n| 1 | 2 |';
+  const tblOut = '[table]\n[tr][th]A[/th][th]B[/th][/tr]\n[tr][td]1[/td][td]2[/td][/tr]\n[/table]';
+  assert.equal(
+    markdownToBBCode(['Before', '', tbl, '', 'After', '', '## H2', '', tbl, '', '> Quote', '', tbl, '', '---', '', tbl, '', '- Item'].join('\n')),
+    [
+      'Before',
+      tblOut,
+      'After',
+      '',
+      '[size=5][b]H2[/b][/size]',
+      tblOut,
+      '[quote]Quote[/quote]',
+      tblOut,
+      '[line]',
+      `${tblOut}[list][*]Item`,
+      '[/list]',
+    ].join('\n'),
+  );
+  assert.equal(markdownToBBCode(['Before', '', '', tbl, '', '', 'After'].join('\n')), ['Before', '', tblOut, '', 'After'].join('\n'));
+  const centered = `<div style="text-align: center">\n\n${tbl}\n\n</div>`;
+  assert.equal(markdownToBBCode(['Before', '', centered, '', 'After'].join('\n')), ['Before', `[center]${tblOut}[/center]`, 'After'].join('\n'));
+});
+
+test('Nexus BBCode handles table column alignments, empty aligned cells, nested center blocks, and headerless tables', () => {
+  const aligned = [
+    '| Def | Left | Center | Right |',
+    '| --- | :--- | :---: | ---: |',
+    '| d | l | c | r |',
+    '| | | | |',
+  ].join('\n');
+  assert.equal(markdownToBBCode(aligned), [
+    '[table]',
+    '[tr][th]Def[/th][th]Left[/th][th][center]Center[/center][/th][th][right]Right[/right][/th][/tr]',
+    '[tr][td]d[/td][td]l[/td][td][center]c[/center][/td][td][right]r[/right][/td][/tr]',
+    '[tr][td][/td][td][/td][td][/td][td][/td][/tr]',
+    '[/table]',
+  ].join('\n'));
+
+  const nestedCenterAndHeaderless = {
+    type: 'table',
+    content: [
+      {
+        type: 'tableRow',
+        content: [
+          { type: 'tableCell', attrs: { align: 'center' }, content: [{ type: 'centerBlock', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Centered' }] }] }] },
+          { type: 'tableCell', attrs: { align: 'right' }, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Right' }] }] },
+        ],
+      },
+      {
+        type: 'tableRow',
+        content: [
+          { type: 'tableCell', attrs: { align: 'center' }, content: [{ type: 'paragraph' }] },
+          { type: 'tableCell', attrs: { align: 'right' }, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Val' }] }] },
+        ],
+      },
+    ],
+  };
+  assert.equal(bbcodeNode(nestedCenterAndHeaderless), [
+    '[table]',
+    '[tr][td][center]Centered[/center][/td][td][right]Right[/right][/td][/tr]',
+    '[tr][td][/td][td][right]Val[/right][/td][/tr]',
+    '[/table]',
+  ].join('\n'));
+});
+
+test('importBBCode preserves Nexus aligned [table] columns including empty cells and unaligned headers', () => {
+  const fullAligned = [
+    '[table]',
+    '[tr][th]Def[/th][th][center]Center[/center][/th][th][right]Right[/right][/th][/tr]',
+    '[tr][td]A[/td][td][center]B[/center][/td][td][right][font=Courier New]a|b[/font][/right][/td][/tr]',
+    '[tr][td]C[/td][td][/td][td][/td][/tr]',
+    '[/table]',
+  ].join('\n');
+  const importedFull = importBBCode(fullAligned);
+  assert.deepEqual(importedFull.warnings, []);
+  const modelFull = parseMarkdown(importedFull.markdown);
+  assert.deepEqual(modelFull.content[0].content[0].content.map(c => c.attrs.align), [null, 'center', 'right']);
+  assert.match(importedFull.markdown, /\| ---+\s*\| :---+:\s*\| ---+:\s*\|/);
+  assert.equal(markdownToBBCode(importedFull.markdown), fullAligned);
+
+  const unalignedHeader = [
+    '[table]',
+    '[tr][th]Key[/th][th]Count[/th][/tr]',
+    '[tr][td][center]One[/center][/td][td][right]10[/right][/td][/tr]',
+    '[tr][td][center]Two[/center][/td][td][right]20[/right][/td][/tr]',
+    '[/table]',
+  ].join('\n');
+  const importedHeaderlessAlign = importBBCode(unalignedHeader);
+  assert.deepEqual(importedHeaderlessAlign.warnings, []);
+  const modelUnaligned = parseMarkdown(importedHeaderlessAlign.markdown);
+  assert.deepEqual(modelUnaligned.content[0].content[0].content.map(c => c.attrs.align), ['center', 'right']);
+  assert.match(importedHeaderlessAlign.markdown, /\| :---+:\s*\| ---+:\s*\|/);
+});
+
+test('rightBlock round-trips Markdown, exports [right], preserves tight/container spacing, warns on Steam, and imports cleanly', () => {
+  const source = 'Before\n\n<div style="text-align: right">\n\n## Heading\nTight\n\n</div>\n\nAfter';
+  const doc = parseMarkdown(source);
+  assert.equal(doc.content[1].type, 'rightBlock');
+  assert.equal(serializeMarkdown(doc), source);
+  assert.equal(markdownToBBCode(source), 'Before\n\n[right][size=5][b]Heading[/b][/size]\nTight[/right]\n\nAfter');
+  assert.equal(markdownToBBCode('<div style="text-align: right">\n\n## Heading\n\n</div>\n\nAfter'), '[right][size=5][b]Heading[/b][/size][/right]\nAfter');
+
+  const wrapped = 'Before\n\n<div style="text-align: right">\n\n> Quoted\n\n</div>\n\nAfter';
+  assert.equal(markdownToBBCode(wrapped), 'Before\n[right][quote]Quoted[/quote][/right]\nAfter');
+
+  const tableRight = '<div style="text-align: right">\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\n</div>\n\nAfter';
+  assert.equal(markdownToBBCode(tableRight), '[right][table]\n[tr][th]A[/th][th]B[/th][/tr]\n[tr][td]1[/td][td]2[/td][/tr]\n[/table][/right]\nAfter');
+
+  const steam = markdownToBBCodeWithWarnings('<div style="text-align: right">\n\nRight text\n\n</div>', 'steam');
+  assert.equal(steam.bbcode, 'Right text');
+  assert.ok(steam.warnings.includes('Right alignment has no Steam BBCode tag; alignment was removed.'));
+  assert.deepEqual(bbcodeProblems('<div style="text-align: right">\n\nRight text\n\n</div>', null, 'steam').problems.map(p => p.code), ['BB-STEAM-RIGHT']);
+
+  const imported = importBBCode('Before\n[right][code]block[/code][/right]\nAfter');
+  assert.deepEqual(imported.warnings, []);
+  assert.match(imported.markdown, /<div style="text-align: right">\n\n```\nblock\n```\n\n<\/div>/);
+  assert.equal(markdownToBBCode(imported.markdown), 'Before\n[right][code]block[/code][/right]\nAfter');
+});
+
+test('Nexus inline code exports as [font=Courier New] while fenced code blocks stay [code], without font double-wrapping', () => {
+  assert.equal(markdownToBBCode('Use `hp` and `[/code]` inline.'), 'Use [font=Courier New]hp[/font] and [font=Courier New][/code][/font] inline.');
+  assert.equal(markdownToBBCode('<span style="font-family: Georgia">Keep `mono` clean</span>'), '[font=Georgia]Keep [/font][font=Courier New]mono[/font][font=Georgia] clean[/font]');
+  assert.equal(markdownToBBCode('```js\nconst a = 1;\n```'), '[code]const a = 1;[/code]');
+  const importedInline = importBBCode('Use [code]inline_val[/code] in [table][tr][th]H[/th][/tr][tr][td][code]a|b[/code][/td][/tr][/table]');
+  assert.deepEqual(importedInline.warnings, []);
+  assert.match(importedInline.markdown, /Use `inline_val` in/);
+  assert.match(importedInline.markdown, /`a\\\|b`/);
+});
+
+test('Nexus exports standalone YouTube URLs as [youtube]ID[/youtube], keeps inline/labeled links as [url], and imports [youtube]', () => {
+  const urls = [
+    'https://www.youtube.com/watch?v=NpEaa2P7qZI',
+    'https://www.youtube.com/watch?v=NpEaa2P7qZI&t=30s',
+    'https://m.youtube.com/watch?v=NpEaa2P7qZI',
+    'https://youtu.be/NpEaa2P7qZI?t=12',
+    'https://www.youtube.com/embed/NpEaa2P7qZI',
+    'https://www.youtube.com/live/NpEaa2P7qZI',
+    'https://www.youtube.com/shorts/NpEaa2P7qZI',
+    'https://www.youtube-nocookie.com/embed/NpEaa2P7qZI',
+    '<https://youtu.be/NpEaa2P7qZI>',
+    '[https://youtu.be/NpEaa2P7qZI](https://youtu.be/NpEaa2P7qZI)',
+    '![Video](https://youtu.be/NpEaa2P7qZI)',
+  ];
+  for (const url of urls) {
+    assert.equal(markdownToBBCode(url), '[youtube]NpEaa2P7qZI[/youtube]', url);
+  }
+  assert.equal(markdownToBBCode('<div style="text-align: center">\n\nhttps://youtu.be/abc_def-123\n\n</div>'), '[center][youtube]abc_def-123[/youtube][/center]');
+  assert.equal(markdownToBBCode('<div style="text-align: right">\n\nhttps://youtu.be/abc_def-123\n\n</div>'), '[right][youtube]abc_def-123[/youtube][/right]');
+  assert.equal(markdownToBBCode('> https://youtu.be/abc_def-123'), '[quote][youtube]abc_def-123[/youtube][/quote]');
+  assert.equal(markdownToBBCode('||\n\nhttps://youtu.be/abc_def-123\n\n||'), '[spoiler][youtube]abc_def-123[/youtube][/spoiler]');
+
+  assert.equal(markdownToBBCode('[Watch](https://youtu.be/NpEaa2P7qZI)'), '[url=https://youtu.be/NpEaa2P7qZI]Watch[/url]');
+  assert.equal(markdownToBBCode('See https://youtu.be/NpEaa2P7qZI here'), 'See [url=https://youtu.be/NpEaa2P7qZI]https://youtu.be/NpEaa2P7qZI[/url] here');
+  assert.equal(markdownToBBCode('https://www.youtube.com/@Channel'), '[url=https://www.youtube.com/@Channel]https://www.youtube.com/@Channel[/url]');
+  assert.equal(markdownToBBCode('https://www.youtube.com/playlist?list=PL123'), '[url=https://www.youtube.com/playlist?list=PL123]https://www.youtube.com/playlist?list=PL123[/url]');
+  assert.equal(markdownToBBCode('- https://youtu.be/NpEaa2P7qZI'), '[list][*][url=https://youtu.be/NpEaa2P7qZI]https://youtu.be/NpEaa2P7qZI[/url]\n[/list]');
+  assert.equal(markdownToBBCode('| V |\n| - |\n| https://youtu.be/NpEaa2P7qZI |'), '[table]\n[tr][th]V[/th][/tr]\n[tr][td][url=https://youtu.be/NpEaa2P7qZI]https://youtu.be/NpEaa2P7qZI[/url][/td][/tr]\n[/table]');
+
+  const importedId = importBBCode('Before\n[youtube]abc_def-123[/youtube]\nAfter');
+  assert.deepEqual(importedId.warnings, []);
+  assert.equal(importedId.markdown.trim(), 'Before\n\n[https://www.youtube.com/watch?v=abc\\_def-123](https://www.youtube.com/watch?v=abc_def-123)\n\nAfter');
+  assert.equal(markdownToBBCode(importedId.markdown), 'Before\n\n[youtube]abc_def-123[/youtube]\n\nAfter');
+
+  const importedUrl = importBBCode('[youtube]https://youtu.be/NpEaa2P7qZI[/youtube]');
+  assert.deepEqual(importedUrl.warnings, []);
+  assert.equal(importedUrl.markdown.trim(), '[https://www.youtube.com/watch?v=NpEaa2P7qZI](https://www.youtube.com/watch?v=NpEaa2P7qZI)');
+
+  const badYt = importBBCode('[youtube]bad_id[/youtube]');
+  assert.ok(badYt.warnings.some(w => w.includes('YouTube')));
+  assert.equal(badYt.markdown.trim(), 'bad\\_id');
+});
 test('Nexus BBCode gives a heading one blank line for each blank line Visual shows under it', () => {
   const title = { type: 'heading', attrs: { level: 3 }, content: [{ type: 'text', text: 'Title' }] };
   const body = { type: 'paragraph', content: [{ type: 'text', text: 'Body' }] };

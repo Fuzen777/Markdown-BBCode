@@ -17,11 +17,11 @@ const FLAVOR_LABELS = new Map(STYLE_PRESET_FLAVORS);
 // Marks that are content rather than formatting, kept when a preset clears a block's formatting.
 const KEPT_MARK_TYPES = new Set(['link', 'wikiLink']);
 // Wrappers that are formatting: a preset removes them from its block, then adds its own.
-const WRAPPER_TYPES = new Set(['blockquote', 'centerBlock']);
+const WRAPPER_TYPES = new Set(['blockquote', 'centerBlock', 'rightBlock']);
 // Literal text (inline code, raw inline HTML) is never restyled.
 const LITERAL_MARK_TYPES = new Set(['code', 'rawInlineHtml']);
 // Paragraphs inside lists and tables are list or table text, not body paragraphs.
-const PARAGRAPH_PARENTS = new Set(['doc', 'blockquote', 'centerBlock', 'spoilerBlock', 'callout', 'toggleBlock']);
+const PARAGRAPH_PARENTS = new Set(['doc', 'blockquote', 'centerBlock', 'rightBlock', 'spoilerBlock', 'callout', 'toggleBlock']);
 const NAME_MAX_LENGTH = 60;
 
 export function blockTypeLabel(blockType) { return BLOCK_TYPE_LABELS.get(blockType) || blockType; }

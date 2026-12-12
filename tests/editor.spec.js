@@ -22,7 +22,7 @@ test.beforeEach(async ({ page }) => {
         if (command === 'plugin:event|listen') { eventHandlers[argumentsObject.event] = argumentsObject.handler; return ++callbackId; }
         if (command === 'plugin:event|unlisten') return;
         if (command === 'plugin:dialog|open') return desktop.openPaths;
-        if (command === 'plugin:dialog|save') { desktop.lastSaveOptions = argumentsObject; return desktop.savePath; }
+        if (command === 'plugin:dialog|save') { desktop.lastSaveOptions = argumentsObject.options ?? argumentsObject; return desktop.savePath; }
         if (command === 'load_session') return structuredClone(desktop.session);
         if (command === 'save_session') { desktop.session = structuredClone(argumentsObject.session); return; }
         if (command === 'take_pending_paths') return desktop.pendingPaths.splice(0);
@@ -3127,7 +3127,7 @@ test('wiki backlinks ([[Page]] and [[Page|Alias]]) render in Visual and Hybrid, 
 
   // Live BBCode preview converts display text cleanly and raises a non-blocking warning.
   await page.getByRole('button', { name: 'Preview BBCode', exact: true }).click();
-  await expect(page.getByLabel('Generated BBCode', { exact: true })).toHaveValue('See Folder/Mod_Guide and [b]Custom Alias[/b] beside [code][[Raw Code]][/code]. plus Display Name!');
+  await expect(page.getByLabel('Generated BBCode', { exact: true })).toHaveValue('See Folder/Mod_Guide and [b]Custom Alias[/b] beside [font=Courier New][[Raw Code]][/font]. plus Display Name!');
   await expect(page.locator('#bbcode-preview-notes')).toContainText('Wiki backlinks have no BBCode target');
 });
 
@@ -3831,4 +3831,221 @@ test('Ligatures support Aesthetic (default) and Replace (with Backspace revert) 
   await expect(page.getByLabel('Active Block Markdown', { exact: true })).toContainText('≠');
   await page.keyboard.press('Backspace');
   await expect(page.getByLabel('Active Block Markdown', { exact: true })).toContainText('!=');
+});
+
+test('Align Right button toggles right alignment, switches cleanly with Center, and exports [right]', async ({ page }) => {
+  await setSource(page, 'First paragraph\n\nSecond paragraph');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+
+  const first = page.locator('.tiptap p').first();
+  await first.click();
+  await page.getByRole('button', { name: 'Align Right', exact: true }).click();
+  await expect(page.locator('.tiptap div[style*="text-align: right"]')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Align Right', exact: true })).toHaveAttribute('aria-pressed', 'true');
+
+  // Switching to Center swaps alignment without nesting right/center divs.
+  await page.getByRole('button', { name: 'Center', exact: true }).click();
+  await expect(page.locator('.tiptap div[style*="text-align: center"]')).toHaveCount(1);
+  await expect(page.locator('.tiptap div[style*="text-align: right"]')).toHaveCount(0);
+
+  // Switching back to Align Right swaps cleanly and exports [right] in Nexus preview.
+  await page.getByRole('button', { name: 'Align Right', exact: true }).click();
+  await expect(page.locator('.tiptap div[style*="text-align: right"]')).toHaveCount(1);
+  await expect(page.locator('.tiptap div[style*="text-align: center"]')).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Preview BBCode', exact: true }).click();
+  await expect(page.getByLabel('Generated BBCode', { exact: true })).toHaveValue('[right]First paragraph[/right]\n\nSecond paragraph');
+});
+
+test('format filtering hides unsupported controls for Steam and Nexus, keeps Show All ephemeral, and keeps shortcuts active', async ({ page }) => {
+  await setSource(page, '# Intro\n\n#### Deep Heading\n\nBody text\n');
+  await saveDraft(page, 'C:\\Plain.md');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+
+  // Plain .md shows all controls and keeps Show All hidden.
+  await expect(page.locator('#format-show-all')).toBeHidden();
+  await expect(page.locator('#format-toolbar [data-format="task"]')).toBeVisible();
+  await expect(page.locator('#format-toolbar [data-format="callout"]')).toBeVisible();
+  await expect(page.locator('#format-toolbar [data-format="center"]')).toBeVisible();
+  await expect(page.locator('#format-toolbar [data-format="right"]')).toBeVisible();
+  await expect(page.locator('#apply-color')).toBeVisible();
+  await expect(page.locator('#font-menu')).toBeVisible();
+
+  // Steam format filters toolbar, heading dropdown, Bubble Bar, and Visual menus.
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await setSource(page, '---\nbbcodeFormat: steam\n---\n\n# Intro\n\n#### Deep Heading\n\nSelectable words\n');
+  await saveDraft(page, 'C:\\SteamGuide.md');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+
+  const showAll = page.locator('#format-show-all');
+  await expect(showAll).toBeVisible();
+  await expect(showAll).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('#format-toolbar [data-format="task"]')).toBeHidden();
+  await expect(page.locator('#format-toolbar [data-format="callout"]')).toBeHidden();
+  await expect(page.locator('#format-toolbar [data-format="center"]')).toBeHidden();
+  await expect(page.locator('#format-toolbar [data-format="right"]')).toBeHidden();
+  await expect(page.locator('#apply-color')).toBeHidden();
+  await expect(page.locator('#font-menu')).toBeHidden();
+  await expect(page.locator('#format-toolbar [data-format="image"]')).toBeVisible();
+  await expect(page.locator('#format-toolbar [data-format="spoiler"]')).toBeVisible();
+
+  // Existing H4 remains readable in #heading while focused, then hides when moving to a paragraph.
+  await page.locator('.tiptap h4').click();
+  await expect(page.locator('#heading')).toHaveValue('4');
+  await expect(page.locator('#heading option[value="4"]')).not.toHaveAttribute('hidden', '');
+  await expect(page.locator('#heading option[value="5"]')).toHaveAttribute('hidden', '');
+  await page.locator('.tiptap p').first().click();
+  await expect(page.locator('#heading option[value="4"]')).toHaveAttribute('hidden', '');
+
+  // Bubble Bar hides color controls and Steam-unsupported Turn Into items.
+  await page.evaluate(() => {
+    const p = document.querySelector('.tiptap p');
+    const range = document.createRange();
+    range.setStart(p.firstChild, 0);
+    range.setEnd(p.firstChild, 10);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+  });
+  const bubble = page.locator('.bubble-menu');
+  await expect(bubble).toBeVisible();
+  await expect(bubble.locator('[aria-label="Apply Color To Selection"]')).toBeHidden();
+  await expect(bubble.locator('.bubble-color-more')).toBeHidden();
+  await bubble.locator('.bubble-turn-button').click();
+  await expect(bubble.locator('.bubble-turn-menu')).toBeVisible();
+  await expect(bubble.locator('.bubble-turn-menu').getByRole('menuitem', { name: 'Task List', exact: true })).toBeHidden();
+  await expect(bubble.locator('.bubble-turn-menu').getByRole('menuitem', { name: 'Callout', exact: true })).toBeHidden();
+  await expect(bubble.locator('.bubble-turn-menu').getByRole('menuitem', { name: 'Centered Block', exact: true })).toBeHidden();
+  await expect(bubble.locator('.bubble-turn-menu').getByRole('menuitem', { name: 'Right-Aligned Block', exact: true })).toBeHidden();
+  await expect(bubble.locator('.bubble-turn-menu').getByRole('menuitem', { name: 'Quote', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // Visual + Insert and Ctrl+/ Turn Into filter out Tasks, Callout, Center, Align Right (and callout promos).
+  const blockMenu = page.getByRole('menu', { name: 'Block Actions' });
+  await page.locator('.tiptap p').first().hover();
+  await page.getByRole('button', { name: 'Insert Block After', exact: true }).click();
+  await expect(blockMenu).toBeVisible();
+  await expect(blockMenu.getByRole('menuitem', { name: 'Toggle', exact: true })).toBeVisible();
+  await expect(blockMenu.getByRole('menuitem', { name: 'Image', exact: true })).toBeVisible();
+  await expect(blockMenu.getByRole('menuitem', { name: 'Task List', exact: true })).toHaveCount(0);
+  await expect(blockMenu.getByRole('menuitem', { name: 'Callout', exact: true })).toHaveCount(0);
+  await expect(blockMenu.getByRole('menuitem', { name: 'Centered Block', exact: true })).toHaveCount(0);
+  await blockMenu.locator('.block-menu-filter').fill('tip');
+  await expect(blockMenu.locator('.callout-promo-item')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  await page.locator('.tiptap p').first().click();
+  await page.keyboard.press('Control+/');
+  await expect(blockMenu).toBeVisible();
+  await expect(blockMenu.getByRole('menuitem', { name: 'Task List', exact: true })).toHaveCount(0);
+  await expect(blockMenu.getByRole('menuitem', { name: 'Callout', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  // Visual Multi-Block Wrap In filters out Tasks and Callout.
+  await page.locator('.tiptap h1').hover();
+  await page.getByRole('button', { name: 'Block Actions And Drag Handle', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await page.locator('.multi-block-bar .multi-wrap-button').click();
+  await expect(page.locator('.multi-wrap-menu').getByRole('menuitem', { name: 'Task List', exact: true })).toBeHidden();
+  await expect(page.locator('.multi-wrap-menu').getByRole('menuitem', { name: 'Callout', exact: true })).toBeHidden();
+  await expect(page.locator('.multi-wrap-menu').getByRole('menuitem', { name: 'Toggle', exact: true })).toBeVisible();
+  await page.locator('.multi-block-bar').getByRole('button', { name: 'Clear Block Selection', exact: true }).click();
+
+  // Show All reveals all controls temporarily and resets on tab switch and format change.
+  await showAll.click();
+  await expect(showAll).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#format-toolbar [data-format="task"]')).toBeVisible();
+  await expect(page.locator('#format-toolbar [data-format="callout"]')).toBeVisible();
+  await expect(page.locator('#format-toolbar [data-format="center"]')).toBeVisible();
+  await expect(page.locator('#format-toolbar [data-format="right"]')).toBeVisible();
+  await expect(page.locator('#apply-color')).toBeVisible();
+  await expect(page.locator('#font-menu')).toBeVisible();
+
+  await page.getByRole('tab', { name: 'Plain.md', exact: true }).click();
+  await expect(showAll).toBeHidden();
+  await page.getByRole('tab', { name: 'SteamGuide.md', exact: true }).click();
+  await expect(showAll).toBeVisible();
+  await expect(showAll).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('#format-toolbar [data-format="task"]')).toBeHidden();
+
+  // Switch to Nexus via Properties: H4-H6, Color, Font, Center, Align Right appear; Tasks & Callout stay hidden.
+  await showAll.click();
+  await expect(showAll).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('group', { name: 'BBCode Format', exact: true }).getByRole('button', { name: 'Nexus', exact: true }).click();
+  await expect(showAll).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('#format-toolbar [data-format="center"]')).toBeVisible();
+  await expect(page.locator('#format-toolbar [data-format="right"]')).toBeVisible();
+  await expect(page.locator('#apply-color')).toBeVisible();
+  await expect(page.locator('#font-menu')).toBeVisible();
+  await expect(page.locator('#heading option[value="4"]')).not.toHaveAttribute('hidden', '');
+  await expect(page.locator('#format-toolbar [data-format="task"]')).toBeHidden();
+  await expect(page.locator('#format-toolbar [data-format="callout"]')).toBeHidden();
+
+  // Shortcuts stay active even while controls are hidden (Ctrl+Alt+4 -> task list).
+  await page.locator('.tiptap p').first().click();
+  await page.keyboard.press('Control+Alt+4');
+  await expect(page.locator('.tiptap ul[data-type="taskList"]')).toHaveCount(1);
+});
+
+test('Save As uses Markdown BBCode Documents label and puts the active extension first', async ({ page }) => {
+  await setSource(page, '# Steam Guide\n');
+  await saveDraft(page, 'C:\\Guide.mdbbcode');
+  await page.evaluate(() => { window.testDesktop.savePath = null; });
+  await page.getByRole('button', { name: 'Save As', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.testDesktop.lastSaveOptions?.filters?.[0]?.name)).toBe('Markdown BBCode Documents');
+  const mdbbcodeFilters = await page.evaluate(() => window.testDesktop.lastSaveOptions.filters);
+  expect(mdbbcodeFilters.some(filter => /legacy/i.test(filter.name))).toBe(false);
+  expect(mdbbcodeFilters.map(filter => filter.extensions[0])).toEqual(['mdbbcode', 'md', 'txt']);
+
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await setSource(page, 'Plain text notes');
+  await page.evaluate(() => { window.testDesktop.savePath = 'C:\\Notes.txt'; });
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => Boolean(window.testDesktop.files['C:\\Notes.txt']))).toBe(true);
+  await page.evaluate(() => { window.testDesktop.savePath = null; });
+  await page.getByRole('button', { name: 'Save As', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.testDesktop.lastSaveOptions?.filters?.[0]?.name)).toBe('Text Documents');
+
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await setSource(page, '# New Doc');
+  await page.evaluate(() => { window.testDesktop.savePath = null; });
+  await page.getByRole('button', { name: 'Save As', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.testDesktop.lastSaveOptions?.filters?.[0]?.name)).toBe('Markdown Documents');
+});
+
+test('empty open-files keeps undo state and window activation/dialog close drains missed pending paths', async ({ page }) => {
+  await setSource(page, 'Initial line');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await page.locator('.tiptap p').click();
+  await page.keyboard.press('End');
+  await page.locator('.tiptap').pressSequentially(' edited');
+  await expect(page.locator('.tiptap p')).toHaveText('Initial line edited');
+
+  // Empty open-files event must not reload the active editor or wipe Visual undo history.
+  await page.evaluate(() => { window.testDesktop.emit('open-files'); });
+  await page.waitForTimeout(100);
+  await page.locator('.tiptap').press('Control+z');
+  await expect(page.locator('.tiptap p')).toHaveText('Initial line');
+
+  // Missed open-files event recovers immediately on window-focused activation.
+  await page.evaluate(() => {
+    window.testDesktop.files['C:\\QueuedFromExplorer.md'] = { path: 'C:\\QueuedFromExplorer.md', content: '# Opened Via Focus Drain', revision: '1' };
+    window.testDesktop.pendingPaths.push('C:\\QueuedFromExplorer.md');
+    window.testDesktop.emit('window-focused');
+  });
+  await expect(page.getByRole('tab', { name: 'QueuedFromExplorer.md', exact: true })).toBeVisible();
+  await expect(page.locator('.tiptap h1')).toHaveText('Opened Via Focus Drain');
+
+  // Pending paths arriving while a modal dialog is open wait safely and drain on dialog close.
+  await page.keyboard.press('Control+,');
+  await expect(page.locator('#settings-dialog')).toBeVisible();
+  await page.evaluate(() => {
+    window.testDesktop.files['C:\\QueuedWhileModal.md'] = { path: 'C:\\QueuedWhileModal.md', content: '# Opened After Modal', revision: '1' };
+    window.testDesktop.pendingPaths.push('C:\\QueuedWhileModal.md');
+    window.testDesktop.emit('open-files');
+  });
+  await page.waitForTimeout(80);
+  await expect(page.getByRole('tab', { name: 'QueuedWhileModal.md', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('tab', { name: 'QueuedWhileModal.md', exact: true })).toBeVisible();
 });

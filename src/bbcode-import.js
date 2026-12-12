@@ -1,10 +1,49 @@
 // ==> Section 1 - BBCode Token Tree <==
-import { parseMarkdown, serializeMarkdown, normalizeColor } from './markdown.js';
+import { parseMarkdown, serializeMarkdown, normalizeColor, extractYouTubeId } from './markdown.js';
 import { codeFenceFor } from './code-fence.js';
 import { normalizeFontName } from './fonts.js';
 
-const INLINE_BLOCK_CONTAINER_TAGS = new Set(['root', 'quote', 'center', 'spoiler', '*', 'li']);
+const INLINE_BLOCK_CONTAINER_TAGS = new Set(['root', 'quote', 'center', 'right', 'spoiler', '*', 'li']);
 const BLOCK_ELEMENT_TAGS = new Set(['h1', 'h2', 'h3', 'list', 'olist', 'ul', 'ol', 'quote', 'table', 'hr', 'line']);
+const TABLE_ALIGN_TAGS = new Set(['center', 'right', 'left']);
+const TABLE_ALIGN_DIVIDERS = { center: ':---:', right: '---:', left: ':---' };
+
+function analyzeTableCell(cell) {
+  const meaningful = cell.children.filter(child => typeof child !== 'string' || child.trim());
+  const first = meaningful[0];
+  const alignWrapper = meaningful.length === 1 && typeof first === 'object' && first !== null && TABLE_ALIGN_TAGS.has(first.tag)
+    ? first
+    : null;
+  return {
+    cell,
+    empty: meaningful.length === 0,
+    alignWrapper,
+    align: alignWrapper ? alignWrapper.tag : null,
+  };
+}
+
+function resolveTableColumnAlignments(rawRows, width) {
+  return Array.from({ length: width }, (_, colIndex) => {
+    const nonEmpty = rawRows
+      .map((entry, rowIndex) => ({ rowIndex, info: entry.cells[colIndex] }))
+      .filter(item => item.info && !item.info.empty);
+    if (!nonEmpty.length) return null;
+    const firstAlign = nonEmpty[0].info.align;
+    if (firstAlign && nonEmpty.every(item => item.info.align === firstAlign)) return firstAlign;
+    const bodyEntries = nonEmpty.filter(item => item.rowIndex > 0);
+    const bodyAlign = bodyEntries[0]?.info.align;
+    const row0Info = rawRows[0].cells[colIndex];
+    if (
+      bodyEntries.length
+      && bodyAlign
+      && bodyEntries.every(item => item.info.align === bodyAlign)
+      && (!row0Info || row0Info.empty || row0Info.align === null || row0Info.align === bodyAlign)
+    ) {
+      return bodyAlign;
+    }
+    return null;
+  });
+}
 
 function escapeMarkdown(text) {
   return text.replace(/([\\`*_{}[\]<>#|!~])/g, '\\$1').replace(/^(\s*)([-+]|\d+\.) /gm, '$1\\$2 ');
@@ -141,6 +180,15 @@ export function importBBCode(source) {
         return inside.includes('\n') ? block(`||\n\n${inside}\n\n||`) : `||${inside}||`;
       }
       case 'center': return block(`<div style="text-align: center">\n\n${content().trim()}\n\n</div>`);
+      case 'right': return block(`<div style="text-align: right">\n\n${content().trim()}\n\n</div>`);
+      case 'youtube': {
+        const raw = (node.children.map(child => (typeof child === 'string' ? child : '')).join('') || node.attributes).trim();
+        if (/^[0-9A-Za-z_-]{11}$/.test(raw)) return block(`https://www.youtube.com/watch?v=${raw}`);
+        const id = extractYouTubeId(raw);
+        if (id) return block(`https://www.youtube.com/watch?v=${id}`);
+        warnings.add('An unsupported YouTube embed was kept as text.');
+        return escapeMarkdown(raw);
+      }
       case 'color':
         try { return withInlineMark(content(), 'textColor', { color: normalizeColor(node.attributes) }); }
         catch { warnings.add(`Colour ${node.attributes || '(missing)'} was removed; supported colours use hex notation.`); return content(); }
@@ -214,17 +262,27 @@ export function importBBCode(source) {
       }
       case 'li': case '*': return content();
       case 'table': {
-        const rows = node.children
+        const rawRows = node.children
           .filter(child => typeof child === 'object' && child !== null && child.tag === 'tr')
-          .map(row => row.children
-            .filter(cell => typeof cell === 'object' && cell !== null && (cell.tag === 'th' || cell.tag === 'td'))
-            .map(cell => convert(cell, row.children, row.children.indexOf(cell), 'tr').replace(/(?<!\\)\|/g, '\\|').replace(/\s*\n\s*/g, ' ').trim()))
-          .filter(row => row.length > 0);
-        if (!rows.length) return '';
-        const width = Math.max(...rows.map(row => row.length));
+          .map(row => ({
+            row,
+            cells: row.children
+              .filter(cell => typeof cell === 'object' && cell !== null && (cell.tag === 'th' || cell.tag === 'td'))
+              .map(analyzeTableCell),
+          }))
+          .filter(entry => entry.cells.length > 0);
+        if (!rawRows.length) return '';
+        const width = Math.max(...rawRows.map(entry => entry.cells.length));
+        const colAligns = resolveTableColumnAlignments(rawRows, width);
+        const rows = rawRows.map(entry => entry.cells.map((info, colIndex) => {
+          const rawCell = info.alignWrapper && colAligns[colIndex] === info.alignWrapper.tag
+            ? joinConverted(info.alignWrapper.children.map((child, childIndex) => convert(child, info.alignWrapper.children, childIndex, info.cell.tag)))
+            : convert(info.cell, entry.row.children, entry.row.children.indexOf(info.cell), 'tr');
+          return rawCell.replace(/(?<!\\)\|/g, '\\|').replace(/\s*\n\s*/g, ' ').trim();
+        }));
         const padded = rows.map(row => [...row, ...Array(width - row.length).fill('')]);
         const header = padded[0];
-        const divider = header.map(() => '---');
+        const divider = colAligns.map(align => TABLE_ALIGN_DIVIDERS[align] || '---');
         const body = padded.slice(1);
         return block([`| ${header.join(' | ')} |`, `| ${divider.join(' | ')} |`, ...body.map(row => `| ${row.join(' | ')} |`)].join('\n'));
       }

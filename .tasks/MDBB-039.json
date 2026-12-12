@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-039",
+  "aliases": [],
+  "title": "Filter Toolbar according to BBCode format",
+  "description": "## Goal\n\nWhen Picking Steam, filter the toolbars so only features available of Steam are displayed. \nSame thing for Nexus. \nOff or missing shows everything. \n\nAdd a way to show everything (ephemeral)\n\n## Behavior\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 18000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "bc39d2e6-c3dc-40d9-a981-f7528c0cf033",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "### Agent-Ready Spec\n\n- **Format Source**: Drive filtering from the active document's own explicit `BBCode Format` (`bbcodeFormat` front matter / `.mdbbcode` explicit target: `'nexus'`, `'steam'`, or `null` when `Off`/missing), matching Style Presets. Plain `.md` files without `bbcodeFormat` and documents set to `Off` show **everything** (no filtering). Also fix the edge case in `src/style-presets-menu.js:33` so a `.mdbbcode` file explicitly set to `Off` does not force `'nexus'`.\n- **Filtered Surfaces** (all formatting UI reads one shared capability table, e.g. in `src/document-format.js` or `src/format-capabilities.js`):\n  1. Top `#format-toolbar` (`index.html:68-84`, `src/main.js:345-360, 2395-2445`), including `#heading` options and collapsing redundant `.toolbar-divider` separators.\n  2. Floating Selection Bubble Bar (`src/bubble-menu.js:4-29, 71-183` — both `Turn Into` and inline/color controls).\n  3. Visual & Hybrid Slash `/`, `+ Insert`, `Turn Into` (`Ctrl+/`), and Multi-Block `Wrap In` menus (`src/block-controls.js:33-63, 1135-1179`, `src/hybrid-editor.js:198-244, 1358-1380, 1769-1790, 2090-2108, 2249-2264`), plus inline `Ctrl+/` commands once @MDBB-012 lands.\n- **Exact Feature Matrix**:\n  - **`steam`**: Hide `H4–H6`, `Color` (toolbar, Bubble Bar, `Ctrl+/`), `Font`, `Center`, `Align Right`, `Tasks`, and `Callout` (plus typed callout promos). **Keep `Image` visible** (exports as `[url]` links / YouTube / Workshop embeds) and **keep `Toggle` visible** (maps cleanly to `[spoiler]`).\n  - **`nexus`**: Hide `Tasks` and `Callout` (plus typed callout promos). Keep all other controls (`H1–H6`, `Color`, `Font`, `Center`, `Align Right`, `Image`, `Toggle`, `Table`, `Spoiler`, `Quote`, `Code`, `Divider`, etc.) visible.\n  - **`off` / missing**: Show everything.\n- **Ephemeral `Show All` Override**:\n  - Add a compact `Show All` toggle chip/button at the right end of `#format-toolbar` (`aria-pressed`, custom `data-tooltip`), **visible only while format filtering is active**.\n  - When toggled on, reveals all hidden controls across every filtered surface.\n  - Strictly ephemeral (never persisted): resets automatically to `false` on **tab switch**, **document format change**, or **app restart**.\n- **Guardrails**:\n  - Keyboard shortcuts (`Ctrl+B/I/U/K`, etc.) remain active even while a control is hidden.\n  - Existing document content using a hidden feature (e.g. an existing H4 in a Steam doc) still renders normally and stays readable in `#heading` while focused so the select never goes blank.\n- **Effort (`m`)**: Shared format capability helper, filtering across top toolbar + Bubble Bar + Visual/Hybrid menus, ephemeral `Show All` toggle + reset lifecycle, and unit/Playwright tests.",
+      "created_at": "2026-12-11T22:46:49Z",
+      "updated_at": "2026-12-11T22:46:49Z"
+    },
+    {
+      "id": "2fc5f0ce-ab08-4e89-9cfb-f88416778576",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented MDBB-039 across all formatting surfaces (`src/format-capabilities.js`, `#format-toolbar` + `#format-show-all`, `src/bubble-menu.js`, `src/block-controls.js`, `src/hybrid-editor.js`, and `src/style-presets-menu.js` `.mdbbcode` `Off` fix). Verified with `tests/format-capabilities.test.js` (`npm test` 253/253) and Playwright UI tests in `tests/editor.spec.js` and `tests/hybrid.spec.js` (`npm run test:ui` 185/185).",
+      "created_at": "2026-12-12T00:06:40Z",
+      "updated_at": "2026-12-12T00:06:40Z"
+    }
+  ],
+  "effort": "m",
+  "template": "feature",
+  "changelog_entry": "Filtered formatting toolbars, Bubble Bar, and Visual/Hybrid block menus by explicit BBCode Format (`Steam` / `Nexus` / `Off`) with an ephemeral `Show All` toggle.",
+  "created_at": "2026-12-11T17:06:06Z",
+  "updated_at": "2026-12-12T00:06:40Z",
+  "closed_at": "2026-12-12T00:06:40Z"
+}

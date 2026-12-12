@@ -8,13 +8,24 @@
   "status": "pending",
   "priority": 5,
   "labels": [
-    "quick-win"
+    "quick-win",
+    "agent-ready"
   ],
   "order": 10000.0,
   "parent": null,
   "blocked_by": [],
-  "comments": [],
+  "comments": [
+    {
+      "id": "9ded6e6d-bed5-4417-b407-5ee007aca581",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "### Agent-Ready Spec\n\n- **Scope**: Visual and Hybrid modes (Source remains unchanged).\n- **Behavior**:\n  1. When non-empty inline text is selected (`!editor.state.selection.empty` in Visual `src/block-controls.js:1287-1322`; `main.from !== main.to` in Hybrid `src/hybrid-editor.js:373-385, 2043-2135`), `Ctrl+/` opens a filterable **inline commands** menu targeting only the selected text instead of block-level `Turn Into`.\n  2. Menu items:\n     - Inline styles: `Bold`, `Italic`, `Underline`, `Strikethrough`, `Inline Code`, `Spoiler`, `Link`, `Clear Formatting`.\n     - Colors: all built-in named Colors (from @MDBB-013) + user-saved Colors (from @MDBB-014), each with a color dot and searchable by name, plus `Choose Color…` and `Clear Color`.\n     - Fonts: all 11 Nexus Fonts (`src/fonts.js`) + `Default Font`.\n  3. With an empty selection (caret only) or block-level selection (`Esc`/handles), `Ctrl+/` preserves its existing block `Turn Into` behavior.\n  4. Opening the menu hides `BubbleMenu` (`src/bubble-menu.js:250`) to avoid overlap, and applying an action avoids scroll jumps.\n- **Coordination**: Consumes the shared named swatch registry from @MDBB-013 and `preferences.savedColors` from @MDBB-014.\n- **Effort (`m`)**: Inline command menu in Visual and Hybrid wired to existing formatting/color/font operations + Playwright tests.",
+      "created_at": "2026-12-11T17:04:54Z",
+      "updated_at": "2026-12-11T17:04:54Z"
+    }
+  ],
+  "effort": "m",
   "created_at": "2026-11-29T02:01:19Z",
-  "updated_at": "2026-11-29T02:01:19Z",
+  "updated_at": "2026-12-11T17:04:54Z",
   "closed_at": null
 }

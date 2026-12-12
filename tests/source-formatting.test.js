@@ -301,3 +301,27 @@ test('real container enter/extract helpers and typed callout conversions work ac
   assert.equal(convertMarkdownBlock('Plain text\n', 'callout:warning'), '> [!warning]\n> Plain text\n');
   assert.equal(convertMarkdownBlock('> [!note]- Folded\n> Body\n', 'callout:tip'), '> [!tip]- Folded\n> Body\n');
 });
+
+test('source formatting supports right alignment wrappers, nested div inspection, and rightBlock conversion', () => {
+  const wrapped = formatMarkdownSelection('Right text', 0, 10, 'right');
+  assert.equal(wrapped.insert, '\n\n<div style="text-align: right">\n\nRight text\n\n</div>\n\n');
+
+  const doc = '<div style="text-align: right">\n\n<div class="box">\n\nInner\n\n</div>\n\nAfter\n\n</div>';
+  const afterOffset = doc.indexOf('After');
+  const state = inspectMarkdownFormatting(doc, afterOffset, afterOffset);
+  assert.equal(state.right, true);
+  assert.equal(state.center, false);
+
+  assert.equal(
+    convertMarkdownBlock('Aligned line\n', 'rightBlock'),
+    '<div style="text-align: right">\n\nAligned line\n\n</div>\n',
+  );
+  assert.equal(
+    convertMarkdownBlock('> Quoted\n', 'rightBlock'),
+    '> <div style="text-align: right">\n>\n> Quoted\n>\n> </div>\n',
+  );
+  assert.equal(
+    convertMarkdownBlock('<div style="text-align: right">\n\nKeep\n\n</div>\n', 'blockquote'),
+    '> <div style="text-align: right">\n>\n> Keep\n>\n> </div>\n',
+  );
+});

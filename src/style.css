@@ -201,6 +201,7 @@ footer { display: flex; align-items: center; gap: 20px; padding: 8px 20px; backg
 #format-toolbar { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 7px; border-bottom: 1px solid var(--border); background: var(--surface); }
 #format-toolbar button { background: transparent; border-color: transparent; padding: 5px 8px; font-size: 12px; color: var(--muted); }
 #format-toolbar button:hover { background: var(--control); color: var(--text); border-color: transparent; }
+#format-toolbar .format-show-all { margin-left: auto; border: 1px solid var(--border); border-radius: 6px; padding: 4px 9px; font-weight: 500; }
 select { font: inherit; font-size: 12px; padding: 5px 8px; color: var(--text); background: var(--control); border: 1px solid var(--border); border-radius: 6px; }
 select:hover { border-color: var(--accent); }
 .toolbar-divider { height: 22px; border-left: 1px solid var(--border); margin: 0 4px; }
@@ -637,7 +638,8 @@ button.table-col-handle.icon-button { width: 22px; height: 14px; padding: 0; cur
 .hybrid-preview details[data-toggle-block][open] > summary.toggle-summary::before { transform: rotate(90deg); }
 .tiptap :is(h1, h2, h3, h4, h5, h6)[data-tight-after="true"] { margin-bottom: 2px; }
 .tiptap :is(h1, h2, h3, h4, h5, h6)[data-tight-after="true"] + :is(ul, ol),
-.tiptap div[style*="text-align: center"]:has(> :is(h1, h2, h3, h4, h5, h6)[data-tight-after="true"]:last-child) + :is(ul, ol) { margin-top: 2px; }
+.tiptap div[style*="text-align: center"]:has(> :is(h1, h2, h3, h4, h5, h6)[data-tight-after="true"]:last-child) + :is(ul, ol),
+.tiptap div[style*="text-align: right"]:has(> :is(h1, h2, h3, h4, h5, h6)[data-tight-after="true"]:last-child) + :is(ul, ol) { margin-top: 2px; }
 .hybrid-block[data-tight-after="true"] :is(h1, h2, h3, h4, h5, h6) { margin-bottom: 2px; }
 #table-toolbar { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 5px 8px; border-bottom: 1px solid var(--border); background: var(--surface); }
 #table-toolbar button { padding: 4px 8px; font-size: 12px; background: var(--control); }

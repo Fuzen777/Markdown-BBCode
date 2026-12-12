@@ -8,7 +8,8 @@
   "status": "pending",
   "priority": 5,
   "labels": [
-    "quick-win"
+    "quick-win",
+    "agent-ready"
   ],
   "order": 2500.0,
   "parent": null,
@@ -21,9 +22,18 @@
       "body": "Not fully working → If another block is already selected, the focus will not move to the new one.",
       "created_at": "2026-11-29T07:56:37Z",
       "updated_at": "2026-11-29T07:56:37Z"
+    },
+    {
+      "id": "83024ad0-2b87-4728-99c2-631fa8ee3b8e",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "### Agent-Ready Spec\n\n- **Root Cause**: Both Visual (`src/block-controls.js:1382`) and Hybrid (`src/hybrid-editor.js:356`) gate handle-click + `Esc` on `&& !this.selectedIndices.size`, so clicking block B's drag handle while block A is already selected and pressing `Esc` does not switch selection to block B.\n- **Fix**:\n  - Remove the `!this.selectedIndices.size` guard so handle-click + `Esc` always enters block-selection mode on the clicked handle's block.\n  - **Hybrid watch-out**: blur `.block-handle` inside `selectBlockUnitRange()` (`src/hybrid-editor.js:2441-2453`) (or check if that block is already the sole selected block) so a second `Esc` still exits block-selection mode cleanly.\n  - Ensure `openMenu` (`src/block-controls.js:1125`) targets the clicked block cleanly when opened from a handle outside an existing selection.\n- **Effort (`xs`)**: Small logic fix in `src/block-controls.js` and `src/hybrid-editor.js` + Playwright regression tests in both modes.",
+      "created_at": "2026-12-11T17:06:56Z",
+      "updated_at": "2026-12-11T17:06:56Z"
     }
   ],
+  "effort": "xs",
   "created_at": "2026-11-29T02:01:35Z",
-  "updated_at": "2026-11-29T07:57:07Z",
+  "updated_at": "2026-12-11T17:06:56Z",
   "closed_at": null
 }

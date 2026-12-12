@@ -190,3 +190,12 @@ export function documentToBBCodeWithWarnings(source, path, defaultTarget = 'nexu
 export function documentToBBCode(source, path, defaultTarget = 'nexus') {
   return documentToBBCodeWithWarnings(source, path, defaultTarget).bbcode;
 }
+
+export function saveAsDialogFilters(path = '') {
+  const markdownFilter = { name: 'Markdown Documents', extensions: ['md'] };
+  const mdbbcodeFilter = { name: 'Markdown BBCode Documents', extensions: ['mdbbcode'] };
+  const textFilter = { name: 'Text Documents', extensions: ['txt'] };
+  if (/\.mdbbcode$/i.test(path || '')) return [mdbbcodeFilter, markdownFilter, textFilter];
+  if (/\.txt$/i.test(path || '')) return [textFilter, markdownFilter, mdbbcodeFilter];
+  return [markdownFilter, mdbbcodeFilter, textFilter];
+}

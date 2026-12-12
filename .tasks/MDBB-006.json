@@ -8,13 +8,24 @@
   "status": "pending",
   "priority": 5,
   "labels": [
-    "quick-win"
+    "quick-win",
+    "agent-ready"
   ],
   "order": 4000.0,
   "parent": null,
   "blocked_by": [],
-  "comments": [],
+  "comments": [
+    {
+      "id": "4fde59a1-b8b7-4d9c-b050-dba2c2fd5ac0",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "### Agent-Ready Spec\n\n- **Scope**: Disable WebView2 spellcheck (`spellcheck=\"false\"`) on **all links AND inline code, code blocks, and raw HTML tags** in Visual and Hybrid (Source `#markdown-source` already has `spellcheck=\"false\"`).\n- **Exact Targets**:\n  1. **Visual & Hybrid inactive preview** (`src/markdown.js`): add `spellcheck: 'false'` in `renderHTML` for `Link` (`<a>`, including local file/folder chips), `WikiLink` (`.wiki-link`), inline `code`, `codeBlock` (`<pre>`/`<code>`), and `RawInlineHtml`.\n  2. **Hybrid active CodeMirror** (`src/hybrid-live-preview.js:422-463, 678-697`): attach `{ spellcheck: 'false' }` attributes to `.hybrid-live-link`, `.hybrid-live-wiki-link`, link/wiki syntax `.hybrid-marker` spans (including raw `](url)` and `[[target|`), inline code spans, code-block lines, and raw inline HTML spans.\n- **Effort (`xs`)**: Small attribute updates in `src/markdown.js` and `src/hybrid-live-preview.js` plus unit/DOM tests.",
+      "created_at": "2026-12-11T17:00:51Z",
+      "updated_at": "2026-12-11T17:00:51Z"
+    }
+  ],
+  "effort": "xs",
   "created_at": "2026-11-29T02:01:11Z",
-  "updated_at": "2026-11-29T02:01:11Z",
+  "updated_at": "2026-12-11T17:00:51Z",
   "closed_at": null
 }
