@@ -104,6 +104,7 @@ export function normalizeLintSettings(value) {
     autoFixMD009: source.autoFixMD009 !== false,
     bbcodeScope: normalizeBBCodeScope(source),
     preset: normalizeLintPreset(source.preset),
+    useProjectConfig: source.useProjectConfig !== false,
     rules: normalizeRuleOverrides(source.rules),
     debounceMs: clampInteger(source.debounceMs, LINT_DEBOUNCE_RANGE, LINT_DEBOUNCE_MS),
     largeFileKB: clampInteger(source.largeFileKB, LINT_LARGE_FILE_RANGE, LINT_LARGE_FILE_KB),
@@ -144,6 +145,14 @@ export function mergeLintConfig(presetConfig, rules = {}) {
   }
   for (const [key, value] of Object.entries(rules)) merged[key.toUpperCase()] = value;
   return merged;
+}
+
+// Effective base config before file-type (.mdbbcode) and per-file YAML overrides:
+// when a read-only project .markdownlint.json(c) is active (and enabled), portable app
+// rule overrides layer on top of it; otherwise the chosen preset is the base.
+export function resolveBaseLintConfig({ presetConfig, projectConfig = null, useProjectConfig = true, rules = {} } = {}) {
+  const base = useProjectConfig && projectConfig ? projectConfig : presetConfig;
+  return mergeLintConfig(base, rules);
 }
 
 // .mdbbcode format rules, applied on top of whatever config lints the file: the app config (preset +

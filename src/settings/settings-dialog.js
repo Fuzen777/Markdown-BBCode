@@ -2,7 +2,7 @@
 // Dynamically imported the first time Settings opens, so none of this costs startup time.
 import { setButtonIcon } from '../icons.js';
 import { DISMISSABLE_PROMPTS } from '../prompts.js';
-import { LINT_PRESETS, LINT_DEBOUNCE_RANGE, LINT_LARGE_FILE_RANGE, BBCODE_SCOPES, FILE_TYPE_RULE_NOTES, clampInteger, mergeLintConfig } from '../lint/lint-config.js';
+import { LINT_PRESETS, LINT_DEBOUNCE_RANGE, LINT_LARGE_FILE_RANGE, BBCODE_SCOPES, FILE_TYPE_RULE_NOTES, clampInteger, resolveBaseLintConfig } from '../lint/lint-config.js';
 import { LINK_DEPTH_RANGE, LINK_UP_RANGE } from '../file-link-index.js';
 import {
   LINT_CATEGORIES, buildRuleCatalog, ruleMatchesSearch, resolveRuleState, overrideForState, withOverride,
@@ -248,6 +248,13 @@ export class SettingsDialog {
       await this.ensureCatalog();
       this.renderRules();
     };
+    this.useProjectConfigInput = element('input', { type: 'checkbox', checked: lint.useProjectConfig !== false, id: 'settings-lint-use-project' });
+    this.useProjectConfigInput.onchange = () => {
+      void this.host.updateLint({ useProjectConfig: this.useProjectConfigInput.checked }).then(() => {
+        this.applyProjectState();
+        this.renderRules();
+      });
+    };
     this.projectNotice = element('div', { className: 'settings-notice', role: 'status', hidden: true });
     this.search = element('input', { type: 'search', placeholder: 'Search Rules', 'aria-label': 'Search Rules', value: this.query, className: 'settings-search' });
     this.search.oninput = () => { this.query = this.search.value; this.renderRules(); };
@@ -277,6 +284,10 @@ export class SettingsDialog {
       this.bbcodeCheck(lint),
       settingRow('Lint Delay', this.debounceField, 'Wait after the last keystroke, 150 to 2000 ms.'),
       settingRow('Large File Threshold', this.largeFileField, 'Larger documents lint only on demand, 50 to 5000 KB.'),
+      element('label', { className: 'settings-check' }, [this.useProjectConfigInput, element('span', {}, [
+        element('span', { className: 'settings-label', text: 'Use Project Config' }),
+        element('span', { className: 'settings-hint', text: 'Use ancestor .markdownlint.json(c) files as the base config; rule changes below save as portable overrides.' }),
+      ])]),
       element('div', { className: 'settings-section-header' }, [element('h3', { text: 'Rules' }), element('label', { className: 'settings-inline-field' }, [document.createTextNode('Preset'), this.presetSelect])]),
       this.projectNotice,
       this.rulesFieldset,
@@ -312,39 +323,69 @@ export class SettingsDialog {
 
   async syncLinting() {
     if (!this.enabledInput) return;
-    const lint = this.host.getState().lint;
+    const state = this.host.getState();
+    const lint = state.lint;
     this.enabledInput.checked = lint.enabled;
     this.markersInput.checked = lint.markers;
     this.trailingSpacesInput.checked = lint.autoFixMD009;
     this.bbcodeInput.value = lint.bbcodeScope;
+    const projectChanged = this.renderedProjectKey !== this.projectStateKey(state);
+    if (this.useProjectConfigInput) this.useProjectConfigInput.checked = lint.useProjectConfig !== false;
     const presetChanged = this.presetSelect.value !== lint.preset;
     this.presetSelect.value = lint.preset;
-    if (presetChanged) { await this.ensureCatalog(); this.renderRules(); }
     this.applyProjectState();
+    if (presetChanged || projectChanged) { await this.ensureCatalog(); this.renderRules(); }
+  }
+
+  projectStateKey(state = this.host.getState()) {
+    const project = state.project;
+    return JSON.stringify([Boolean(state.lint?.useProjectConfig !== false), project?.path || '', Boolean(project?.config), project?.config || null]);
   }
 
   applyProjectState() {
-    const project = this.host.getState().project;
-    const readOnly = Boolean(project?.config);
-    this.rulesFieldset.disabled = readOnly;
-    this.presetSelect.disabled = readOnly;
+    const state = this.host.getState();
+    const project = state.project;
+    const useProject = state.lint?.useProjectConfig !== false;
+    const projectActive = Boolean(useProject && project?.config);
+    this.renderedProjectKey = this.projectStateKey(state);
+    this.rulesFieldset.disabled = false;
+    this.presetSelect.disabled = projectActive;
     this.projectNotice.hidden = !project;
-    this.projectNotice.classList.toggle('warning', Boolean(project && !project.config));
+    this.projectNotice.classList.toggle('warning', Boolean(project && (!project.config || !useProject)));
     if (!project) { this.projectNotice.textContent = ''; return; }
-    this.projectNotice.textContent = project.config
-      ? `Using ${project.path} (read-only)`
-      : project.unsupported
-        ? `Found ${project.path}. Only .markdownlint.jsonc and .markdownlint.json are supported, so these settings apply.`
-        : `Couldn't read ${project.path}: ${project.error} These settings apply instead.`;
+    if (project.error) {
+      this.projectNotice.textContent = `Could not read ${project.path}: ${project.error} These settings apply instead.`;
+      return;
+    }
+    if (project.unsupported) {
+      this.projectNotice.textContent = `Found ${project.path}. Only .markdownlint.jsonc and .markdownlint.json are supported, so these settings apply.`;
+      return;
+    }
+    this.projectNotice.textContent = useProject
+      ? `Using ${project.path} as base (read-only). Rule changes save as portable overrides.`
+      : `Ignoring ${project.path} while Use Project Config is off.`;
   }
 
   // ==> Section 4 - Rule Browser <==
+  activeBaseConfig() {
+    const state = this.host.getState();
+    if (state.lint?.useProjectConfig !== false && state.project?.config) return state.project.config;
+    return this.presetConfig;
+  }
+
   effectiveConfig() {
-    return mergeLintConfig(this.presetConfig, this.host.getState().lint.rules);
+    const state = this.host.getState();
+    return resolveBaseLintConfig({
+      presetConfig: this.presetConfig,
+      projectConfig: state.project?.config,
+      useProjectConfig: state.lint?.useProjectConfig !== false,
+      rules: state.lint.rules,
+    });
   }
 
   renderRules() {
     if (!this.catalog || !this.ruleList) return;
+    this.renderedProjectKey = this.projectStateKey();
     const rules = this.host.getState().lint.rules;
     const visible = this.catalog.filter(rule => ruleMatchesSearch(rule, this.query)
       && (!this.category || rule.category === this.category)
@@ -357,7 +398,7 @@ export class SettingsDialog {
 
   async commitRule(rule, nextState) {
     const lint = this.host.getState().lint;
-    const override = overrideForState(this.presetConfig, rule, nextState);
+    const override = overrideForState(this.activeBaseConfig(), rule, nextState);
     await this.host.updateLint({ rules: withOverride(lint.rules, rule.id, override) });
     this.refreshCard(rule);
   }

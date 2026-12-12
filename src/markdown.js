@@ -13,11 +13,13 @@ import { Callout, calloutTitle } from './callout.js';
 import { ToggleSummary, ToggleBlock } from './toggle-details.js';
 import { SearchHighlight } from './find-replace.js';
 import { Ligatures } from './ligatures.js';
+import { getCodeHighlighter, loadCodeHighlighter } from './code-highlight-loader.js';
 import { steamDocumentToBBCodeParts, RAW_HTML_WARNING, WIKI_LINK_WARNING, isRawInlineHtml, withoutRawInlineHtml, isWikiLink, withoutWikiLink, isInlineHtmlComment, withoutNestedHtmlComments } from './steam-bbcode.js';
 import { codeFenceFor, matchOpeningFence, isClosingFence } from './code-fence.js';
 import { MarkdownManager } from '@tiptap/markdown';
 import { VisualListItems, indentAcrossListBoundary } from './visual-list-items.js';
 import { localLinkKind, wikiLinkKind } from './file-link-index.js';
+import { INTERNAL_LINK_WARNING, isInternalAnchorHref } from './heading-links.js';
 import { Marked } from 'marked';
 import { HtmlComment, HtmlBlock, isHtmlNodeType } from './html-block.js';
 import { isStandaloneHtmlComment } from './html-sanitize.js';
@@ -383,6 +385,80 @@ const WikiLink = Mark.create({
 
 export const blockHighlightPluginKey = new PluginKey('blockHighlight');
 export const activePlaceholderPluginKey = new PluginKey('activePlaceholder');
+export const codeHighlightPluginKey = new PluginKey('codeHighlight');
+
+function buildCodeHighlightDecorations(doc) {
+  const highlighter = getCodeHighlighter();
+  const decorations = [];
+  let needsLoad = false;
+  doc.descendants((node, pos) => {
+    if (node.type.name !== 'codeBlock') return true;
+    const lang = String(node.attrs?.language || '').trim();
+    const text = node.textContent || '';
+    if (!lang || !text || text.length > 50_000) return false;
+    if (!highlighter) {
+      needsLoad = true;
+      return false;
+    }
+    for (const tok of highlighter.tokenizeCode(text, lang)) {
+      const from = pos + 1 + tok.from;
+      const to = pos + 1 + tok.to;
+      if (to > from && to <= pos + 1 + text.length) {
+        decorations.push(Decoration.inline(from, to, { class: `tok-${tok.type}` }));
+      }
+    }
+    return false;
+  });
+  return {
+    set: decorations.length ? DecorationSet.create(doc, decorations) : DecorationSet.empty,
+    needsLoad,
+  };
+}
+
+const CodeHighlight = Extension.create({
+  name: 'codeHighlight',
+  addProseMirrorPlugins() {
+    let activeView = null;
+    const triggerLoadIfNeeded = needsLoad => {
+      if (!needsLoad || getCodeHighlighter() || !activeView || activeView.isDestroyed) return;
+      void loadCodeHighlighter(() => {
+        if (activeView && !activeView.isDestroyed) {
+          activeView.dispatch(activeView.state.tr.setMeta(codeHighlightPluginKey, true));
+        }
+      });
+    };
+    return [
+      new Plugin({
+        key: codeHighlightPluginKey,
+        view(editorView) {
+          activeView = editorView;
+          const current = codeHighlightPluginKey.getState(editorView.state);
+          triggerLoadIfNeeded(current?.needsLoad);
+          return {
+            update(view) {
+              activeView = view;
+              const state = codeHighlightPluginKey.getState(view.state);
+              triggerLoadIfNeeded(state?.needsLoad);
+            },
+            destroy() { activeView = null; },
+          };
+        },
+        state: {
+          init: (_config, state) => buildCodeHighlightDecorations(state.doc),
+          apply(transaction, previous, _oldState, newState) {
+            if (!transaction.docChanged && !transaction.getMeta(codeHighlightPluginKey)) return previous;
+            return buildCodeHighlightDecorations(newState.doc);
+          },
+        },
+        props: {
+          decorations(state) {
+            return codeHighlightPluginKey.getState(state)?.set || DecorationSet.empty;
+          },
+        },
+      }),
+    ];
+  },
+});
 
 function normalizeHighlightRanges(value) {
   if (!value) return [];
@@ -796,7 +872,8 @@ const EditorStarterKit = StarterKit.extend({
             const spec = this.parent?.({ HTMLAttributes });
             if (!Array.isArray(spec)) return spec;
             const kind = localLinkKind(HTMLAttributes?.href);
-            return [spec[0], mergeAttributes(spec[1], { spellcheck: 'false', ...(kind ? { 'data-local-link': kind } : {}) }), ...spec.slice(2)];
+            const anchorAttr = isInternalAnchorHref(HTMLAttributes?.href) ? { 'data-anchor-link': 'true' } : {};
+            return [spec[0], mergeAttributes(spec[1], { spellcheck: 'false', ...(kind ? { 'data-local-link': kind } : {}), ...anchorAttr }), ...spec.slice(2)];
           },
         });
       }
@@ -1160,7 +1237,7 @@ const UniversalBlockInputRules = Extension.create({
 export const editorExtensions = [
   EditorStarterKit.configure({ trailingNode: false, link: { openOnClick: false, autolink: false } }),
   Image.configure({ inline: true, allowBase64: false, HTMLAttributes: { referrerpolicy: 'no-referrer' } }), RawInlineHtml, HtmlComment, HtmlBlock, WikiLink, InlineSpoiler, SpoilerBlock, CenterBlock, RightBlock, TextColor, FontFamily, Callout, ToggleSummary, ToggleBlock,
-  TaskList, TaskItem.configure({ nested: true }), Table, TableRow, TableCell, TableHeader, SearchHighlight, Ligatures, BlockHighlight, ActivePlaceholder, SmartUrlPaste, MarkdownPaste, ListIndentShortcuts, VisualListItems, UniversalBlockInputRules,
+  TaskList, TaskItem.configure({ nested: true }), Table, TableRow, TableCell, TableHeader, SearchHighlight, Ligatures, CodeHighlight, BlockHighlight, ActivePlaceholder, SmartUrlPaste, MarkdownPaste, ListIndentShortcuts, VisualListItems, UniversalBlockInputRules,
 ];
 // The upstream serializer does not know that literal pipes delimit our custom spoiler marks.
 // Inline HTML tags become RawInlineHtml text instead of going through Tiptap's HTML parsing,
@@ -1461,7 +1538,8 @@ function joinNexusBlocks(nodes, allowEmbed = true) {
 export function bbcodeNode(node, allowEmbed = true) {
   if (node.type === 'text') {
     let content = node.text;
-    const marks = withoutWikiLink(withoutRawInlineHtml(node)).marks || [];
+    const rawMarks = withoutWikiLink(withoutRawInlineHtml(node)).marks || [];
+    const marks = rawMarks.filter(mark => !(mark.type === 'link' && isInternalAnchorHref(mark.attrs?.href)));
     const hasCode = marks.some(mark => mark.type === 'code');
     for (const mark of [...marks].reverse()) {
       if (hasCode && mark.type === 'fontFamily') continue;
@@ -1713,6 +1791,7 @@ function convertMarkdownToBBCode(source, target) {
     if (node.type === 'callout') warnings.add('Callouts are exported as titled quotes; collapsible callouts use spoilers.');
     if ((isRawInlineHtml(node) && !isInlineHtmlComment(node)) || node.type === 'htmlBlock') warnings.add(RAW_HTML_WARNING);
     if (isWikiLink(node)) warnings.add(WIKI_LINK_WARNING);
+    if ((node.marks || []).some(mark => mark.type === 'link' && isInternalAnchorHref(mark.attrs?.href))) warnings.add(INTERNAL_LINK_WARNING);
     node.content?.forEach(inspect);
   };
   inspect(documentModel);

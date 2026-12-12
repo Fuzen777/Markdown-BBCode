@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { lint } from 'markdownlint/sync';
-import { APP_LINT_CONFIG, normalizeLintSettings, mergeLintConfig, loadPresetConfig, presetConfigSync, errorRuleNames } from '../src/lint/lint-config.js';
+import { APP_LINT_CONFIG, normalizeLintSettings, mergeLintConfig, resolveBaseLintConfig, loadPresetConfig, presetConfigSync, errorRuleNames } from '../src/lint/lint-config.js';
 import { runLint } from '../src/lint/lint-engine.js';
 import { LintController } from '../src/lint/lint-controller.js';
 import { stripJsonComments, parseJsonc, resolveRelativePath, loadConfigFile, ProjectConfigFinder } from '../src/lint/lint-project-config.js';
@@ -18,8 +18,9 @@ const catalog = buildRuleCatalog(schema);
 const rule = id => catalog.find(candidate => candidate.id === id);
 
 test('normalizeLintSettings validates, clamps and keeps old sessions working', () => {
-  assert.deepEqual(normalizeLintSettings({ enabled: true }), { enabled: true, markers: true, autoFixMD009: true, bbcodeScope: 'mdbbcode', preset: 'app', rules: {}, debounceMs: 400, largeFileKB: 300 });
+  assert.deepEqual(normalizeLintSettings({ enabled: true }), { enabled: true, markers: true, autoFixMD009: true, bbcodeScope: 'mdbbcode', preset: 'app', useProjectConfig: true, rules: {}, debounceMs: 400, largeFileKB: 300 });
   assert.equal(normalizeLintSettings({ autoFixMD009: false }).autoFixMD009, false);
+  assert.equal(normalizeLintSettings({ useProjectConfig: false }).useProjectConfig, false);
   const normalized = normalizeLintSettings({
     enabled: true, preset: 'relaxed', debounceMs: 10, largeFileKB: 99999,
     rules: { md013: { line_length: 120, severity: 'fatal' }, MD004: 'error', 'no-bare-urls': false, MD999X: true, MD010: 7, MD033: [1] },
@@ -48,6 +49,26 @@ test('presets merge with overrides so overrides win over preset ids, aliases and
   const problems = runLint(lint, source, mergeLintConfig(loaded, { MD009: 'error' }));
   assert.deepEqual(problems.map(problem => [problem.code, problem.severity]), [['MD009', 'error']]);
   assert.ok(errorRuleNames(mergeLintConfig(APP_LINT_CONFIG, { MD004: { style: 'dash', severity: 'error' } })).has('MD004'));
+
+  const projectConfig = { default: true, MD018: false, MD004: 'error' };
+  const withOverrides = resolveBaseLintConfig({
+    presetConfig: APP_LINT_CONFIG,
+    projectConfig,
+    useProjectConfig: true,
+    rules: { MD033: false, MD004: false },
+  });
+  assert.equal(withOverrides.MD018, false, 'keeps base project config rules');
+  assert.equal(withOverrides.MD033, false, 'layers portable overrides on top of project config');
+  assert.equal(withOverrides.MD004, false, 'portable override beats project rule');
+
+  const ignoringProject = resolveBaseLintConfig({
+    presetConfig: APP_LINT_CONFIG,
+    projectConfig,
+    useProjectConfig: false,
+    rules: { MD004: 'warning' },
+  });
+  assert.equal(ignoringProject.MD018, undefined, 'falls back to app preset when useProjectConfig is off');
+  assert.equal(ignoringProject.MD004, 'warning');
 });
 
 test('controller re-lints with a changed config and ignores identical ones', () => {

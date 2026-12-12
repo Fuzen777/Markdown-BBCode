@@ -1245,7 +1245,7 @@ test('Linting settings toggle rules, set Error severity, clamp timing, open docs
   await dialog.getByRole('spinbutton', { name: 'Lint Delay' }).fill('5000');
   await dialog.getByRole('spinbutton', { name: 'Lint Delay' }).press('Enter');
   await expect(dialog.getByRole('spinbutton', { name: 'Lint Delay' })).toHaveValue('2000');
-  await expect.poll(() => page.evaluate(() => JSON.stringify(window.testDesktop.session?.lint))).toBe(JSON.stringify({ enabled: true, markers: true, autoFixMD009: true, bbcodeScope: 'mdbbcode', preset: 'app', rules: { MD018: false, MD004: 'error' }, debounceMs: 2000, largeFileKB: 300 }));
+  await expect.poll(() => page.evaluate(() => JSON.stringify(window.testDesktop.session?.lint))).toBe(JSON.stringify({ enabled: true, markers: true, autoFixMD009: true, bbcodeScope: 'mdbbcode', preset: 'app', useProjectConfig: true, rules: { MD018: false, MD004: 'error' }, debounceMs: 2000, largeFileKB: 300 }));
   await page.screenshot({ path: 'test-results/settings-linting-page.png' });
   await page.keyboard.press('Escape');
 
@@ -1266,7 +1266,7 @@ test('Linting settings toggle rules, set Error severity, clamp timing, open docs
   await expect.poll(() => page.evaluate(() => window.testDesktop.session?.lint?.preset)).toBe('markdownlint');
 });
 
-test('nearest project .markdownlint.jsonc with extends replaces app lint settings and shows read-only', async ({ page }) => {
+test('nearest project .markdownlint.jsonc with extends uses project as base and accepts portable overrides', async ({ page }) => {
   await page.evaluate(() => {
     const files = window.testDesktop.files;
     const add = (path, content) => { files[path] = { path, content, revision: '1' }; };
@@ -1287,9 +1287,29 @@ test('nearest project .markdownlint.jsonc with extends replaces app lint setting
   const dialog = page.locator('#settings-dialog');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await dialog.getByRole('tab', { name: 'Linting' }).click();
-  await expect(dialog.locator('.settings-notice')).toHaveText('Using C:\\Repo\\.markdownlint.jsonc (read-only)');
-  await expect(dialog.getByRole('checkbox', { name: 'Enable MD001' })).toBeDisabled();
+  await expect(dialog.locator('.settings-notice')).toContainText('C:\\Repo\\.markdownlint.jsonc');
   await expect(dialog.getByRole('combobox', { name: 'Preset' })).toBeDisabled();
+  await expect(dialog.getByRole('searchbox', { name: 'Search Rules' })).toBeEnabled();
+  await expect(dialog.getByRole('checkbox', { name: 'Enable MD033' })).toBeChecked();
+
+  // Disable MD033 as a portable override on top of the read-only project config.
+  await dialog.getByRole('checkbox', { name: 'Enable MD033' }).uncheck();
+  await expect.poll(() => page.evaluate(() => window.testDesktop.session?.lint?.rules?.MD033)).toBe(false);
+  await expect(page.locator('#lint-list .lint-code')).toHaveText(['MD032', 'MD004']);
+  // Project file on disk remains untouched.
+  expect(await page.evaluate(() => window.testDesktop.files['C:\\Repo\\.markdownlint.jsonc'].content)).toContain('"MD018": false');
+
+  // Search works and Reset restores the project config state.
+  await dialog.getByRole('searchbox', { name: 'Search Rules' }).fill('MD033');
+  await dialog.getByRole('button', { name: 'Reset MD033' }).click();
+  await expect(dialog.getByRole('checkbox', { name: 'Enable MD033' })).toBeChecked();
+  await expect(page.locator('#lint-list .lint-code')).toHaveText(['MD033', 'MD032', 'MD004']);
+
+  // Turning Use Project Config off falls back to the app preset and unlocks Preset selector.
+  await dialog.getByRole('searchbox', { name: 'Search Rules' }).fill('');
+  await dialog.getByRole('checkbox', { name: /Use Project Config/ }).uncheck();
+  await expect(dialog.getByRole('combobox', { name: 'Preset' })).toBeEnabled();
+  await expect(page.locator('#lint-list .lint-code')).toHaveText(['MD018', 'MD032', 'MD004']);
 });
 
 async function enableLinting(page, source) {
@@ -4288,4 +4308,228 @@ test('MDBB-026: holding a dirty file-backed tab drag past external poll and auto
   await expect(page.locator('#tabs .tab-group .tab').first()).toHaveText('SecondTab.md');
   await expect(page.locator('#tabs .tab-group .tab').nth(1)).toHaveText('FirstTab.md');
   expect(await page.evaluate(() => window.testDesktop.files['C:\\FirstTab.md'].content)).toBe('First body edited');
+});
+
+test('MDBB-007: single and multi-block Turn Into Code Block preserves raw Markdown/HTML in one code block across Visual and Hybrid', async ({ page }) => {
+  const sample = '## Title **Bold**\n\nKeep me untouched\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n<div class="card">Raw</div>';
+  await setSource(page, sample);
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  const visual = page.locator('.tiptap');
+
+  // Single table -> Turn Into -> Code Block in Visual (previously disallowed on tables).
+  await visual.locator('table td').first().click();
+  await page.keyboard.press('Control+/');
+  const menu = page.locator('.block-menu:not(.table-edge-menu)');
+  await menu.getByRole('menuitem', { name: 'Code Block', exact: true }).click();
+  await expect(visual.locator('pre code')).toHaveCount(1);
+  await expect(visual.locator('pre code')).toContainText('| A | B |');
+  await page.keyboard.press('Control+z');
+  await expect(visual.locator('table')).toHaveCount(1);
+
+  // Non-contiguous Ctrl+Click selection (Heading + HTML block) -> Turn Into -> Code Block combines into ONE code block.
+  const heading = visual.locator('h2');
+  await heading.hover();
+  await page.locator('.block-handle').click();
+  await page.keyboard.press('Escape');
+  const htmlBlock = visual.locator('.html-block');
+  await htmlBlock.hover();
+  await page.locator('.block-handle').click({ modifiers: ['Control'] });
+  await page.keyboard.press('Control+/');
+  await menu.getByRole('menuitem', { name: 'Code Block', exact: true }).click();
+
+  await expect(visual.locator('pre code')).toHaveCount(1);
+  await expect(visual.locator('pre code')).toContainText('## Title **Bold**');
+  await expect(visual.locator('pre code')).toContainText('<div class="card">Raw</div>');
+  await expect(visual.locator('p', { hasText: 'Keep me untouched' })).toHaveCount(1);
+
+  // Single undo restores both blocks cleanly.
+  await page.keyboard.press('Control+z');
+  await expect(visual.locator('h2')).toHaveText('Title Bold');
+  await expect(visual.locator('.html-block')).toHaveCount(1);
+  await expect(visual.locator('pre code')).toHaveCount(0);
+
+  // Hybrid multi-block (Ctrl+Click) Turn Into -> Code Block merges into ONE code block with raw Markdown.
+  await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  const hHeading = page.locator('#hybrid-blocks .hybrid-block').first();
+  await hHeading.hover();
+  await hHeading.locator('.block-handle').click();
+  await page.keyboard.press('Escape');
+  const hTable = page.locator('#hybrid-blocks .hybrid-block:has(table)');
+  await hTable.hover();
+  await hTable.locator('.block-handle').click({ modifiers: ['Control'] });
+  await page.keyboard.press('Control+/');
+  await page.locator('.block-dropdown-menu.hybrid-turn-menu').getByRole('menuitem', { name: 'Code Block', exact: true }).click();
+
+  const codePreview = page.locator('#hybrid-blocks .hybrid-preview pre code');
+  await expect(codePreview).toHaveCount(1);
+  await expect(codePreview).toContainText('## Title **Bold**');
+  await expect(codePreview).toContainText('| A | B |');
+  await expect(page.locator('#hybrid-blocks .hybrid-block', { hasText: 'Keep me untouched' })).toHaveCount(1);
+
+  await page.keyboard.press('Control+z');
+  await expect(page.locator('#hybrid-blocks .hybrid-preview h2')).toHaveCount(1);
+  await expect(page.locator('#hybrid-blocks .hybrid-preview table')).toHaveCount(1);
+});
+
+test('MDBB-011: #heading autocomplete, Ctrl+K #anchor, toggle auto-expand, and duplicate disambiguation work across modes', async ({ page }) => {
+  const doc = [
+    '# Setup',
+    '',
+    '## Details',
+    '',
+    '<details>',
+    '<summary>Deep Notes</summary>',
+    '',
+    '### Hidden Target',
+    '',
+    'Nested content',
+    '',
+    '</details>',
+    '',
+    '# Fixes',
+    '',
+    '## Details',
+    '',
+    'Jump link line ',
+  ].join('\n');
+
+  await setSource(page, doc);
+
+  // Mid-line # opens heading autocomplete; choosing Hidden Target inserts [Hidden Target](#hidden-target).
+  const sourceField = page.locator('#markdown-source');
+  await sourceField.click();
+  await sourceField.evaluate(el => { el.selectionStart = el.selectionEnd = el.value.length; });
+  await sourceField.type('#hid');
+  const picker = page.locator('.file-link-picker');
+  await expect(picker).toBeVisible();
+  await expect(picker.locator('.file-link-item')).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  await expect(sourceField).toHaveValue(/\[Hidden Target\]\(#hidden-target\)/);
+
+  // Add duplicate anchor link and non-matching line-start # check.
+  await sourceField.type(' and ');
+  await sourceField.type('@#details');
+  await expect(picker).toBeVisible();
+  await expect(picker.locator('.file-link-item')).toHaveCount(2);
+  await page.keyboard.press('Enter');
+  await expect(sourceField).toHaveValue(/\[Details\]\(#details\)/);
+
+  // Ctrl+K accepts #anchor in Visual mode.
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  const visual = page.locator('.tiptap');
+  await expect(visual.locator('a[data-anchor-link="true"]')).toHaveCount(2);
+
+  // Ctrl+Click on [Hidden Target](#hidden-target) auto-expands the closed toggle and focuses the heading!
+  const closedToggle = visual.locator('.toggle-block[data-open="false"]');
+  await expect(closedToggle).toHaveCount(1);
+  await visual.locator('a[href="#hidden-target"]').click({ modifiers: ['Control'] });
+  await expect(visual.locator('.toggle-block[data-open="true"]')).toHaveCount(1);
+
+  // Ctrl+Click on duplicate [Details](#details) opens the disambiguation popup menu and jumps on choice.
+  await visual.locator('a[href="#details"]').click({ modifiers: ['Control'] });
+  const disambigMenu = page.locator('.popup-menu.heading-disambig-menu');
+  await expect(disambigMenu).toBeVisible();
+  await expect(disambigMenu.locator('[role="menuitem"]')).toHaveCount(2);
+  await disambigMenu.locator('[role="menuitem"]').nth(1).click();
+  await expect(disambigMenu).toBeHidden();
+});
+
+test('MDBB-005: lazy syntax highlighting colors JS and BBCode code blocks in Visual and Hybrid while leaving plain blocks unstyled', async ({ page }) => {
+  const highlighterLoaded = () => page.evaluate(() =>
+    performance.getEntriesByType('resource').some(entry => /\/code-highlight(?:\.js|-(?!loader\.js)[^/]+\.js)(?:\?|$)/.test(entry.name)));
+
+  // No code blocks on open -> lazy chunk stays unloaded at startup.
+  await setSource(page, '# Intro\n\nJust text');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  expect(await highlighterLoaded()).toBe(false);
+
+  const md = [
+    '```javascript',
+    'const x = 42; // answer',
+    '```',
+    '',
+    '```bbcode',
+    '[b]Bold[/b] [url=https://a.b]Link[/url]',
+    '```',
+    '',
+    '```',
+    'plain unlabeled code',
+    '```',
+  ].join('\n');
+
+  await setSource(page, md);
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  const visual = page.locator('.tiptap');
+  await expect(visual.locator('pre').first().locator('.tok-keyword', { hasText: 'const' })).toBeVisible();
+  expect(await highlighterLoaded()).toBe(true);
+  await expect(visual.locator('pre').first().locator('.tok-number', { hasText: '42' })).toBeVisible();
+  await expect(visual.locator('pre').nth(1).locator('.tok-tag', { hasText: 'b' }).first()).toBeVisible();
+  await expect(visual.locator('pre').nth(1).locator('.tok-attr', { hasText: 'https://a.b' })).toBeVisible();
+  await expect(visual.locator('pre').nth(2).locator('[class*="tok-"]')).toHaveCount(0);
+
+  // Switch to Hybrid: block 0 starts active in CodeMirror (showing tokens), while BBCode/plain siblings show previews.
+  await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  const previews = page.locator('#hybrid-blocks .hybrid-block:not(.blank-block) .hybrid-preview');
+  await expect(page.locator('#hybrid-blocks .hybrid-source .tok-keyword', { hasText: 'const' })).toBeVisible();
+  await expect(previews.nth(0).locator('pre .tok-tag', { hasText: 'b' }).first()).toBeVisible();
+  await expect(previews.nth(1).locator('pre [class*="tok-"]')).toHaveCount(0);
+
+  // Move focus to the plain block so the JS block becomes an inactive highlighted preview too.
+  await previews.nth(1).click();
+  await expect(previews.first().locator('pre .tok-keyword', { hasText: 'const' })).toBeVisible();
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.locator('#markdown-source')).toHaveValue(md);
+});
+
+test('MDBB-004: undo and redo survive tab switches, Source programmatic edits, and Visual <-> Hybrid <-> Source mode switches', async ({ page }) => {
+  // Tab A starts in Visual mode with edits.
+  await setSource(page, 'Tab A initial');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await page.locator('.tiptap p').click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' edited');
+  await expect.poll(() => savedContent(page)).toBe('Tab A initial edited');
+
+  // Switch to Tab B and edit independently in Source mode (including programmatic Ctrl+D).
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  const sourceField = page.locator('#markdown-source');
+  await sourceField.fill('Tab B line');
+  await page.keyboard.press('Control+d');
+  await expect(sourceField).toHaveValue('Tab B line\nTab B line');
+
+  // Switch back to Tab A (still Visual): Ctrl+Z undoes Tab A edit without affecting Tab B, Ctrl+Y redoes it!
+  await page.locator('#tabs .tab-group .tab').first().click();
+  await expect(page.locator('.tiptap')).toContainText('Tab A initial edited');
+  await page.keyboard.press('Control+z');
+  await expect.poll(() => savedContent(page)).toBe('Tab A initial');
+  await page.keyboard.press('Control+y');
+  await expect.poll(() => savedContent(page)).toBe('Tab A initial edited');
+
+  // Cross-mode: switch Tab A Visual -> Source -> Ctrl+Z undoes Visual edit; 2nd Ctrl+Z undoes initial fill; 3rd Ctrl+Z stays empty without leaking Tab B; switch -> Hybrid -> Ctrl+Y twice redoes both steps!
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(sourceField).toHaveValue('Tab A initial edited');
+  await page.keyboard.press('Control+z');
+  await expect(sourceField).toHaveValue('Tab A initial');
+  await page.keyboard.press('Control+z');
+  await expect(sourceField).toHaveValue('');
+  // Pressing Ctrl+Z when Source undo stack is empty never leaks Tab B's text.
+  await page.keyboard.press('Control+z');
+  await expect(sourceField).toHaveValue('');
+
+  await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  await page.keyboard.press('Control+y');
+  await expect(page.locator('#hybrid-blocks')).toContainText('Tab A initial');
+  await page.keyboard.press('Control+y');
+  await expect(page.locator('#hybrid-blocks')).toContainText('Tab A initial edited');
+
+  // Switch back to Tab B (Source) -> Ctrl+Z undoes duplicate line, leaving single 'Tab B line'.
+  await page.locator('#tabs .tab-group .tab').nth(1).click();
+  await expect(sourceField).toHaveValue('Tab B line\nTab B line');
+  await page.keyboard.press('Control+z');
+  await expect(sourceField).toHaveValue('Tab B line');
+
+  // Undo history stays in memory only and is never written to session.json.
+  const sessionHasUndo = await page.evaluate(() => JSON.stringify(window.testDesktop.session || {}).includes('undoStack'));
+  expect(sessionHasUndo).toBe(false);
 });

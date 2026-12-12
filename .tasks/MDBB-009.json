@@ -5,7 +5,7 @@
   "title": "Allow portable overrides for read-only lint rule presets",
   "description": "**<span style=\"color: #d9534f\">BUG</span>** - Rules preset isn’t editable, the dropdown is non-interactable ; it’s all read only. Points toward `C:\\Users\\Fuzen\\Coding.markdownlint.json (read-only)` ; might be a dev-only quirk, but it should still accept overrides that it saves in the portable app’s folder.",
   "type": "bug",
-  "status": "pending",
+  "status": "done",
   "priority": 5,
   "labels": [
     "quick-win",
@@ -22,10 +22,19 @@
       "body": "### Agent-Ready Spec\n\n- **Root Cause**: `C:\\Users\\Fuzen\\Coding\\.markdownlint.json` is a real hidden file on disk (`-a-h-`). With an unlocked Folder Browser root, `projectConfigFor` (`src/main.js:1048-1057`) passes `workspaceRoot = null` so `ProjectConfigFinder.find` (`src/lint/lint-project-config.js:143-161`) climbs to `C:\\` and finds it. `SettingsDialog.applyProjectState` (`src/settings/settings-dialog.js:326-339`) then disables `presetSelect` and `rulesFieldset` (locking Search/Filter too), while `effectiveConfig()` (`342-344`) still displays inactive app rules instead of the active project rules.\n- **Confirmed Precedence & UX**:\n  1. Keep ancestor config discovery walking up to the drive root (or locked Folder Browser root, as today).\n  2. Add a persisted `Use Project Config` toggle (`lint.useProjectConfig`, default `true`, stored in portable `session.json`) in `Settings > Linting`. When off, project `.markdownlint.json(c)` files are ignored and the app preset + portable rules apply directly.\n  3. When `Use Project Config` is on and a project config is found, **layer portable app overrides (`lint.rules`) on top of `project.config`** (effective order: `project.config` → portable `lint.rules` → `.mdbbcode` file-type overrides → per-file YAML `lintDisable`), saving overrides in the portable app folder without modifying the read-only project file. Keep per-rule controls and Reset (resetting back to the project config value) editable; clearly indicate the active project file and that Preset applies only when `Use Project Config` is off.\n  4. Fix both Settings UI bugs: keep Search Rules / Category / Only Modified interactive regardless of project config state, and display rule values computed from the **actual** active base config (`project.config` + portable overrides when active).\n- **Effort (`m`)**: Config merge updates (`src/lint/lint-config.js`, `src/main.js`, `src/documents.js`), Settings Linting UI (`src/settings/settings-dialog.js`), and unit + Playwright tests.",
       "created_at": "2026-12-11T17:04:54Z",
       "updated_at": "2026-12-11T17:04:54Z"
+    },
+    {
+      "id": "f4e62f93-73dc-4fe5-9fd0-ef4900f55240",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented layered project + portable lint overrides across `src/lint/lint-config.js`, `src/main.js`, and `src/settings/settings-dialog.js` (`resolveBaseLintConfig`, `useProjectConfig` toggle, always-enabled rule controls with Reset-to-project behavior). Verified with unit tests (`npm test`: 273/273), ESLint (`npm run lint`: 0 errors), Vite build (`npm run build`), and full Playwright suite (`npm run test:ui`: 200/200 passing).",
+      "created_at": "2026-12-12T03:30:49Z",
+      "updated_at": "2026-12-12T03:30:49Z"
     }
   ],
   "effort": "m",
+  "changelog_entry": "Allow overriding individual Markdown lint rules in Settings even when a read-only project config is active, with Reset reverting to the project value and a Use Project Config toggle.",
   "created_at": "2026-11-29T02:01:15Z",
-  "updated_at": "2026-12-11T17:04:54Z",
-  "closed_at": null
+  "updated_at": "2026-12-12T03:30:49Z",
+  "closed_at": "2026-12-12T03:30:49Z"
 }

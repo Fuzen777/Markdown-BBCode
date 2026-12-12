@@ -1,15 +1,7 @@
 // ==> Section 1 - Dual-Mode Right-Side Document Outline <==
 import { setButtonIcon } from './icons.js';
 import { matchOpeningFence, isClosingFence } from './code-fence.js';
-
-function cleanHeadingTitle(raw) {
-  return raw
-    .replace(/<span\s+style=(['"])\s*(?:color|font-family):[^'"]+\1\s*>([\s\S]*?)<\/span>/gi, '$2')
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/\|\|/g, '')
-    .replace(/[`*_~]/g, '')
-    .trim();
-}
+import { cleanHeadingLabel, slugifyHeading, extractMarkdownHeadings, enrichOutlineHeadings } from './heading-links.js';
 
 export function extractOutlineHeadings(editor) {
   if (!editor) return [];
@@ -22,19 +14,36 @@ export function extractOutlineHeadings(editor) {
           text: node.textContent.trim() || `Heading ${node.attrs.level || 1}`,
           pos,
         });
+      } else if (node.type.name === 'toggleSummary' && Number(node.attrs.headingLevel) > 0) {
+        const level = Number(node.attrs.headingLevel);
+        headings.push({
+          level,
+          text: node.textContent.trim() || `Heading ${level}`,
+          pos,
+        });
       }
     });
-    return headings;
+    const sourceHeadings = extractMarkdownHeadings(editor.val());
+    return enrichOutlineHeadings(headings.map((item, idx) => ({
+      ...item,
+      lineIndex: sourceHeadings[idx]?.lineIndex,
+      slug: slugifyHeading(item.text),
+    })));
   }
 
   if (editor.mode === 'hybrid' && editor.hybridView) {
     const headings = [];
+    const body = editor.hybridView.body || '';
     editor.hybridView.blocks.forEach((block, blockIndex) => {
       if (block.type === 'space' || block.type === 'code') return;
       let inCode = false;
       let fenceChar = '';
       let fenceLength = 0;
-      for (const rawLine of block.raw.split(/\r?\n/)) {
+      const baseLine = (body.slice(0, block.start).match(/\n/g) || []).length;
+      const lines = block.raw.split(/\r?\n/);
+      let blockOffset = 0;
+      for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+        const rawLine = lines[lineIdx];
         const stripped = rawLine.replace(/^(?: {0,3}>[ \t]?)+/, '');
         if (!inCode) {
           const openFence = matchOpeningFence(stripped);
@@ -42,6 +51,7 @@ export function extractOutlineHeadings(editor) {
             inCode = true;
             fenceChar = openFence.char;
             fenceLength = openFence.length;
+            blockOffset += rawLine.length + 1;
             continue;
           }
         } else {
@@ -50,70 +60,71 @@ export function extractOutlineHeadings(editor) {
             fenceChar = '';
             fenceLength = 0;
           }
+          blockOffset += rawLine.length + 1;
           continue;
         }
         const match = stripped.trim().match(/^(#{1,6})(?:[ \t]+(.*?))?[ \t]*#*$/);
+        const toggleHeading = !match ? stripped.trim().match(/^<summary>\s*<h([1-6])>([\s\S]*?)<\/h\1>\s*<\/summary>$/i) : null;
         if (match) {
           headings.push({
             level: match[1].length,
-            text: cleanHeadingTitle(match[2] || '') || `Heading ${match[1].length}`,
+            text: cleanHeadingLabel(match[2] || '') || `Heading ${match[1].length}`,
             blockIndex,
+            lineIndex: baseLine + lineIdx,
+            rawOffsetInBlock: blockOffset,
+          });
+        } else if (toggleHeading) {
+          const level = Number(toggleHeading[1]);
+          headings.push({
+            level,
+            text: cleanHeadingLabel(toggleHeading[2] || '') || `Heading ${level}`,
+            blockIndex,
+            lineIndex: baseLine + lineIdx,
+            rawOffsetInBlock: blockOffset,
           });
         }
+        blockOffset += rawLine.length + 1;
       }
     });
-    return headings;
+    return enrichOutlineHeadings(headings);
   }
 
   if (editor.sourceMode()) {
-    const source = editor.sourceElement.value || '';
-    const headings = [];
-    const lines = source.split('\n');
-    let offset = 0;
-    let inFence = false;
-    let fenceChar = '';
-    let fenceLength = 0;
-    let lineStart = 0;
-    if (/^\uFEFF?---\r?$/.test(lines[0] || '')) {
-      const closing = lines.slice(1).findIndex(line => /^(?:---|\.\.\.)\r?$/.test(line));
-      if (closing >= 0) {
-        const skipCount = closing + 2;
-        for (let i = 0; i < skipCount; i++) offset += lines[i].length + 1;
-        lineStart = skipCount;
-      }
-    }
-    for (let i = lineStart; i < lines.length; i++) {
-      const line = lines[i];
-      const textLine = line.endsWith('\r') ? line.slice(0, -1) : line;
-      if (!inFence) {
-        const openFence = matchOpeningFence(textLine);
-        if (openFence) {
-          inFence = true;
-          fenceChar = openFence.char;
-          fenceLength = openFence.length;
-        } else {
-          const match = textLine.match(/^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*#*$/);
-          if (match) {
-            headings.push({
-              level: match[1].length,
-              text: cleanHeadingTitle(match[2] || '') || `Heading ${match[1].length}`,
-              lineIndex: i,
-              totalLines: lines.length,
-              charStart: offset,
-              charEnd: offset + textLine.length,
-            });
-          }
-        }
-      } else if (isClosingFence(textLine, fenceChar, fenceLength)) {
-        inFence = false;
-        fenceChar = '';
-        fenceLength = 0;
-      }
-      offset += line.length + 1;
-    }
-    return headings;
+    return extractMarkdownHeadings(editor.sourceElement.value || '');
   }
   return [];
+}
+
+export function jumpToHeadingAndExpand(elements, editor, heading) {
+  if (!heading || !editor) return;
+  if (editor.mode === 'visual' && editor.editor && !editor.editor.isDestroyed) {
+    const dom = editor.editor.view.nodeDOM(heading.pos);
+    if (dom instanceof Element) {
+      let current = dom;
+      while (current) {
+        const closedToggle = current.closest('.toggle-block[data-open="false"]');
+        if (closedToggle) {
+          closedToggle.querySelector(':scope > .toggle-chevron')?.click();
+          current = closedToggle.parentElement;
+          continue;
+        }
+        const collapsedBody = current.closest('[data-callout-body][hidden]');
+        const collapsedCallout = collapsedBody?.closest('.callout');
+        if (collapsedCallout) {
+          collapsedCallout.querySelector(':scope > .callout-title > button[aria-label="Toggle Callout"]:not([hidden])')?.click();
+          current = collapsedCallout.parentElement;
+          continue;
+        }
+        break;
+      }
+    }
+  } else if (editor.mode === 'hybrid' && editor.hybridView) {
+    const shell = elements['hybrid-blocks'].children[heading.blockIndex];
+    if (shell) {
+      for (const details of shell.querySelectorAll('details:not([open])')) details.open = true;
+    }
+  }
+  jumpToOutlineHeading(elements, editor, heading);
 }
 
 export function jumpToOutlineHeading(elements, editor, heading) {
@@ -126,7 +137,7 @@ export function jumpToOutlineHeading(elements, editor, heading) {
   } else if (editor.mode === 'hybrid' && editor.hybridView) {
     const shell = elements['hybrid-blocks'].children[heading.blockIndex];
     shell?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-    editor.hybridView.activate(heading.blockIndex, true);
+    editor.hybridView.activate(heading.blockIndex, true, heading.rawOffsetInBlock ?? null);
   } else if (editor.sourceMode()) {
     const textarea = elements['markdown-source'];
     textarea.focus();

@@ -3,8 +3,8 @@ import { syntaxTree, HighlightStyle, syntaxHighlighting } from '@codemirror/lang
 import { tags } from '@lezer/highlight';
 import { StateEffect } from '@codemirror/state';
 import { EditorView, Decoration, ViewPlugin, WidgetType } from '@codemirror/view';
-import { isHttpUrl } from './markdown.js';
 import { localLinkKind, wikiLinkKind } from './file-link-index.js';
+import { getCodeHighlighter, loadCodeHighlighter } from './code-highlight-loader.js';
 import { matchOpeningFence, isClosingFence } from './code-fence.js';
 import { findLigatureMatchesInMarkdown } from './ligatures.js';
 import { normalizeFontName } from './fonts.js';
@@ -710,6 +710,46 @@ function buildLiveDecorations(view, isReadOnly, getLigaturesMode = () => 'aesthe
   let inCode = false;
   let fenceChar = '';
   let fenceLength = 0;
+  let codeLang = '';
+  let codeLines = [];
+  const flushCodeHighlight = () => {
+    if (!codeLang || !codeLines.length) { codeLines = []; codeLang = ''; return; }
+    const joined = codeLines.map(entry => entry.text).join('\n');
+    if (joined.length > 50_000) { codeLines = []; codeLang = ''; return; }
+    const highlighter = getCodeHighlighter();
+    if (!highlighter) {
+      void loadCodeHighlighter(() => {
+        if (view.dom?.isConnected) view.dispatch({ effects: refreshLivePreviewEffect.of(null) });
+      });
+      codeLines = [];
+      codeLang = '';
+      return;
+    }
+    const tokens = highlighter.tokenizeCode(joined, codeLang);
+    if (tokens.length) {
+      const lineOffsets = [];
+      let acc = 0;
+      for (const entry of codeLines) {
+        lineOffsets.push({ start: acc, end: acc + entry.text.length, docFrom: entry.from });
+        acc += entry.text.length + 1;
+      }
+      let lineCursor = 0;
+      for (const tok of tokens) {
+        while (lineCursor < lineOffsets.length && tok.from >= lineOffsets[lineCursor].end) lineCursor++;
+        for (let idx = lineCursor; idx < lineOffsets.length && tok.to > lineOffsets[idx].start; idx++) {
+          const lineInfo = lineOffsets[idx];
+          const segStart = Math.max(tok.from, lineInfo.start);
+          const segEnd = Math.min(tok.to, lineInfo.end);
+          if (segEnd > segStart) {
+            addMark(lineInfo.docFrom + (segStart - lineInfo.start), lineInfo.docFrom + (segEnd - lineInfo.start), `tok-${tok.type}`);
+          }
+        }
+      }
+    }
+    codeLines = [];
+    codeLang = '';
+  };
+
   for (let number = 1; number <= view.state.doc.lines; number++) {
     const line = view.state.doc.line(number);
     const clean = line.text.endsWith('\r') ? line.text.slice(0, -1) : line.text;
@@ -723,6 +763,8 @@ function buildLiveDecorations(view, isReadOnly, getLigaturesMode = () => 'aesthe
         inCode = true;
         fenceChar = openFence.char;
         fenceLength = openFence.length;
+        codeLang = openFence.info.trim().split(/\s+/)[0] || '';
+        codeLines = [];
         addLine(line.from, 'hybrid-line-code', NO_SPELLCHECK);
         addMark(line.from, line.from + clean.length, isActive ? 'hybrid-marker' : 'hybrid-live-fence', NO_SPELLCHECK);
         continue;
@@ -730,10 +772,13 @@ function buildLiveDecorations(view, isReadOnly, getLigaturesMode = () => 'aesthe
     } else {
       addLine(line.from, 'hybrid-line-code', NO_SPELLCHECK);
       if (isClosingFence(clean, fenceChar, fenceLength)) {
+        flushCodeHighlight();
         inCode = false;
         fenceChar = '';
         fenceLength = 0;
         addMark(line.from, line.from + clean.length, isActive ? 'hybrid-marker' : 'hybrid-live-fence', NO_SPELLCHECK);
+      } else {
+        codeLines.push({ from: line.from, text: clean });
       }
       continue;
     }
@@ -822,6 +867,7 @@ function buildLiveDecorations(view, isReadOnly, getLigaturesMode = () => 'aesthe
 
     collectInlineDecorations(clean, line.from, isActive, addMark, addReplace, ligaturesForLine(line.from, clean.length), 0);
   }
+  if (inCode && codeLines.length) flushCodeHighlight();
 
   return Decoration.set(ranges, true);
 }
@@ -829,7 +875,7 @@ function buildLiveDecorations(view, isReadOnly, getLigaturesMode = () => 'aesthe
 /**
  * Returns CodeMirror 6 extensions providing Obsidian-style line/item-level Live Preview.
  */
-export function createLivePreviewExtension({ onOpenUrl = () => {}, isReadOnly = () => false, getLigaturesMode = () => 'aesthetic', getSearchMatches = () => [] } = {}) {
+export function createLivePreviewExtension({ onOpenUrl = () => {}, onOpenLocalLink = () => {}, isReadOnly = () => false, getLigaturesMode = () => 'aesthetic', getSearchMatches = () => [] } = {}) {
   const plugin = ViewPlugin.fromClass(class {
     constructor(view) { this.decorations = buildLiveDecorations(view, isReadOnly, getLigaturesMode, getSearchMatches); }
     update(update) {
@@ -847,12 +893,22 @@ export function createLivePreviewExtension({ onOpenUrl = () => {}, isReadOnly = 
   const linkClickHandler = EditorView.domEventHandlers({
     mousedown(event) {
       if (!(event.ctrlKey || event.metaKey) || event.button !== 0) return false;
-      const target = event.target instanceof Element ? event.target.closest('.hybrid-live-link') : null;
+      const el = event.target instanceof Element ? event.target : null;
+      const coords = { x: event.clientX, y: event.clientY };
+      const wikiEl = el?.closest('.hybrid-live-wiki-link');
+      const wikiTarget = wikiEl?.getAttribute('data-wiki-target');
+      if (wikiTarget) {
+        event.preventDefault();
+        event.stopPropagation();
+        void onOpenLocalLink(wikiTarget, { ...coords, isWiki: true });
+        return true;
+      }
+      const target = el?.closest('.hybrid-live-link');
       const href = target?.getAttribute('data-href');
-      if (!href || (!isHttpUrl(href) && !/^mailto:/i.test(href))) return false;
+      if (!href) return false;
       event.preventDefault();
       event.stopPropagation();
-      void onOpenUrl(href);
+      void onOpenUrl(href, coords);
       return true;
     },
   });

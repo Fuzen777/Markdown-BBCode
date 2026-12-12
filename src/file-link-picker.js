@@ -71,8 +71,9 @@ export class FileLinkPicker {
     this.onChoose = null;
   }
 
-  async openOrUpdate({ trigger, anchorRect, searchFiles, onChoose }) {
-    if (!trigger || typeof searchFiles !== 'function') {
+  async openOrUpdate({ trigger, anchorRect, searchFiles, searchHeadings, onChoose }) {
+    const isHeading = trigger?.kind === 'wiki-heading' || trigger?.kind === 'at-heading' || trigger?.kind === 'hash-heading';
+    if (!trigger || (isHeading ? typeof searchHeadings !== 'function' : typeof searchFiles !== 'function')) {
       this.close();
       return;
     }
@@ -81,26 +82,32 @@ export class FileLinkPicker {
     this.onChoose = onChoose;
     let matches = [];
     try {
-      matches = await searchFiles(trigger.query, { filterKind: trigger.filterKind || 'all' });
+      matches = isHeading
+        ? await searchHeadings(trigger)
+        : await searchFiles(trigger.query, { filterKind: trigger.filterKind || 'all' });
     } catch {
       matches = [];
     }
     if (token !== this.requestToken) return;
-    if (!matches.length && trigger.hasQuerySpace) {
+    if (!matches.length && (trigger.kind === 'hash-heading' || trigger.hasQuerySpace)) {
       this.close();
       return;
     }
     this.results = matches;
     this.activeIndex = 0;
+    this.menu.setAttribute('aria-label', isHeading ? 'Link Heading' : 'Link File');
     this.render(anchorRect);
   }
 
   render(anchorRect) {
     this.menu.replaceChildren();
+    const isHeading = this.currentTrigger?.kind === 'wiki-heading' || this.currentTrigger?.kind === 'at-heading' || this.currentTrigger?.kind === 'hash-heading';
     if (!this.results.length) {
       const empty = document.createElement('div');
       empty.className = 'file-link-empty';
-      empty.textContent = this.currentTrigger?.filterKind === 'dir' ? 'No matching workspace folders' : 'No matching workspace files';
+      empty.textContent = isHeading
+        ? 'No matching headings'
+        : (this.currentTrigger?.filterKind === 'dir' ? 'No matching workspace folders' : 'No matching workspace files');
       this.menu.append(empty);
     } else {
       this.results.forEach((entry, index) => {
@@ -111,23 +118,34 @@ export class FileLinkPicker {
         option.setAttribute('aria-selected', String(index === this.activeIndex));
         if (index === this.activeIndex) option.classList.add('selected');
 
-        const icon = createIcon(fileIconName(entry));
-        icon.classList.add('folder-type-icon', `folder-type-${fileTypeForEntry(entry)}`);
-
         const meta = document.createElement('span');
         meta.className = 'file-link-meta';
 
         const title = document.createElement('span');
         title.className = 'file-link-title';
-        title.textContent = entry.isDir ? `${linkTitleFromFile(entry)}/` : linkTitleFromFile(entry);
 
         const pathLabel = document.createElement('span');
         pathLabel.className = 'file-link-path';
-        const rawRel = (entry.relPath || entry.name || '').replace(/\/+$/, '');
-        pathLabel.textContent = entry.isDir ? `${rawRel}/` : rawRel;
 
-        meta.append(title, pathLabel);
-        option.append(icon, meta);
+        if (isHeading) {
+          const badge = document.createElement('span');
+          badge.className = 'file-link-heading-badge';
+          badge.textContent = `H${entry.level || 1}`;
+          title.textContent = entry.text;
+          const lineSuffix = Number.isInteger(entry.lineIndex) ? `Line ${entry.lineIndex + 1}` : '';
+          pathLabel.textContent = [entry.filePrefix || '', entry.parentPath || '', lineSuffix].filter(Boolean).join(' · ') || `#${entry.slug}`;
+          meta.append(title, pathLabel);
+          option.append(badge, meta);
+        } else {
+          const icon = createIcon(fileIconName(entry));
+          icon.classList.add('folder-type-icon', `folder-type-${fileTypeForEntry(entry)}`);
+          title.textContent = entry.isDir ? `${linkTitleFromFile(entry)}/` : linkTitleFromFile(entry);
+          const rawRel = (entry.relPath || entry.name || '').replace(/\/+$/, '');
+          pathLabel.textContent = entry.isDir ? `${rawRel}/` : rawRel;
+          meta.append(title, pathLabel);
+          option.append(icon, meta);
+        }
+
         option.onclick = event => {
           event.preventDefault();
           event.stopPropagation();

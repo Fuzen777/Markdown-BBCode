@@ -414,14 +414,31 @@ export function localLinkKind(href) {
 }
 
 export function wikiLinkKind(target) {
-  const clean = String(target || '').split('#')[0].trim();
+  const trimmed = String(target || '').trim();
+  if (trimmed.startsWith('#')) return 'heading';
+  const clean = trimmed.split('#')[0].trim();
   return /[\\/]$/.test(clean) ? 'folder' : 'file';
 }
 
 const MAX_LINK_QUERY_LENGTH = 60;
+const BLOCK_PREFIX_ONLY_RE = /^[ \t]*(?:>+|\d+[.)]|[-*+])(?:[ \t]+(?:>+|\d+[.)]|[-*+]))*[ \t]*$/;
 
 export function detectFileLinkTrigger(textBeforeCaret, textAfterCaret = '') {
   const before = String(textBeforeCaret || '');
+  const wikiHeading = before.match(/\[\[([^[\]\r\n#|]*)#([\p{L}\p{N}_-]+(?: [\p{L}\p{N}_-]+)* ?)?$/u);
+  if (wikiHeading && !(wikiHeading.index > 0 && before[wikiHeading.index - 1] === '\\')) {
+    const fileQuery = wikiHeading[1].trim();
+    const query = wikiHeading[2] || '';
+    if (query.length > MAX_LINK_QUERY_LENGTH) return null;
+    return {
+      kind: 'wiki-heading',
+      fileQuery,
+      query,
+      hasQuerySpace: query.includes(' '),
+      triggerLength: wikiHeading[0].length,
+      consumeAfter: String(textAfterCaret || '').startsWith(']]') ? 2 : 0,
+    };
+  }
   const wiki = before.match(/\[\[((?:([fdFD]) )?(?:[\p{L}\p{N}./_-]+(?: [\p{L}\p{N}./_-]+)* ?)?)?$/u);
   if (wiki && !(wiki.index > 0 && before[wiki.index - 1] === '\\')) {
     const filterCode = wiki[2]?.toLowerCase();
@@ -435,6 +452,19 @@ export function detectFileLinkTrigger(textBeforeCaret, textAfterCaret = '') {
       hasQuerySpace: query.includes(' '),
       triggerLength: wiki[0].length,
       consumeAfter: String(textAfterCaret || '').startsWith(']]') ? 2 : 0,
+    };
+  }
+  const atHeading = before.match(/(?:^|[\s([{"'])@#([\p{L}\p{N}_-]+(?: [\p{L}\p{N}_-]+)* ?)?$/u);
+  if (atHeading) {
+    const query = atHeading[1] || '';
+    if (query.length > MAX_LINK_QUERY_LENGTH) return null;
+    return {
+      kind: 'at-heading',
+      fileQuery: '',
+      query,
+      hasQuerySpace: query.includes(' '),
+      triggerLength: 2 + query.length,
+      consumeAfter: 0,
     };
   }
   const at = before.match(/(?:^|[\s([{"'])@((?:([fdFD]) )?(?:[\p{L}\p{N}./_-]+(?: [\p{L}\p{N}./_-]+)* ?)?)?$/u);
@@ -451,6 +481,24 @@ export function detectFileLinkTrigger(textBeforeCaret, textAfterCaret = '') {
       triggerLength: 1 + raw.length,
       consumeAfter: 0,
     };
+  }
+  const hashHeading = before.match(/(^|[\s([{"'])#([\p{L}\p{N}_-]+(?: [\p{L}\p{N}_-]+)* ?)?$/u);
+  if (hashHeading) {
+    const hashPos = hashHeading.index + hashHeading[1].length;
+    const prefixBeforeHash = before.slice(0, hashPos);
+    const insideExplicitLinkHref = hashPos >= 2 && before.slice(hashPos - 2, hashPos) === '](';
+    if (prefixBeforeHash && !/^[ \t]+$/.test(prefixBeforeHash) && !BLOCK_PREFIX_ONLY_RE.test(prefixBeforeHash) && !insideExplicitLinkHref) {
+      const query = hashHeading[2] || '';
+      if (query.length > MAX_LINK_QUERY_LENGTH) return null;
+      return {
+        kind: 'hash-heading',
+        fileQuery: '',
+        query,
+        hasQuerySpace: query.includes(' '),
+        triggerLength: 1 + query.length,
+        consumeAfter: 0,
+      };
+    }
   }
   return null;
 }

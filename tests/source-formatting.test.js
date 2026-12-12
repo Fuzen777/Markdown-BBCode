@@ -11,6 +11,7 @@ import {
   insertBlockIntoContainer,
   extractBlockFromContainer,
   convertMarkdownBlock,
+  combineBlocksAsCodeBlock,
 } from '../src/source-formatting.js';
 import { findTextMatches, findDetailedMatches, compileSearchPattern, expandRegexReplacement } from '../src/find-replace.js';
 import { shortcutKey, isMismatchedCtrlLetter, isTurnIntoShortcut, isSettingsShortcut, isAddPropertyShortcut, isPlainPasteShortcut } from '../src/shortcuts.js';
@@ -323,5 +324,28 @@ test('source formatting supports right alignment wrappers, nested div inspection
   assert.equal(
     convertMarkdownBlock('<div style="text-align: right">\n\nKeep\n\n</div>\n', 'blockquote'),
     '> <div style="text-align: right">\n>\n> Keep\n>\n> </div>\n',
+  );
+});
+
+test('convertMarkdownBlock and combineBlocksAsCodeBlock preserve raw Markdown and HTML syntax', () => {
+  assert.equal(
+    convertMarkdownBlock('## Heading **Bold**\n', 'codeBlock'),
+    '```\n## Heading **Bold**\n```\n',
+  );
+  assert.equal(
+    convertMarkdownBlock('> [!tip] Note\n> - Item 1\n', 'codeBlock'),
+    '```\n> [!tip] Note\n> - Item 1\n```\n',
+  );
+  assert.equal(
+    convertMarkdownBlock('<div class="box">Raw HTML</div>\n', 'codeBlock'),
+    '```\n<div class="box">Raw HTML</div>\n```\n',
+  );
+  assert.equal(
+    convertMarkdownBlock('```js\nconst x = 1;\n```\n', 'codeBlock'),
+    '```js\nconst x = 1;\n```\n',
+  );
+  assert.equal(
+    combineBlocksAsCodeBlock(['## Title\n', '- One\n- Two\n', '```js\ncall()\n```\n']),
+    '````\n## Title\n\n- One\n- Two\n\n```js\ncall()\n```\n````',
   );
 });

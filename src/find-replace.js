@@ -663,6 +663,7 @@ export class FindReplaceController {
         nextSearchOffset = match.from + replacement.length;
         editor.sourceElement.setRangeText(replacement, match.from, match.to);
         editor.sourceElement.setSelectionRange(match.from, nextSearchOffset);
+        editor.recordHistoryChange?.({ force: true });
       }
       this.onDocumentChanged();
     } finally {
@@ -705,6 +706,7 @@ export class FindReplaceController {
           nextValue = nextValue.slice(0, match.from) + replacement + nextValue.slice(match.to);
         }
         editor.sourceElement.setRangeText(nextValue, 0, editor.sourceElement.value.length);
+        editor.recordHistoryChange?.({ force: true });
       }
       this.onDocumentChanged();
     } finally {

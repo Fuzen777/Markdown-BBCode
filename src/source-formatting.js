@@ -779,6 +779,12 @@ export function convertMarkdownBlock(raw, targetType) {
     const alignedInside = alignInsideContainer(body, newline, targetType === 'rightBlock' ? 'right' : 'center');
     if (alignedInside !== null) return alignedInside + eol;
   }
+  if (targetType === 'codeBlock') {
+    if (unwrapFencedCodeBlock(body.trim()) !== null) return raw;
+    const rawBody = body.replace(/(?:\r?\n)+$/, '');
+    const fence = codeFenceFor(rawBody);
+    return [fence, rawBody, fence].join(newline) + eol;
+  }
   const lines = keepsCentering(targetType) && ALIGN_BLOCK_PATTERN.test(body.trim())
     ? body.trim().split(/\r?\n/)
     : unwrapBlockLines(body, newline);
@@ -819,4 +825,13 @@ export function convertMarkdownBlock(raw, targetType) {
   else if (targetType === 'rightBlock') converted = `<div style="text-align: right">${newline.repeat(2)}${lines.join(newline)}${newline.repeat(2)}</div>`;
 
   return converted === null ? raw : converted + eol;
+}
+
+export function combineBlocksAsCodeBlock(rawBlocks, newline = '\n') {
+  const joined = (rawBlocks || [])
+    .map(raw => String(raw ?? '').replace(/(?:\r?\n)+$/, ''))
+    .filter(block => block.length > 0)
+    .join(`${newline}${newline}`);
+  const fence = codeFenceFor(joined);
+  return [fence, joined, fence].join(newline);
 }

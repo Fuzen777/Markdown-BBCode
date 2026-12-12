@@ -13,10 +13,11 @@ import { renderColorSwatches } from './color-swatches.js';
 import { upsertSavedColor, removeSavedColor } from './colors.js';
 import { FindReplaceController } from './find-replace.js';
 import { TableGridPicker } from './table-controls.js';
-import { DocumentOutline, extractOutlineHeadings, jumpToOutlineHeading } from './outline.js';
+import { DocumentOutline, extractOutlineHeadings, jumpToOutlineHeading, jumpToHeadingAndExpand } from './outline.js';
+import { extractMarkdownHeadings, enrichOutlineHeadings, parseLinkAnchor, matchHeadingTargets, filterHeadingSuggestions, slugifyHeading } from './heading-links.js';
 import { LintPanel } from './lint/lint-panel.js';
 import { LintController } from './lint/lint-controller.js';
-import { normalizeLintSettings, presetConfigSync, loadPresetConfig, mergeLintConfig, withFileTypeOverrides, withDisabledRules, BBCODE_WARNINGS_MAX_KB, BBCODE_SCOPES, bbcodeScopeDefault, bbcodeWarningsActive } from './lint/lint-config.js';
+import { normalizeLintSettings, presetConfigSync, loadPresetConfig, resolveBaseLintConfig, withFileTypeOverrides, withDisabledRules, BBCODE_WARNINGS_MAX_KB, BBCODE_SCOPES, bbcodeScopeDefault, bbcodeWarningsActive } from './lint/lint-config.js';
 import { applyEdit, diffEdit } from './lint/lint-engine.js';
 import { sourceUnits, editingUnit, mappedOffset, ownsOffset } from './lint/lint-editing-block.js';
 import { DISMISSABLE_PROMPTS, normalizeDismissedPrompts } from './prompts.js';
@@ -31,7 +32,8 @@ import { installTitleBar, installThemeSwitch, renderThemeSwitch, switchTheme } f
 import { installReorderDrag } from './reorder-drag.js';
 import { showToast } from './toasts.js';
 import { hiddenDrafts, removeDocuments, restoreDocuments } from './drafts.js';
-import { FileLinkIndex, normalizeLinkSearchSettings, resolveLocalLinkPath, resolveWikiLinkTarget } from './file-link-index.js';
+import { FileLinkIndex, normalizeLinkSearchSettings, linkTitleFromFile, resolveLocalLinkPath, resolveWikiLinkTarget } from './file-link-index.js';
+import { TabHistoryStore } from './tab-history.js';
 import './style.css';
 import { initializeIcons, setButtonIcon, createIcon } from './icons.js';
 
@@ -109,6 +111,8 @@ let drainingPendingPaths = false;
 let drainPendingPathsAgain = false;
 const closedTabs = [];
 const tabActivationHistory = [];
+const tabHistoryStore = new TabHistoryStore();
+let loadedHistoryDocId = null;
 
 function recordTabActivation(documentId) {
   if (!documentId) return;
@@ -150,6 +154,12 @@ function anyDialogOpen() {
 function handleExternalSync(documentRecord, info) {
   if (!documentRecord) return;
   if (documentRecord.id === store.activeId && info.changedLocal) {
+    const historyEntry = tabHistoryStore.get(documentRecord.id);
+    if (historyEntry && baselineValue && baselineValue !== documentRecord.content) {
+      historyEntry.stack.record({ content: baselineValue, selectionStart: 0, selectionEnd: 0, scrollTop: 0 }, documentRecord.content, { force: true });
+      historyEntry.hybrid = null;
+      loadedHistoryDocId = null;
+    }
     const scroller = activeEditorScroller();
     const scrollTop = scroller?.scrollTop ?? 0;
     const isSource = editor.sourceMode();
@@ -630,12 +640,17 @@ function scheduleSave() {
 }
 
 function showDocument() {
+  if (loadedHistoryDocId && tabHistoryStore.entries.has(loadedHistoryDocId) && editor) {
+    editor.exportTabState();
+  }
   editingSession = null;
   loadingDocument = true;
   try {
     const documentRecord = store.active;
     recordTabActivation(documentRecord?.id);
-    safetyNotice = editor.load(documentRecord.content, documentRecord.mode, documentRecord.path);
+    const tabHistory = documentRecord?.id ? tabHistoryStore.get(documentRecord.id) : null;
+    safetyNotice = editor.load(documentRecord.content, documentRecord.mode, documentRecord.path, { tabHistory });
+    loadedHistoryDocId = documentRecord?.id || null;
     documentRecord.mode = editor.mode;
     baselineValue = editor.val();
   } finally { loadingDocument = false; }
@@ -825,7 +840,13 @@ async function cleanDepartedBlocks(session) {
   const path = store.active.path;
   session.running = (async () => {
     const project = path ? await projectConfigFor(path) : null;
-    const config = withFileTypeOverrides(project?.config || mergeLintConfig(await loadPresetConfig(store.lint.preset), store.lint.rules), path);
+    const base = resolveBaseLintConfig({
+      presetConfig: await loadPresetConfig(store.lint.preset),
+      projectConfig: project?.config,
+      useProjectConfig: store.lint.useProjectConfig,
+      rules: store.lint.rules,
+    });
+    const config = withFileTypeOverrides(base, path);
     if (session !== editingSession || !lintController.enabled) return;
     const configKey = JSON.stringify(config);
     const cached = markdownlintResult;
@@ -1001,9 +1022,11 @@ function applySourceTextEdit(edit) {
   const expected = applyEdit(textarea.value, edit);
   textarea.focus();
   textarea.setSelectionRange(edit.from, edit.to);
+  editor?.syncSnapshotSelection?.();
+  editor?.breakHistoryCoalescing?.();
   let applied = false;
   try {
-    // execCommand keeps the edit on the textarea's native undo stack (Ctrl+Z).
+    // execCommand keeps the edit on the textarea's native undo stack when available.
     applied = edit.insert ? document.execCommand('insertText', false, edit.insert) : edit.from === edit.to || document.execCommand('delete');
   } catch { applied = false; }
   if (!applied || textarea.value !== expected) {
@@ -1012,6 +1035,7 @@ function applySourceTextEdit(edit) {
   }
   const caret = edit.from + edit.insert.length;
   textarea.setSelectionRange(caret, caret);
+  editor?.recordHistoryChange?.({ force: true });
 }
 
 async function confirmVisualFix() {
@@ -1041,7 +1065,10 @@ async function applyLintEdit(edit, expectedText) {
     }
     const scroller = activeEditorScroller();
     const scrollTop = scroller?.scrollTop ?? 0;
-    safetyNotice = editor.load(applyEdit(expectedText, edit), editor.mode, store.active.path);
+    const historyEntry = store.active?.id ? tabHistoryStore.get(store.active.id) : null;
+    historyEntry?.stack?.clear();
+    if (historyEntry) historyEntry.hybrid = null;
+    safetyNotice = editor.load(applyEdit(expectedText, edit), editor.mode, store.active.path, { tabHistory: historyEntry });
     capture();
     if (scroller) scroller.scrollTop = scrollTop;
     return true;
@@ -1091,8 +1118,14 @@ function applyLintEnabled() {
   if (store.lint.enabled) {
     lintController.setTiming({ debounceMs: store.lint.debounceMs, largeFileBytes: store.lint.largeFileKB * 1024 });
     const presetConfig = presetConfigSync(store.lint.preset);
-    if (presetConfig && !projectLintState?.config) {
-      activeBaseLintConfig = withFileTypeOverrides(mergeLintConfig(presetConfig, store.lint.rules), store.active?.path);
+    if (presetConfig && !(store.lint.useProjectConfig && projectLintState?.config)) {
+      const base = resolveBaseLintConfig({
+        presetConfig,
+        projectConfig: projectLintState?.config,
+        useProjectConfig: store.lint.useProjectConfig,
+        rules: store.lint.rules,
+      });
+      activeBaseLintConfig = withFileTypeOverrides(base, store.active?.path);
       lintController.setConfig(effectiveLintConfig());
     }
     lintController.enable();
@@ -1141,10 +1174,13 @@ async function runFolderAudit() {
       readFile: path => backend.readFile(path),
       lintText: async (text, path) => {
         const project = await projectConfigFor(path);
-        const config = withDisabledRules(
-          withFileTypeOverrides(project?.config || mergeLintConfig(await loadPresetConfig(store.lint.preset), store.lint.rules), path),
-          readLintDisableProperty(text),
-        );
+        const base = resolveBaseLintConfig({
+          presetConfig: await loadPresetConfig(store.lint.preset),
+          projectConfig: project?.config,
+          useProjectConfig: store.lint.useProjectConfig,
+          rules: store.lint.rules,
+        });
+        const config = withDisabledRules(withFileTypeOverrides(base, path), readLintDisableProperty(text));
         const problems = await lintController.lintOnce(text, config);
         // The BBCode pass follows the same scope and per-file bbcodeLint rule as the open document.
         if (!bbcodeWarningsState(path, text).active || text.length > BBCODE_WARNINGS_MAX_KB * 1024) return problems;
@@ -1169,7 +1205,13 @@ async function refreshLintConfig({ recheck = false } = {}) {
   const project = documentPath ? await projectConfigFor(documentPath, { recheck }) : null;
   if (token !== lintConfigToken || !store.lint.enabled) return;
   projectLintState = project;
-  activeBaseLintConfig = withFileTypeOverrides(project?.config || mergeLintConfig(presetConfig, store.lint.rules), documentPath);
+  const base = resolveBaseLintConfig({
+    presetConfig,
+    projectConfig: project?.config,
+    useProjectConfig: store.lint.useProjectConfig,
+    rules: store.lint.rules,
+  });
+  activeBaseLintConfig = withFileTypeOverrides(base, documentPath);
   const configChanged = lintController.setConfig(effectiveLintConfig());
   settingsDialog?.sync();
   if (configChanged || timingChanged) updateLint();
@@ -1200,8 +1242,42 @@ async function resolveLocalTargetInfo(target, { isWiki = false } = {}) {
   return { resolved, info, canonicalOrDirect, isDir };
 }
 
-async function openLinkedTarget(target, { isWiki = false } = {}) {
-  const { resolved, info, canonicalOrDirect, isDir } = await resolveLocalTargetInfo(target, { isWiki });
+function jumpToHeadingAnchor(fragment, { x, y } = {}) {
+  const headings = enrichOutlineHeadings(extractOutlineHeadings(editor));
+  const matches = matchHeadingTargets(headings, fragment);
+  if (!matches.length) {
+    showToast({ title: 'Heading Not Found', body: `#${String(fragment || '').replace(/^#+/, '')}` });
+    return false;
+  }
+  if (matches.length === 1) {
+    jumpToHeadingAndExpand(elements, editor, matches[0]);
+    return true;
+  }
+  const items = matches.map(heading => {
+    const linePart = Number.isInteger(heading.lineIndex) ? `Line ${heading.lineIndex + 1}` : '';
+    const detail = [heading.parentPath, linePart].filter(Boolean).join(' · ');
+    return {
+      icon: 'tag',
+      label: detail ? `${heading.text} — ${detail}` : heading.text,
+      action: () => jumpToHeadingAndExpand(elements, editor, heading),
+    };
+  });
+  const rect = elements['editor-host']?.getBoundingClientRect();
+  const menuX = typeof x === 'number' ? x : Math.round((rect?.left ?? 80) + 120);
+  const menuY = typeof y === 'number' ? y : Math.round((rect?.top ?? 80) + 80);
+  openPopupMenu(menuX, menuY, items, { className: 'heading-disambig-menu' });
+  return true;
+}
+
+async function openLinkedTarget(target, options = {}) {
+  const isWiki = Boolean(options?.isWiki);
+  const { filePart, fragment } = parseLinkAnchor(target, { isWiki });
+  if (fragment && !filePart) {
+    jumpToHeadingAnchor(fragment, options);
+    return;
+  }
+  const fileTarget = filePart || target;
+  const { resolved, info, canonicalOrDirect, isDir } = await resolveLocalTargetInfo(fileTarget, { isWiki });
   if (isDir) {
     if (info && !info.exists) throw new Error(`Linked folder does not exist: ${resolved}`);
     await folderBrowser?.focusFolder(canonicalOrDirect);
@@ -1210,12 +1286,38 @@ async function openLinkedTarget(target, { isWiki = false } = {}) {
   const existing = findOpenDocument(canonicalOrDirect, { canonicalPath: info?.canonicalPath });
   if (existing) {
     await activate(existing.id);
-    editor.focus();
+    if (fragment) jumpToHeadingAnchor(fragment, options);
+    else editor.focus();
     return;
   }
   if (info && !info.exists) throw new Error(`Linked file does not exist: ${resolved}`);
   await openPaths([canonicalOrDirect]);
-  editor.focus();
+  if (fragment) jumpToHeadingAnchor(fragment, options);
+  else editor.focus();
+}
+
+async function searchLinkHeadings(trigger) {
+  if (!trigger) return [];
+  const fileQuery = String(trigger.fileQuery || '').trim();
+  if (!fileQuery) {
+    return filterHeadingSuggestions(extractMarkdownHeadings(editor?.val() || ''), trigger.query);
+  }
+  if (!fileLinkIndex) return [];
+  const candidates = await fileLinkIndex.search(fileQuery, { filterKind: 'file', limit: 8 });
+  const needle = fileQuery.toLowerCase();
+  const targetEntry = candidates.find(entry => linkTitleFromFile(entry).toLowerCase() === needle || entry.name.toLowerCase() === needle)
+    || candidates[0];
+  if (!targetEntry) return [];
+  const targetKey = pathKey(targetEntry.path);
+  const openDoc = store.documents.find(doc => pathKey(doc.path) === targetKey);
+  let content = openDoc?.content;
+  if (typeof content !== 'string') {
+    try { content = (await backend.readFile(targetEntry.path))?.content || ''; } catch { content = ''; }
+  }
+  if (!content) return [];
+  const filePrefix = linkTitleFromFile(targetEntry);
+  const headings = extractMarkdownHeadings(content).map(item => ({ ...item, filePrefix }));
+  return filterHeadingSuggestions(headings, trigger.query);
 }
 
 async function revealLinkedTarget(target, { isWiki = false } = {}) {
@@ -1510,6 +1612,8 @@ function removeClosedTab(documentRecord) {
   else {
     store.documents = store.documents.filter(otherDocument => otherDocument.id !== documentRecord.id);
     store.saveQueues.delete(documentRecord.id);
+    tabHistoryStore.delete(documentRecord.id);
+    if (loadedHistoryDocId === documentRecord.id) loadedHistoryDocId = null;
   }
   if (store.activeId === documentRecord.id) activateFallbackTab();
 }
@@ -1652,8 +1756,17 @@ async function resolveConflict(documentRecord = store.active) {
   if (resolution.action === 'copy') return (await saveDocument(documentRecord, true)) ? 'resolved' : 'cancel';
 
   if (resolution.action === 'reload') {
+    const prevContent = documentRecord.content;
     Object.assign(documentRecord, snapshot, { savedContent: snapshot.content, error: null, lastSync: null });
-    if (store.activeId === documentRecord.id) showDocument();
+    const historyEntry = tabHistoryStore.get(documentRecord.id);
+    if (historyEntry && prevContent !== documentRecord.content) {
+      historyEntry.stack.record({ content: prevContent, selectionStart: 0, selectionEnd: 0, scrollTop: 0 }, documentRecord.content, { force: true });
+      historyEntry.hybrid = null;
+    }
+    if (store.activeId === documentRecord.id) {
+      loadedHistoryDocId = null;
+      showDocument();
+    }
   } else if (resolution.action === 'merge') {
     const prevContent = documentRecord.content;
     const prevRevision = documentRecord.revision;
@@ -1672,7 +1785,15 @@ async function resolveConflict(documentRecord = store.active) {
       if (!documentRecord.error) documentRecord.error = flushError;
       throw flushError;
     }
-    if (store.activeId === documentRecord.id) showDocument();
+    const historyEntry = tabHistoryStore.get(documentRecord.id);
+    if (historyEntry && prevContent !== documentRecord.content) {
+      historyEntry.stack.record({ content: prevContent, selectionStart: 0, selectionEnd: 0, scrollTop: 0 }, documentRecord.content, { force: true });
+      historyEntry.hybrid = null;
+    }
+    if (store.activeId === documentRecord.id) {
+      loadedHistoryDocId = null;
+      showDocument();
+    }
   } else {
     const prevRevision = documentRecord.revision;
     const prevSavedContent = documentRecord.savedContent;
@@ -2106,13 +2227,13 @@ function keyboardShortcut(event) {
     if (key === 'x' && event.shiftKey) { event.preventDefault(); event.stopPropagation(); void runAction(() => formatDocument('strike')); return; }
     if (key === 'e' && !event.shiftKey) { event.preventDefault(); event.stopPropagation(); void runAction(() => formatDocument('inlineCode')); return; }
     if (key === 'd' && !event.shiftKey) { event.preventDefault(); event.stopPropagation(); event.stopImmediatePropagation(); if (editor.duplicateCurrent()) capture(); return; }
+    if (!inPreview && (key === 'z' || (key === 'y' && !event.shiftKey))) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (editor.undo(key === 'y' || event.shiftKey)) capture();
+      return;
+    }
     if (!editor.sourceMode() && !inPreview) {
-      if (key === 'z' || (key === 'y' && !event.shiftKey)) {
-        event.preventDefault();
-        event.stopPropagation();
-        if (editor.undo(key === 'y' || event.shiftKey)) capture();
-        return;
-      }
       if (key === 'a' && !event.shiftKey) {
         const inEditableView = Boolean(target && (elements['visual-editor'].contains(target) || elements['hybrid-editor'].contains(target)));
         if (inEditableView && editor.selectAll()) {
@@ -2287,13 +2408,21 @@ async function formatDocument(command, value) {
     const bookmark = editor.selectionBookmark();
     const existingHref = editor.activeLinkHref();
     const choice = existingHref
-      ? await choose('Edit Link', 'Enter a complete HTTP or HTTPS address.', [['apply', 'Save Link'], ['remove', 'Remove Link'], ['cancel', 'Cancel']], existingHref)
-      : await choose('Insert Link', 'Enter a complete HTTP or HTTPS address.', [['apply', 'Insert'], ['cancel', 'Cancel']], 'https://');
+      ? await choose('Edit Link', 'Enter an HTTP(S) URL or #heading anchor.', [['apply', 'Save Link'], ['remove', 'Remove Link'], ['cancel', 'Cancel']], existingHref)
+      : await choose('Insert Link', 'Enter an HTTP(S) URL or #heading anchor.', [['apply', 'Insert'], ['cancel', 'Cancel']], 'https://');
     editor.restoreSelection(bookmark);
     if (choice === 'remove') { editor.format('unlink'); capture(); return; }
     if (choice !== 'apply') return;
     value = elements['dialog-input'].value.trim();
-    if (!/^https?:\/\//i.test(value) || /[\s<>[\]]/.test(value)) throw new Error('Enter a complete HTTP(S) address without spaces or brackets.');
+    if (value.startsWith('#')) {
+      const rawFragment = value.slice(1).trim();
+      if (!rawFragment) throw new Error('Enter a heading name or #slug after #.');
+      const slug = /\s/.test(rawFragment) ? slugifyHeading(rawFragment) : rawFragment;
+      if (!slug) throw new Error('Enter a valid heading anchor after #.');
+      value = `#${slug}`;
+    } else if (!/^(?:https?:\/\/|mailto:)/i.test(value) || /[\s<>[\]]/.test(value)) {
+      throw new Error('Enter a complete HTTP(S) address or #heading anchor without spaces or brackets.');
+    }
   }
   editor.format(command, value);
   capture();
@@ -2332,14 +2461,15 @@ async function initialize() {
     {
       getSavedColors: () => store.preferences.savedColors || [],
       onRemoveSavedColor: color => runAction(() => removeColorSwatch(color)),
-      onOpenUrl: href => runAction(async () => {
+      onOpenUrl: (href, options) => runAction(async () => {
         if (/^(?:https?:\/\/|mailto:)/i.test(href || '')) await invoke('open_external_url', { url: href });
-        else await openLinkedTarget(href, { isWiki: false });
+        else await openLinkedTarget(href, { ...options, isWiki: false });
       }),
       onOpenLocalLink: (target, options) => runAction(() => openLinkedTarget(target, options)),
       onRevealLocalLink: (target, options) => runAction(() => revealLinkedTarget(target, options)),
       onStylePresets: request => runAction(() => openStylePresets(request)),
       searchLinkFiles: (query, options) => (fileLinkIndex ? fileLinkIndex.search(query, options) : Promise.resolve([])),
+      searchLinkHeadings: trigger => searchLinkHeadings(trigger),
       getFolderRoot: () => store.folderBrowser.rootPath,
       onEditLink: () => runAction(() => formatDocument('link')),
       onEditImage: target => runAction(() => openImageDialog(target)),

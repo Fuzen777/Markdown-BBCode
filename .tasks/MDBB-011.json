@@ -5,7 +5,7 @@
   "title": "Link #text to matching headings",
   "description": "FEAT - Handle #text with a matching header as a link to that header. Caveat : what about files with same-named headers ?",
   "type": "feature",
-  "status": "pending",
+  "status": "done",
   "priority": 5,
   "labels": [
     "quick-win",
@@ -22,10 +22,19 @@
       "body": "### Agent-Ready Spec\n\n- **Syntax & Authoring**:\n  1. Support standard Markdown `[Title](#slug)`, same-file `[[#Heading]]`, and cross-file `[[File#Heading]]` / `[Title](other.md#slug)`.\n  2. Typing `#` mid-line (not at line start where `# ` creates a heading, and skipped inside code/URLs), `[[#`, or `@#` opens the autocomplete picker (`src/file-link-index.js`, `src/file-link-picker.js`) listing headings in the active document (or target file for `[[File#`), inserting `[Title](#slug)` (for `#` / `@#`) or `[[#Heading]]` (for `[[#`).\n  3. Accept `#anchors` in the `Ctrl+K` link dialog (`src/main.js:2140-2151`).\n  4. Wire `Ctrl+Click` and Link Popover `Open Link` across Visual, Hybrid (inactive preview AND active CodeMirror `linkClickHandler` at `src/hybrid-live-preview.js:805-816`), and Source (`src/main.js:2185-2188`, `src/file-link-index.js:111, 155`).\n- **Duplicate Headings & Jump Behavior**:\n  1. Keep **clean `#Heading` / `#slug` links without numeric suffixes** (no `-1`/`-2` suffixes).\n  2. On click, if a single heading matches, jump via `jumpToOutlineHeading` (`src/outline.js:119-137`) and auto-expand any collapsed toggle/callout containing the heading (matching Find/Replace). For cross-file links, open/focus the target file first, then jump.\n  3. If **multiple** matching headings exist, open a quick disambiguation popup anchored near the click listing each matching heading with its parent section/line context so the user picks which occurrence to jump to.\n- **BBCode Export**: Update Nexus (`src/markdown.js:1256-1259, 1415`) and Steam (`src/steam-bbcode.js:63-69, 152`) converters so internal `#heading` links export as plain display text with a warning (like `WIKI_LINK_WARNING`) instead of throwing a `safeUrl` error.\n- **Effort (`m`)**: Picker triggers, cross-mode navigation + disambiguation popup, `Ctrl+K` & BBCode export updates, and unit/Playwright tests.",
       "created_at": "2026-12-11T17:04:54Z",
       "updated_at": "2026-12-11T17:04:54Z"
+    },
+    {
+      "id": "f405b46c-31c9-46d3-b19d-c1720b394ce0",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented Node-safe `src/heading-links.js` alongside picker/link/jump integration across `src/file-link-index.js`, `src/file-link-picker.js`, `src/outline.js` (`jumpToHeadingAndExpand`), `src/main.js` (duplicate disambiguation popup, cross-file jumps, `Ctrl+K` `#anchor`), `src/visual-editor.js`, `src/hybrid-editor.js`, `src/hybrid-live-preview.js`, `src/inline-overlays.js`, `src/markdown.js`, `src/steam-bbcode.js`, and `src/style.css`. Verified with `npm test` (273/273), `npm run lint`, `npm run build`, and `npm run test:ui` (200/200 passing).",
+      "created_at": "2026-12-12T03:30:50Z",
+      "updated_at": "2026-12-12T03:30:50Z"
     }
   ],
   "effort": "m",
+  "changelog_entry": "Add `#heading` and `[[#Heading]]` autocomplete linking to matching headings with auto-expanding collapsed containers and duplicate disambiguation.",
   "created_at": "2026-11-29T02:01:18Z",
-  "updated_at": "2026-12-11T17:04:54Z",
-  "closed_at": null
+  "updated_at": "2026-12-12T03:30:50Z",
+  "closed_at": "2026-12-12T03:30:50Z"
 }

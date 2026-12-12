@@ -16,11 +16,15 @@ import {
   formatMarkdownSelection,
   inspectMarkdownFormatting,
   convertMarkdownBlock,
+  combineBlocksAsCodeBlock,
   isRealContainerBlock,
   insertBlockIntoContainer,
   extractBlockFromContainer,
 } from './source-formatting.js';
+import { codeFenceFor } from './code-fence.js';
 import { findDetailedMatches, splitMatchRanges, searchSliceClasses } from './find-replace.js';
+import { getCodeHighlighter, loadCodeHighlighter } from './code-highlight-loader.js';
+import { MAX_HISTORY_STEPS } from './tab-history.js';
 import { STANDARD_CALLOUT_TYPES } from './callout.js';
 import { isFormatFeatureVisible } from './format-capabilities.js';
 import { buildInlineCommands } from './inline-commands.js';
@@ -505,7 +509,10 @@ export class HybridEditor {
     };
     this.linkOpenBtn = makeBtn('open_in_new', 'Open Link', () => {
       const href = this.hoveredLink;
-      if (href) this.callbacks.onOpenUrl?.(href);
+      if (href) {
+        const rect = this.linkOpenBtn.getBoundingClientRect();
+        this.callbacks.onOpenUrl?.(href, { x: rect.left, y: rect.bottom + 4 });
+      }
     });
     this.linkRevealBtn = makeBtn('folder_open', 'Reveal In Explorer', () => {
       const href = this.hoveredLink;
@@ -826,6 +833,7 @@ export class HybridEditor {
   remember(force = false, meta = {}) {
     if (force || Date.now() - this.lastEditTime > 500 || (meta.blockAction && !this.undoStack.at(-1)?.blockAction)) {
       this.undoStack.push(this.captureHistorySnapshot(meta));
+      if (this.undoStack.length > MAX_HISTORY_STEPS) this.undoStack.shift();
     }
     this.lastEditTime = Date.now();
     this.redoStack = [];
@@ -836,7 +844,9 @@ export class HybridEditor {
     if (!from.length || this.readonly) return false;
     const target = from.pop();
     const reverse = this.captureHistorySnapshot({ blockAction: Boolean(target.blockAction || this.selectedIndices.size > 0) });
-    (redo ? this.undoStack : this.redoStack).push(reverse);
+    const pushTarget = redo ? this.undoStack : this.redoStack;
+    pushTarget.push(reverse);
+    if (pushTarget.length > MAX_HISTORY_STEPS) pushTarget.shift();
     const prevBody = this.body;
     this.body = target.body;
     const isBlockUndo = Boolean(target.blockAction || (target.selectedRange && target.activeOffset === null));
@@ -860,6 +870,33 @@ export class HybridEditor {
       while (diffAt < prevBody.length && diffAt < this.body.length && prevBody[diffAt] === this.body[diffAt]) diffAt++;
       this.render(Math.min(diffAt, Math.max(0, this.body.length - 1)), true);
     }
+    this.onChange();
+    return true;
+  }
+
+  exportHistoryState() {
+    return {
+      body: this.body,
+      undoStack: this.undoStack.slice(-MAX_HISTORY_STEPS),
+      redoStack: this.redoStack.slice(-MAX_HISTORY_STEPS),
+      scrollTop: this.scroller?.scrollTop ?? 0,
+    };
+  }
+
+  restoreHistoryState(saved) {
+    if (!saved || saved.body !== this.body) return false;
+    this.undoStack = Array.isArray(saved.undoStack) ? saved.undoStack.slice(-MAX_HISTORY_STEPS) : [];
+    this.redoStack = Array.isArray(saved.redoStack) ? saved.redoStack.slice(-MAX_HISTORY_STEPS) : [];
+    if (typeof saved.scrollTop === 'number' && this.scroller) this.scroller.scrollTop = saved.scrollTop;
+    return true;
+  }
+
+  applyHistoryBody(nextBody, { scrollTop } = {}) {
+    if (this.readonly || typeof nextBody !== 'string') return false;
+    this.clearMultiSelection(false);
+    this.body = nextBody;
+    this.render(null, false, null, { preserveScroll: true });
+    if (typeof scrollTop === 'number' && this.scroller) this.scroller.scrollTop = scrollTop;
     this.onChange();
     return true;
   }
@@ -917,11 +954,36 @@ export class HybridEditor {
         checkbox.disabled = this.readonly;
       }
       if (this.ligaturesMode === 'aesthetic') this.applyPreviewLigatures(preview);
+      this.highlightPreviewElement(preview);
     } catch {
       const raw = document.createElement('pre');
       raw.className = 'raw-block';
       raw.textContent = block.raw;
       preview.replaceChildren(raw);
+    }
+  }
+
+  highlightPreviewElement(preview) {
+    const codeEls = preview?.querySelectorAll('pre > code[class*="language-"]');
+    if (!codeEls?.length) return;
+    const highlighter = getCodeHighlighter();
+    if (!highlighter) {
+      void loadCodeHighlighter(() => {
+        if (!this.destroyed && this.host?.isConnected) this.highlightAllPreviews();
+      });
+      return;
+    }
+    for (const codeEl of codeEls) {
+      if (codeEl.dataset.highlighted !== undefined) continue;
+      const match = codeEl.className.match(/\blanguage-([^\s]+)/);
+      if (match?.[1]) highlighter.highlightCodeElement(codeEl, match[1]);
+    }
+  }
+
+  highlightAllPreviews() {
+    if (!this.host) return;
+    for (const preview of this.host.querySelectorAll('.hybrid-preview')) {
+      this.highlightPreviewElement(preview);
     }
   }
 
@@ -987,7 +1049,7 @@ export class HybridEditor {
         if (href) {
           event.preventDefault();
           event.stopPropagation();
-          this.callbacks.onOpenUrl?.(href);
+          this.callbacks.onOpenUrl?.(href, { x: event.clientX, y: event.clientY });
           return;
         }
       }
@@ -996,7 +1058,7 @@ export class HybridEditor {
         if (target) {
           event.preventDefault();
           event.stopPropagation();
-          this.callbacks.onOpenLocalLink?.(target, { isWiki: true });
+          this.callbacks.onOpenLocalLink?.(target, { isWiki: true, x: event.clientX, y: event.clientY });
           return;
         }
       }
@@ -1166,6 +1228,7 @@ export class HybridEditor {
           markdown(),
           createLivePreviewExtension({
             onOpenUrl: this.callbacks.onOpenUrl,
+            onOpenLocalLink: this.callbacks.onOpenLocalLink,
             isReadOnly: () => this.readonly,
             getLigaturesMode: () => this.ligaturesMode,
             getSearchMatches: () => {
@@ -1314,15 +1377,24 @@ export class HybridEditor {
       trigger,
       anchorRect: coords ? { left: coords.left, top: coords.top, bottom: coords.bottom } : { left: 100, top: 100, bottom: 120 },
       searchFiles: this.callbacks.searchLinkFiles,
+      searchHeadings: this.callbacks.searchLinkHeadings,
       onChoose: (entry, activeTrigger, snapshot) => {
         if (!this.code) return;
         const head = this.code.state.selection.main.head;
         const replaceFrom = Math.max(0, head - activeTrigger.triggerLength);
         const replaceTo = Math.min(this.code.state.doc.length, head + activeTrigger.consumeAfter);
         const docPath = this.callbacks.path || null;
-        const inserted = activeTrigger.kind === 'wiki'
-          ? `[[${formatWikiTarget(entry, snapshot, docPath, this.callbacks.getFolderRoot?.())}]]`
-          : `[${linkTitleFromFile(entry)}](${relativeMarkdownHref(docPath, entry.path, { isDir: Boolean(entry.isDir) })})`;
+        let inserted;
+        if (activeTrigger.kind === 'wiki-heading') {
+          const prefix = entry.filePrefix ?? activeTrigger.fileQuery ?? '';
+          inserted = `[[${prefix}#${entry.text}]]`;
+        } else if (activeTrigger.kind === 'at-heading' || activeTrigger.kind === 'hash-heading') {
+          inserted = `[${entry.text}](#${entry.slug || ''})`;
+        } else if (activeTrigger.kind === 'wiki') {
+          inserted = `[[${formatWikiTarget(entry, snapshot, docPath, this.callbacks.getFolderRoot?.())}]]`;
+        } else {
+          inserted = `[${linkTitleFromFile(entry)}](${relativeMarkdownHref(docPath, entry.path, { isDir: Boolean(entry.isDir) })})`;
+        }
         this.code.dispatch({
           changes: { from: replaceFrom, to: replaceTo, insert: inserted },
           selection: { anchor: replaceFrom + inserted.length, head: replaceFrom + inserted.length },
@@ -1794,7 +1866,10 @@ export class HybridEditor {
           opt.dataset.filterText = `${label} ${(meta?.aliases || []).join(' ')}`.toLowerCase();
           opt.onclick = () => {
             this.closeMenus();
-            this.turnIntoBlock(liveIndex, key);
+            const selectedEntries = this.selectedIndices.size > 0 ? this.selectedTopUnits().filter(({ unit: entry }) => entry.type !== 'space') : [];
+            if (selectedEntries.length > 1) this.turnIntoSelected(selectedEntries, key);
+            else if (selectedEntries.length === 1) this.turnIntoItemOrBlock(selectedEntries[0].unit, key, false);
+            else this.turnIntoBlock(liveIndex, key);
           };
           sub.append(opt);
           if (key === 'callout') {
@@ -1984,6 +2059,68 @@ export class HybridEditor {
     const savedScrollTop = this.scroller.scrollTop;
     this.remember(true, { blockAction: true });
     const hadTrailingEol = /\r?\n$/.test(this.body);
+
+    if (targetType === 'codeBlock') {
+      const topUnits = selectedEntries
+        .map(entry => entry.unit ? entry : null)
+        .filter(entry => entry && entry.unit.type !== 'space')
+        .sort((a, b) => a.unit.start - b.unit.start);
+      if (!topUnits.length) return false;
+      const isContiguousWhole = topUnits.every((entry, idx) => {
+        if (entry.unit.kind === 'listItem' && !this.groupCoversWholeBlock(entry.unit.blockIndex, topUnits.filter(e => e.unit.blockIndex === entry.unit.blockIndex).map(e => e.unit))) {
+          return false;
+        }
+        if (idx === 0) return true;
+        const prev = topUnits[idx - 1].unit;
+        for (let b = prev.blockIndex + 1; b < entry.unit.blockIndex; b++) {
+          if (this.blocks[b]?.type !== 'space') return false;
+        }
+        return true;
+      });
+      let nextBody;
+      let rangeStart = 0;
+      let rangeEnd = 0;
+      if (isContiguousWhole) {
+        const firstBlock = this.blocks[topUnits[0].unit.blockIndex];
+        const lastBlock = this.blocks[topUnits.at(-1).unit.blockIndex];
+        const rawSlice = this.body.slice(firstBlock.start, lastBlock.end).replace(/(?:\r?\n)+$/, '');
+        const fence = codeFenceFor(rawSlice);
+        const fenced = [fence, rawSlice, fence].join(this.newline);
+        const tail = this.body.slice(lastBlock.end);
+        const needTrailingNl = !tail && hadTrailingEol;
+        rangeStart = firstBlock.start;
+        rangeEnd = rangeStart + fenced.length;
+        nextBody = this.body.slice(0, firstBlock.start) + fenced + (tail ? this.newline.repeat(2) + tail.replace(/^\r?\n+/, '') : (needTrailingNl ? this.newline : ''));
+      } else {
+        const { movedRaws, removeSet, partialMap } = this.extractUnitSelections(topUnits);
+        const insertPos = topUnits[0].unit.start;
+        const beforePieces = [];
+        const afterPieces = [];
+        for (let i = 0; i < this.blocks.length; i++) {
+          if (removeSet.has(i)) continue;
+          const text = partialMap.has(i) ? partialMap.get(i) : this.blocks[i].raw;
+          if (partialMap.has(i) && !text.trim()) continue;
+          if (this.blocks[i].start < insertPos) beforePieces.push(text);
+          else afterPieces.push(text);
+        }
+        const remainingBefore = beforePieces.join('');
+        const remainingAfter = afterPieces.join('');
+        const fenced = combineBlocksAsCodeBlock(movedRaws, this.newline);
+        const prefixAndFenced = this.joinBlocks([remainingBefore, fenced].filter(Boolean));
+        rangeStart = remainingBefore ? prefixAndFenced.length - fenced.length : 0;
+        rangeEnd = prefixAndFenced.length;
+        nextBody = this.joinBlocks([remainingBefore, fenced, remainingAfter].filter(Boolean));
+        if (hadTrailingEol && nextBody && !/\r?\n$/.test(nextBody)) nextBody += this.newline;
+      }
+      this.clearMultiSelection(false);
+      this.body = nextBody;
+      this.render(null, false, null, { preserveScroll: true });
+      this.selectNonSpaceInRange(rangeStart, rangeEnd, { scroll: false });
+      this.scroller.scrollTop = savedScrollTop;
+      this.onChange();
+      return true;
+    }
+
     const listTarget = targetType === 'bulletList' || targetType === 'orderedList' || targetType === 'taskList';
     const byBlock = new Map();
     for (const { unit } of selectedEntries) {
@@ -3717,6 +3854,7 @@ export class HybridEditor {
   }
 
   destroy() {
+    this.destroyed = true;
     this.removeClipboard();
     this.closeMenus();
     this.callbacks.linkPicker?.close();

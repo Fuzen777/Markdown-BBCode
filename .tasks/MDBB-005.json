@@ -5,7 +5,7 @@
   "title": "Add syntax highlighting to code blocks",
   "description": "FEAT - Syntax highlight for Code blocks.",
   "type": "feature",
-  "status": "pending",
+  "status": "done",
   "priority": 5,
   "labels": [
     "quick-win",
@@ -30,10 +30,19 @@
       "body": "### Agent-Ready Spec\n\n- **Scope**: Add syntax highlighting to fenced code blocks in **Visual** and **Hybrid** (both inactive `.hybrid-preview` and active CodeMirror blocks; Source stays plain `<textarea>`).\n- **Architecture & Bundle**:\n  - Keep highlighting and language grammars completely **lazy-loaded** out of the main bundle (0 ms startup impact; verify `npm run build` chunk sizes).\n  - Use a curated highlighter (e.g. `highlight.js` / `lowlight`) loaded on first code block.\n  - In Visual, render highlights via ProseMirror decorations (never mutating code text or altering Markdown serialization/copy).\n- **Languages**:\n  - Cover all 21 languages already in `src/inline-overlays.js:7-29` (`ini`, `lua`, `papyrus`, `xml`, `json`, `yaml`, `toml`, `javascript`, `typescript`, `python`, `bash`, `powershell`, `css`, `html`, `markdown`, `sql`, `c`, `cpp`, `csharp`, `rust`).\n  - Add a custom **BBCode** grammar highlighting `[tag]`, `[tag=val]`, `[/tag]`, `[*]`, attributes/URLs, and add `bbcode` to the `codeLanguages` picker.\n  - Also include `diff`, `batch`/`cmd`, and common aliases (`js`, `ts`, `py`, `sh`, `ps1`, `cs`, `md`).\n- **Behavior & Styling**:\n  - Unlabeled code blocks remain plain monospace (no auto-detection guesses).\n  - Skip highlighting on oversized individual blocks (e.g. >50 KB) for responsiveness.\n  - Use a muted Dark/Light token color palette in `src/style.css` harmonized with `DESIGN.md` neutral surfaces and Warm Amber accents.\n- **Effort (`m`)**: Curated highlighter + custom BBCode grammar, lazy chunk wiring across Visual + Hybrid preview + Hybrid CM6, Dark/Light token CSS, and tests.",
       "created_at": "2026-12-11T17:00:51Z",
       "updated_at": "2026-12-11T17:00:51Z"
+    },
+    {
+      "id": "66bb35ed-6c40-4561-9ca6-190d75787705",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented zero-dependency `src/code-highlight.js` + dynamic `src/code-highlight-loader.js`, added `bbcode`, `diff`, and `batch` to `codeLanguages` in `src/inline-overlays.js`, wired highlighting into Visual (`CodeHighlight` in `src/markdown.js`), Hybrid previews (`src/hybrid-editor.js`), and active Hybrid CodeMirror fences (`src/hybrid-live-preview.js`), and added Light/Dark `.tok-*` styling in `src/style.css`. Verified lazy chunk splitting (`dist/assets/code-highlight-*.js` 14.35 kB), `npm test` (273/273), `npm run lint`, and `npm run test:ui` (200/200 passing).",
+      "created_at": "2026-12-12T03:30:50Z",
+      "updated_at": "2026-12-12T03:30:50Z"
     }
   ],
   "effort": "m",
+  "changelog_entry": "Add lazy syntax highlighting across 24 languages (including BBCode, diff, and batch) in Visual and Hybrid code blocks.",
   "created_at": "2026-11-29T02:01:10Z",
-  "updated_at": "2026-12-11T17:00:51Z",
-  "closed_at": null
+  "updated_at": "2026-12-12T03:30:50Z",
+  "closed_at": "2026-12-12T03:30:50Z"
 }

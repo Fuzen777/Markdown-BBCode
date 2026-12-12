@@ -26,6 +26,9 @@ const codeLanguages = [
   ['cpp', 'C++'],
   ['csharp', 'C#'],
   ['rust', 'Rust'],
+  ['bbcode', 'BBCode'],
+  ['diff', 'Diff'],
+  ['batch', 'Batch'],
 ];
 
 export class InlineOverlays {
@@ -99,7 +102,10 @@ export class InlineOverlays {
     };
 
     this.linkOpenBtn = makeBtn('open_in_new', 'Open Link', () => {
-      if (this.activeLinkData?.href) this.callbacks.onOpenUrl?.(this.activeLinkData.href);
+      if (this.activeLinkData?.href) {
+        const rect = this.linkOpenBtn.getBoundingClientRect();
+        this.callbacks.onOpenUrl?.(this.activeLinkData.href, { x: rect.left, y: rect.bottom + 4 });
+      }
     });
     this.linkRevealBtn = makeBtn('folder_open', 'Reveal In Explorer', () => {
       if (this.activeLinkData?.href) this.callbacks.onRevealLocalLink?.(this.activeLinkData.href);
