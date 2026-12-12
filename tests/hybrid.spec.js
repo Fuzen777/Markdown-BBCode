@@ -951,3 +951,57 @@ test('Hybrid menus filter by BBCode format and headerless .mdbbcode does not for
   await page.getByRole('menuitem', { name: 'Style Presets…', exact: true }).click();
   await expect(page.locator('.style-presets-menu')).not.toContainText('Apply NexusOnly');
 });
+
+test('MDBB-006 & MDBB-024: Hybrid excludes links/code/HTML from spellcheck and switches block selection on handle click + Esc', async ({ page }) => {
+  const source = [
+    'See [ext](https://example.com), [[WikiTarget|Alias]], `codeVal`, and <kbd>Tag</kbd> https://bare.example.com',
+    '',
+    '```js',
+    'const codeLine = 1;',
+    '```',
+  ].join('\n');
+  await openDocument(page, source, 'hybrid');
+
+  // Inactive preview keeps spellcheck="false" on links, wikilinks, inline code, raw HTML, and code block.
+  const firstBlock = page.locator('.hybrid-block:not(.blank-block)').nth(0);
+  await expect(firstBlock.locator('.hybrid-preview a').nth(0)).toHaveAttribute('spellcheck', 'false');
+  await expect(firstBlock.locator('.hybrid-preview a').nth(1)).toHaveAttribute('spellcheck', 'false');
+  await expect(firstBlock.locator('.hybrid-preview .wiki-link')).toHaveAttribute('spellcheck', 'false');
+  await expect(firstBlock.locator('.hybrid-preview code')).toHaveAttribute('spellcheck', 'false');
+  await expect(firstBlock.locator('.hybrid-preview .raw-inline-html').nth(0)).toHaveAttribute('spellcheck', 'false');
+  await expect(firstBlock.locator('.hybrid-preview .raw-inline-html').nth(1)).toHaveAttribute('spellcheck', 'false');
+
+  // Active CodeMirror block attaches spellcheck="false" to live links, wikilinks, markers, inline code, bare URLs, and raw HTML.
+  await activateBlock(page, 1);
+  const cm = activeBlock(page);
+  await expect(cm.locator('.hybrid-live-link')).toHaveAttribute('spellcheck', 'false');
+  await expect(cm.locator('.hybrid-live-wiki-link')).toHaveAttribute('spellcheck', 'false');
+  await expect(cm.locator('.hybrid-live-code')).toHaveAttribute('spellcheck', 'false');
+  await expect(cm.locator('span[spellcheck="false"]', { hasText: /^<kbd>$/ })).toHaveCount(1);
+  await expect(cm.locator('span[spellcheck="false"]', { hasText: 'https://bare.example.com' })).toHaveCount(1);
+  const markerSpellchecks = await cm.locator('.hybrid-marker').evaluateAll(els => els.map(el => [el.textContent, el.getAttribute('spellcheck')]));
+  expect(markerSpellchecks).toContainEqual(['](https://example.com)', 'false']);
+  expect(markerSpellchecks).toContainEqual(['[[WikiTarget|', 'false']);
+  expect(markerSpellchecks).toContainEqual(['`', 'false']);
+
+  await activateBlock(page, 2);
+  await expect(activeBlock(page).locator('.hybrid-line-code').first()).toHaveAttribute('spellcheck', 'false');
+
+  // MDBB-024: Handle-click + Esc switches selection from block 0 to block 1, then second Esc exits cleanly.
+  const secondBlock = page.locator('.hybrid-block:not(.blank-block)').nth(1);
+  await firstBlock.hover();
+  await firstBlock.getByRole('button', { name: 'Drag Block 1', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(firstBlock).toHaveClass(/multi-selected/);
+  await expect(page.locator('.multi-block-count')).toHaveText('1 Block');
+
+  await secondBlock.hover();
+  await secondBlock.locator('.hybrid-block-controls > button.block-handle').click();
+  await page.keyboard.press('Escape');
+  await expect(firstBlock).not.toHaveClass(/multi-selected/);
+  await expect(secondBlock).toHaveClass(/multi-selected/);
+  await expect(page.locator('.multi-block-count')).toHaveText('1 Block');
+
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.multi-block-bar')).toBeHidden();
+});

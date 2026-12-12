@@ -4049,3 +4049,24 @@ test('empty open-files keeps undo state and window activation/dialog close drain
   await page.keyboard.press('Escape');
   await expect(page.getByRole('tab', { name: 'QueuedWhileModal.md', exact: true })).toBeVisible();
 });
+
+test('MDBB-006: Visual mode disables spellcheck on links, wikilinks, inline code, code blocks, and raw inline HTML', async ({ page }) => {
+  await setSource(page, [
+    'Text with [external](https://example.com), [local](Sub/Guide.md), [[WikiPage]], `inlineCode`, and <kbd>Ctrl</kbd>.',
+    '',
+    '```js',
+    'const x = 1;',
+    '```',
+    '',
+  ].join('\n'));
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await expect(page.locator('.tiptap')).toHaveAttribute('spellcheck', 'true');
+  await expect(page.locator('.tiptap a[href="https://example.com"]')).toHaveAttribute('spellcheck', 'false');
+  await expect(page.locator('.tiptap a[href="Sub/Guide.md"]')).toHaveAttribute('spellcheck', 'false');
+  await expect(page.locator('.tiptap .wiki-link')).toHaveAttribute('spellcheck', 'false');
+  await expect(page.locator('.tiptap p code')).toHaveAttribute('spellcheck', 'false');
+  await expect(page.locator('.tiptap .raw-inline-html').first()).toHaveAttribute('spellcheck', 'false');
+  await expect(page.locator('.tiptap .raw-inline-html').nth(1)).toHaveAttribute('spellcheck', 'false');
+  await expect(page.locator('.tiptap pre')).toHaveAttribute('spellcheck', 'false');
+  await expect(page.locator('.tiptap pre code')).toHaveAttribute('spellcheck', 'false');
+});

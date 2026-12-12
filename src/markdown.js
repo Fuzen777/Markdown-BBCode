@@ -21,7 +21,8 @@ import { localLinkKind, wikiLinkKind } from './file-link-index.js';
 import { Marked } from 'marked';
 import { HtmlComment, HtmlBlock, isHtmlNodeType } from './html-block.js';
 import { isStandaloneHtmlComment } from './html-sanitize.js';
-import { normalizeFontName, FONT_SPAN_OPENING, fontSpanOpening } from './fonts.js';
+import { normalizeFontName, normalizeFontStack, FONT_SPAN_OPENING, fontSpanOpening } from './fonts.js';
+import { parseCssColor } from './colors.js';
 
 function closingDelimiter(source, openingLength, closingPattern, openingPattern, lineOnly = false) {
   let depth = 1;
@@ -243,8 +244,9 @@ const TextColor = Mark.create({
   name: 'textColor',
   addAttributes: () => ({ color: { default: '#e6a050' } }),
   parseHTML: () => [{ tag: 'span[style]', getAttrs: element => {
-    const value = element.getAttribute('style')?.match(/color:\s*(#[\da-f]{3,6})/i)?.[1];
-    return value ? { color: normalizeColor(value) } : false;
+    const raw = element.getAttribute('style')?.match(/(?:^|;)\s*color\s*:\s*([^;]+)/i)?.[1];
+    const color = parseCssColor(raw);
+    return color ? { color } : false;
   } }],
   renderHTML: ({ mark }) => ['span', { style: `color: ${normalizeColor(mark.attrs.color)}` }, 0],
   parseMarkdown: (token, helpers) => helpers.applyMark('textColor', helpers.parseInline(token.tokens), { color: token.color }),
@@ -267,7 +269,7 @@ const FontFamily = Mark.create({
   name: 'fontFamily',
   addAttributes: () => ({ font: { default: 'Georgia' } }),
   parseHTML: () => [{ tag: 'span[style]', getAttrs: element => {
-    const font = normalizeFontName(element.getAttribute('style')?.match(/font-family:\s*([^;]+)/i)?.[1]);
+    const font = normalizeFontStack(element.getAttribute('style')?.match(/(?:^|;)\s*font-family\s*:\s*([^;]+)/i)?.[1]);
     return font ? { font } : false;
   } }],
   renderHTML: ({ mark }) => ['span', { style: `font-family: ${normalizeFontName(mark.attrs.font) || 'inherit'}` }, 0],
@@ -305,7 +307,7 @@ const RawInlineHtml = Mark.create({
     },
   }),
   parseHTML: () => [{ tag: 'span.raw-inline-html' }],
-  renderHTML: ({ HTMLAttributes }) => ['span', mergeAttributes({ class: 'raw-inline-html' }, HTMLAttributes), 0],
+  renderHTML: ({ HTMLAttributes }) => ['span', mergeAttributes({ class: 'raw-inline-html', spellcheck: 'false' }, HTMLAttributes), 0],
   parseMarkdown: (token, helpers) => helpers.applyMark('rawInlineHtml', [{ type: 'text', text: token.raw }], token.raw.startsWith('<!--') ? { comment: true } : undefined),
   renderMarkdown: (node, helpers) => helpers.renderChildren(node),
 });
@@ -334,6 +336,7 @@ const WikiLink = Mark.create({
     'data-wiki-target': mark.attrs.target,
     'data-local-link': wikiLinkKind(mark.attrs.target),
     ...(mark.attrs.hasAlias ? { 'data-wiki-has-alias': 'true' } : {}),
+    spellcheck: 'false',
     title: mark.attrs.target,
   }, 0],
   parseMarkdown: (token, helpers) => helpers.applyMark(
@@ -778,15 +781,22 @@ const EditorStarterKit = StarterKit.extend({
       // Inline code may carry the other inline marks, as CommonMark allows.
       // A lower priority sorts code last among a text node's marks, so it serializes innermost
       // (*`x`* stays *`x`*, not `*x*`, and code text is never wrapped in other syntax).
-      if (extension.name === 'code') return extension.extend({ excludes: '', priority: 50 });
+      if (extension.name === 'code') {
+        return extension.extend({
+          excludes: '',
+          priority: 50,
+          renderHTML({ HTMLAttributes }) {
+            return ['code', mergeAttributes(this.options.HTMLAttributes, HTMLAttributes, { spellcheck: 'false' }), 0];
+          },
+        });
+      }
       if (extension.name === 'link') {
         return extension.extend({
           renderHTML({ HTMLAttributes }) {
             const spec = this.parent?.({ HTMLAttributes });
             if (!Array.isArray(spec)) return spec;
             const kind = localLinkKind(HTMLAttributes?.href);
-            if (!kind) return spec;
-            return [spec[0], mergeAttributes(spec[1], { 'data-local-link': kind }), ...spec.slice(2)];
+            return [spec[0], mergeAttributes(spec[1], { spellcheck: 'false', ...(kind ? { 'data-local-link': kind } : {}) }), ...spec.slice(2)];
           },
         });
       }
@@ -917,6 +927,14 @@ const EditorStarterKit = StarterKit.extend({
       }
       if (extension.name !== 'codeBlock') return extension;
       return extension.extend({
+        renderHTML({ node, HTMLAttributes }) {
+          const spec = this.parent?.({ node, HTMLAttributes });
+          if (!Array.isArray(spec)) return spec;
+          const inner = Array.isArray(spec[2])
+            ? [spec[2][0], mergeAttributes(spec[2][1], { spellcheck: 'false' }), ...spec[2].slice(2)]
+            : spec[2];
+          return [spec[0], mergeAttributes(spec[1], { spellcheck: 'false' }), inner];
+        },
         parseMarkdown: (token, helpers) => {
           if (!/^ {0,3}(?:`{3,}|~{3,})/.test(token.raw || '') && token.codeBlockStyle !== 'indented') return [];
           return helpers.createNode('codeBlock', { language: token.lang || null }, token.text ? [helpers.createTextNode(token.text)] : []);

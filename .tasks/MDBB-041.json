@@ -5,7 +5,7 @@
   "title": "Sometimes, double click on a file from explorer doesn’t open the file if the app is already open",
   "description": "## Steps to Reproduce\n\nUnknown. Need to figure out why it happens.\n\n## Expected\n\n## Actual\n",
   "type": "bug",
-  "status": "review",
+  "status": "done",
   "priority": 5,
   "labels": [
     "agent-ready"
@@ -36,6 +36,6 @@
   "review_since": "2026-12-12T00:06:40Z",
   "changelog_entry": "Fixed Explorer double-clicks failing to open files in an already-open elevated window via Windows launch auto-de-elevation and activation/modal-close path draining.",
   "created_at": "2026-12-11T17:19:23Z",
-  "updated_at": "2026-12-12T00:06:40Z",
-  "closed_at": null
+  "updated_at": "2026-12-12T00:33:25Z",
+  "closed_at": "2026-12-12T00:33:25Z"
 }

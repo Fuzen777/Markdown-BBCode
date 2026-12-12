@@ -870,3 +870,174 @@ test('handle click plus Esc enters block selection and Callout submenu/filtering
   await promoWarn.click();
   await expect(page.locator('.tiptap [data-callout="warning"]')).toHaveCount(1);
 });
+
+test('MDBB-008: nested bullet and task list spacing matches sibling gaps without collapsing multi-paragraph items', async ({ page }) => {
+  await page.evaluate(() => {
+    window.blockEditor.commands.setContent([
+      '<ul>',
+      '<li><p>Parent</p><ul><li><p>Child 1</p></li><li><p>Child 2</p></li></ul></li>',
+      '<li><p>Sibling</p></li>',
+      '</ul>',
+      '<ul data-type="taskList">',
+      '<li data-type="taskItem" data-checked="false"><p>Task Parent</p><ul><li><p>Task Child</p></li></ul></li>',
+      '</ul>',
+      '<ul>',
+      '<li><p>Loose 1</p><p>Loose 2</p><ul><li><p>Nested</p></li></ul></li>',
+      '</ul>',
+    ].join(''));
+  });
+  const gaps = await page.evaluate(() => {
+    const lists = [...document.querySelectorAll('.tiptap > ul')];
+    const [bulletList, taskList, looseList] = lists;
+    const parentP = bulletList.querySelector('li > p').getBoundingClientRect();
+    const child1 = bulletList.querySelector('li > ul > li:nth-child(1)').getBoundingClientRect();
+    const child2 = bulletList.querySelector('li > ul > li:nth-child(2)').getBoundingClientRect();
+    const taskParentP = taskList.querySelector('li > div > p').getBoundingClientRect();
+    const taskChild = taskList.querySelector('li > div > ul > li').getBoundingClientRect();
+    const looseP1 = looseList.querySelector('li > p:nth-child(1)').getBoundingClientRect();
+    const looseP2 = looseList.querySelector('li > p:nth-child(2)').getBoundingClientRect();
+    return {
+      parentToChild: child1.top - parentP.bottom,
+      siblingGap: child2.top - child1.bottom,
+      taskParentToChild: taskChild.top - taskParentP.bottom,
+      looseParagraphGap: looseP2.top - looseP1.bottom,
+    };
+  });
+  expect(gaps.parentToChild).toBeLessThan(8);
+  expect(Math.abs(gaps.parentToChild - gaps.siblingGap)).toBeLessThanOrEqual(2);
+  expect(gaps.taskParentToChild).toBeLessThan(8);
+  expect(gaps.looseParagraphGap).toBeGreaterThan(12);
+});
+
+test('MDBB-024: clicking another block drag handle and pressing Esc switches selection cleanly', async ({ page }) => {
+  await page.evaluate(() => {
+    window.blockEditor.commands.setContent('<p>Alpha</p><p>Beta</p><p>Gamma</p>');
+  });
+  await page.locator('.tiptap > p').nth(0).hover();
+  await page.getByRole('button', { name: 'Block Actions And Drag Handle', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.tiptap > p').nth(0)).toHaveClass(/block-multi-selected/);
+
+  // Clicking Beta's drag handle while Alpha is selected and pressing Esc moves selection to Beta.
+  await page.locator('.tiptap > p').nth(1).hover();
+  await page.getByRole('button', { name: 'Block Actions And Drag Handle', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.tiptap > p').nth(0)).not.toHaveClass(/block-multi-selected/);
+  await expect(page.locator('.tiptap > p').nth(1)).toHaveClass(/block-multi-selected/);
+  await expect(page.locator('.multi-block-count')).toHaveText('1 Block');
+
+  // Second Esc exits block selection.
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.multi-block-bar')).toBeHidden();
+
+  // Clicking Gamma's handle while Alpha is selected and choosing Delete Block deletes Gamma, not Alpha.
+  await page.locator('.tiptap > p').nth(0).hover();
+  await page.getByRole('button', { name: 'Block Actions And Drag Handle', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await page.locator('.tiptap > p').nth(2).hover();
+  await page.getByRole('button', { name: 'Block Actions And Drag Handle', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Delete Block', exact: true }).click();
+  await expect(page.locator('.tiptap > p')).toHaveText(['Alpha', 'Beta']);
+});
+
+test('MDBB-010: Turn Into on nested list items preserves unselected items, nested lists, and following blocks', async ({ page }) => {
+  const fixture = [
+    '<h1>Header</h1>',
+    '<ul><li><p>Bullet 1</p><ul><li><p>Bullet 2</p></li></ul></li><li><p>Bullet 3</p></li></ul>',
+    '<p>Paragraph 1</p>',
+    '<h2>Header 2</h2>',
+    '<p>Paragraph 2</p>',
+  ].join('');
+
+  // 1. Block-selecting Bullet 1 (which includes nested Bullet 2) -> Numbered List & Task List.
+  await page.evaluate(html => window.blockEditor.commands.setContent(html), fixture);
+  await page.locator('.tiptap li > p', { hasText: 'Bullet 1' }).hover();
+  await page.getByRole('button', { name: 'Block Actions And Drag Handle', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+/');
+  await page.locator('.block-menu').getByRole('menuitem', { name: 'Numbered List', exact: true }).click();
+  const afterOrdered = await page.evaluate(() => window.blockEditor.getJSON().content.map(n => n.type));
+  expect(afterOrdered).toEqual(['heading', 'orderedList', 'bulletList', 'paragraph', 'heading', 'paragraph']);
+  await expect(page.locator('.tiptap ol > li > ul > li > p')).toHaveText('Bullet 2');
+  await expect(page.locator('.tiptap > ul > li > p')).toHaveText('Bullet 3');
+  await expect(page.locator('.tiptap > p')).toHaveText(['Paragraph 1', 'Paragraph 2']);
+
+  await page.keyboard.press('Control+z');
+  await expect(page.locator('.tiptap ol')).toHaveCount(0);
+  await expect(page.locator('.tiptap > ul > li')).toHaveCount(2);
+
+  // 2. Text selection spanning Bullet 1 and nested Bullet 2 -> Ctrl+/ -> Task List.
+  await page.evaluate(html => window.blockEditor.commands.setContent(html), fixture);
+  await page.evaluate(() => {
+    const doc = window.blockEditor.state.doc;
+    let bullet1Pos = 0;
+    let bullet2Pos = 0;
+    doc.descendants((node, pos) => {
+      if (node.isText && node.text === 'Bullet 1') bullet1Pos = pos + 2;
+      if (node.isText && node.text === 'Bullet 2') bullet2Pos = pos + 4;
+    });
+    window.blockEditor.view.focus();
+    window.blockEditor.commands.setTextSelection({ from: bullet1Pos, to: bullet2Pos });
+  });
+  await expect(page.locator('.tiptap')).toBeFocused();
+  await page.keyboard.press('Control+/');
+  await page.locator('.block-menu').getByRole('menuitem', { name: 'Task List', exact: true }).click();
+  const afterTask = await page.evaluate(() => window.blockEditor.getJSON().content.map(n => n.type));
+  expect(afterTask).toEqual(['heading', 'taskList', 'bulletList', 'paragraph', 'heading', 'paragraph']);
+  await expect(page.locator('.tiptap ul[data-type="taskList"] > li > div > ul > li > p')).toHaveText('Bullet 2');
+  await expect(page.locator('.tiptap > ul:not([data-type="taskList"]) > li > p')).toHaveText('Bullet 3');
+  await expect(page.locator('.tiptap > p')).toHaveText(['Paragraph 1', 'Paragraph 2']);
+
+  // 3. Non-contiguous Ctrl+Click selecting nested Bullet 2 and outer Bullet 3 -> Task List.
+  await page.evaluate(html => window.blockEditor.commands.setContent(html), fixture);
+  await page.locator('.tiptap li > ul > li > p', { hasText: 'Bullet 2' }).hover();
+  await page.getByRole('button', { name: 'Block Actions And Drag Handle', exact: true }).click({ modifiers: ['Control'] });
+  await page.locator('.tiptap > ul > li').nth(1).locator('> p').hover();
+  await page.getByRole('button', { name: 'Block Actions And Drag Handle', exact: true }).click({ modifiers: ['Control'] });
+  await page.keyboard.press('Control+/');
+  await page.locator('.block-menu').getByRole('menuitem', { name: 'Task List', exact: true }).click();
+  await expect(page.locator('.tiptap > ul:not([data-type="taskList"]) > li > p')).toHaveText('Bullet 1');
+  await expect(page.locator('.tiptap > ul:not([data-type="taskList"]) > li > ul[data-type="taskList"] > li')).toHaveCount(1);
+  await expect(page.locator('.tiptap > ul[data-type="taskList"] > li')).toHaveCount(1);
+});
+
+test('MDBB-016: copy-paste preserves rgb/rgba/hex textColor and fontFamily stacks without background-color false positives', async ({ page }) => {
+  await page.evaluate(() => {
+    window.blockEditor.commands.setContent('<p><span style="color: #d9534f">color</span></p><p></p>');
+    const doc = window.blockEditor.state.doc;
+    let start = 0;
+    let end = 0;
+    doc.descendants((node, pos) => {
+      if (node.isText && node.text === 'color') { start = pos; end = pos + node.text.length; }
+    });
+    window.blockEditor.view.focus();
+    window.blockEditor.commands.setTextSelection({ from: start, to: end });
+  });
+  await expect(page.locator('.tiptap')).toBeFocused();
+  await page.keyboard.press('Control+c');
+  await page.locator('.tiptap > p').nth(1).click();
+  await page.keyboard.press('Control+v');
+  const secondParagraph = await page.evaluate(() => window.blockEditor.getJSON().content[1]);
+  expect(secondParagraph.content[0].marks).toEqual([{ type: 'textColor', attrs: { color: '#d9534f' } }]);
+
+  // Direct HTML paste edge cases.
+  const cases = [
+    { html: '<span style="color: rgb(217, 83, 79)">Rgb</span>', expected: [{ type: 'textColor', attrs: { color: '#d9534f' } }] },
+    { html: '<span style="background-color: #d9534f">BgOnly</span>', expected: undefined },
+    { html: '<span style="background-color: #111111; color: rgba(217, 83, 79, 1)">Mixed</span>', expected: [{ type: 'textColor', attrs: { color: '#d9534f' } }] },
+    { html: '<span style="font-family: \'Courier New\', monospace">Mono</span>', expected: [{ type: 'fontFamily', attrs: { font: 'Courier New' } }] },
+    { html: '<span style="font-family: \'Segoe UI\', system-ui, sans-serif">UiFallback</span>', expected: undefined },
+  ];
+  for (const entry of cases) {
+    const marks = await page.evaluate(html => {
+      window.blockEditor.commands.setContent('<p></p>');
+      window.blockEditor.commands.focus('start');
+      const data = new DataTransfer();
+      data.setData('text/html', html);
+      data.setData('text/plain', 'text');
+      window.blockEditor.view.dom.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+      return window.blockEditor.getJSON().content[0]?.content?.[0]?.marks;
+    }, entry.html);
+    expect(marks).toEqual(entry.expected);
+  }
+});

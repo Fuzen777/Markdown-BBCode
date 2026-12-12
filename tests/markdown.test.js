@@ -1087,3 +1087,27 @@ test('Nexus BBCode gives a heading one blank line for each blank line Visual sho
   assert.deepEqual(offsets.blockOffsets.at(-1), { startLine: 3, endLine: 4 });
   assert.equal(offsets.totalLines, 4);
 });
+
+test('Visual schema marks links, wikilinks, inline code, code blocks, and raw inline HTML with spellcheck="false"', () => {
+  const schema = getSchema(editorExtensions);
+
+  const externalLink = schema.marks.link.spec.toDOM(schema.marks.link.create({ href: 'https://example.com' }), true);
+  assert.equal(externalLink[1].spellcheck, 'false');
+
+  const localLink = schema.marks.link.spec.toDOM(schema.marks.link.create({ href: 'Sub/Guide.md' }), true);
+  assert.equal(localLink[1].spellcheck, 'false');
+  assert.equal(localLink[1]['data-local-link'], 'file');
+
+  const wikiLink = schema.marks.wikiLink.spec.toDOM(schema.marks.wikiLink.create({ target: 'Guide', hasAlias: false }), true);
+  assert.equal(wikiLink[1].spellcheck, 'false');
+
+  const inlineCode = schema.marks.code.spec.toDOM(schema.marks.code.create(), true);
+  assert.equal(inlineCode[1].spellcheck, 'false');
+
+  const rawHtml = schema.marks.rawInlineHtml.spec.toDOM(schema.marks.rawInlineHtml.create(), true);
+  assert.equal(rawHtml[1].spellcheck, 'false');
+
+  const codeBlock = schema.nodes.codeBlock.spec.toDOM(schema.nodes.codeBlock.create({ language: 'js' }));
+  assert.equal(codeBlock[1].spellcheck, 'false');
+  assert.equal(codeBlock[2][1].spellcheck, 'false');
+});

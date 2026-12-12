@@ -1,7 +1,7 @@
 // ==> Section 1 - Color Conversion And Preferences <==
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeHex, hexToRgb, rgbToHex, hexToHsl, hslToHex, colorPreferences } from '../src/colors.js';
+import { normalizeHex, hexToRgb, rgbToHex, hexToHsl, hslToHex, colorPreferences, parseCssColor } from '../src/colors.js';
 import { DocumentStore } from '../src/documents.js';
 import { backendFixture } from './backend.js';
 
@@ -24,6 +24,19 @@ test('RGB and HSL convert known colors and preserve exact RGB on round trips', (
 test('invalid or incomplete numeric color values are rejected', () => {
   for (const values of [[-1, 0, 0], [256, 0, 0], ['', 0, 0], [0.5, 0, 0], [NaN, 0, 0]]) assert.throws(() => rgbToHex(values));
   for (const values of [[361, 0, 50], [0, 101, 50], [0, 0, -1], ['', 0, 50]]) assert.throws(() => hslToHex(values));
+});
+
+test('parseCssColor accepts hex, rgb(), rgba(), and CSS4 slash alpha while rejecting invalid or zero-alpha colors', () => {
+  assert.equal(parseCssColor('#d9534f'), '#d9534f');
+  assert.equal(parseCssColor('#abc !important'), '#aabbcc');
+  assert.equal(parseCssColor('rgb(217, 83, 79)'), '#d9534f');
+  assert.equal(parseCssColor('rgba(217, 83, 79, 1)'), '#d9534f');
+  assert.equal(parseCssColor('rgb(217 83 79 / 0.8)'), '#d9534f');
+  assert.equal(parseCssColor('rgb(217 83 79 / 50%)'), '#d9534f');
+  assert.equal(parseCssColor('rgba(217, 83, 79, 0)'), null);
+  assert.equal(parseCssColor('rgb(256, 0, 0)'), null);
+  assert.equal(parseCssColor('transparent'), null);
+  assert.equal(parseCssColor(''), null);
 });
 
 test('color and mode survive session restoration independently of documents', async () => {

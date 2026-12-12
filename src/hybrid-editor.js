@@ -354,7 +354,6 @@ export class HybridEditor {
       if (
         event.key === 'Escape'
         && !this.dragState?.active
-        && !this.selectedIndices.size
         && !document.querySelector('dialog[open]')
         && !this.host.querySelector('.hybrid-action-menu, .hybrid-insert-menu, .hybrid-turn-menu')
         && document.activeElement instanceof Element
@@ -2455,6 +2454,9 @@ export class HybridEditor {
     this.selectedIndices = new Set([clamped]);
     this.selectionAnchor = clamped;
     this.selectionCursor = clamped;
+    if (document.activeElement instanceof HTMLElement && document.activeElement.closest('.hybrid-block-controls > button.block-handle')) {
+      document.activeElement.blur();
+    }
     if (this.code?.hasFocus) this.code.contentDOM.blur();
     this.syncSelectionUI();
     if (scroll) this.unitElement(this.units[clamped])?.scrollIntoView?.({ block: 'nearest' });
@@ -2469,6 +2471,9 @@ export class HybridEditor {
     for (let index = start; index <= end; index++) this.selectedIndices.add(index);
     this.selectionAnchor = start;
     this.selectionCursor = start;
+    if (document.activeElement instanceof HTMLElement && document.activeElement.closest('.hybrid-block-controls > button.block-handle')) {
+      document.activeElement.blur();
+    }
     if (this.code?.hasFocus) this.code.contentDOM.blur();
     this.syncSelectionUI();
     if (scroll) this.unitElement(this.units[start])?.scrollIntoView?.({ block: 'nearest' });

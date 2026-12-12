@@ -5,7 +5,7 @@
   "title": "Exclude links from spellcheck",
   "description": "FIX - Never spellcheck links. (Doable ? If not, blocked by the improved spellcheck point.)",
   "type": "improvement",
-  "status": "pending",
+  "status": "done",
   "priority": 5,
   "labels": [
     "quick-win",
@@ -22,10 +22,19 @@
       "body": "### Agent-Ready Spec\n\n- **Scope**: Disable WebView2 spellcheck (`spellcheck=\"false\"`) on **all links AND inline code, code blocks, and raw HTML tags** in Visual and Hybrid (Source `#markdown-source` already has `spellcheck=\"false\"`).\n- **Exact Targets**:\n  1. **Visual & Hybrid inactive preview** (`src/markdown.js`): add `spellcheck: 'false'` in `renderHTML` for `Link` (`<a>`, including local file/folder chips), `WikiLink` (`.wiki-link`), inline `code`, `codeBlock` (`<pre>`/`<code>`), and `RawInlineHtml`.\n  2. **Hybrid active CodeMirror** (`src/hybrid-live-preview.js:422-463, 678-697`): attach `{ spellcheck: 'false' }` attributes to `.hybrid-live-link`, `.hybrid-live-wiki-link`, link/wiki syntax `.hybrid-marker` spans (including raw `](url)` and `[[target|`), inline code spans, code-block lines, and raw inline HTML spans.\n- **Effort (`xs`)**: Small attribute updates in `src/markdown.js` and `src/hybrid-live-preview.js` plus unit/DOM tests.",
       "created_at": "2026-12-11T17:00:51Z",
       "updated_at": "2026-12-11T17:00:51Z"
+    },
+    {
+      "id": "d9cde76b-c3d7-458b-b81d-890060bb726d",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented MDBB-006 in `src/markdown.js` (added `spellcheck: 'false'` in `renderHTML` for `Link`, `WikiLink`, inline `code`, `codeBlock` `<pre>`/`<code>`, and `RawInlineHtml`) and `src/hybrid-live-preview.js` (added `spellcheck=\"false\"` on active CodeMirror links, wikilinks, link/wiki/code/underline markers, inline code, image URL parts, bare URLs, raw inline HTML tags, code block lines, and alignment wrappers). Verified with unit tests in `tests/markdown.test.js` (`npm test` 256/256) and Playwright tests in `tests/editor.spec.js` & `tests/hybrid.spec.js` (`npm run test:ui` 191/191).",
+      "created_at": "2026-12-12T01:15:19Z",
+      "updated_at": "2026-12-12T01:15:19Z"
     }
   ],
   "effort": "xs",
+  "changelog_entry": "Disabled browser spellcheck (`spellcheck=\"false\"`) across links, wikilinks, inline code, code blocks, and raw inline HTML in Visual and Hybrid.",
   "created_at": "2026-11-29T02:01:11Z",
-  "updated_at": "2026-12-11T17:00:51Z",
-  "closed_at": null
+  "updated_at": "2026-12-12T01:15:19Z",
+  "closed_at": "2026-12-12T01:15:19Z"
 }

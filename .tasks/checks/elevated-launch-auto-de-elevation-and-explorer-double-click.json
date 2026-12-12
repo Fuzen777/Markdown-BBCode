@@ -7,7 +7,16 @@
   "tasks": [
     "MDBB-041"
   ],
-  "runs": [],
+  "runs": [
+    {
+      "id": "5941951c-fd1e-490a-8b6b-8b5d7a884fa2",
+      "result": "passed",
+      "evidence": "Validated when marking the task Done.",
+      "author": "Fuzen",
+      "author_type": "human",
+      "ran_at": "2026-12-12T00:33:25Z"
+    }
+  ],
   "created_at": "2026-12-12T00:08:34Z",
-  "updated_at": "2026-12-12T00:08:34Z"
+  "updated_at": "2026-12-12T00:33:25Z"
 }

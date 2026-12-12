@@ -15,6 +15,20 @@ export function normalizeFontName(raw) {
   return fontsByKey.get(clean) || null;
 }
 
+const GENERIC_FONTS = new Set(['sans-serif', 'serif']);
+
+// Picks the first Nexus font from a CSS font-family stack without matching trailing generic fallbacks on UI stacks.
+export function normalizeFontStack(raw) {
+  const parts = String(raw ?? '').split(',').map(part => part.trim()).filter(Boolean);
+  if (!parts.length) return null;
+  if (parts.length === 1) return normalizeFontName(parts[0]);
+  for (const part of parts) {
+    const font = normalizeFontName(part);
+    if (font && !GENERIC_FONTS.has(font.toLowerCase())) return font;
+  }
+  return null;
+}
+
 // The opening tag of a font span; group 2 is the raw font name, still to be checked with normalizeFontName.
 export const FONT_SPAN_OPENING = /^<span\s+style=(['"])\s*font-family:\s*([^'";<>]+?)\s*;?\s*\1\s*>/i;
 

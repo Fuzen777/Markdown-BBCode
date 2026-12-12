@@ -18,6 +18,24 @@ function channel(value, maximum, label, integer = false) {
 export function rgbToHex(values) {
   return '#' + values.map((value, index) => channel(value, 255, ['Red', 'Green', 'Blue'][index], true).toString(16).padStart(2, '0')).join('');
 }
+export function parseCssColor(value) {
+  const clean = String(value ?? '').trim().replace(/\s*!important\s*$/i, '').trim().toLowerCase();
+  if (!clean) return null;
+  if (clean.startsWith('#')) {
+    try { return normalizeHex(clean); } catch { return null; }
+  }
+  const match = clean.match(/^rgba?\(\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})(?:\s*[,/]\s*([0-9.]+%?))?\s*\)$/);
+  if (!match) return null;
+  if (match[4] !== undefined) {
+    const rawAlpha = match[4].endsWith('%') ? Number(match[4].slice(0, -1)) / 100 : Number(match[4]);
+    if (!Number.isFinite(rawAlpha) || rawAlpha <= 0) return null;
+  }
+  try {
+    return rgbToHex([Number(match[1]), Number(match[2]), Number(match[3])]);
+  } catch {
+    return null;
+  }
+}
 export function hexToRgb(value) {
   const hex = normalizeHex(value);
   return [1, 3, 5].map(offset => parseInt(hex.slice(offset, offset + 2), 16));

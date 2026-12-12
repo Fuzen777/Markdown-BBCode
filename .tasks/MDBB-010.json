@@ -5,7 +5,7 @@
   "title": "Prevent Turn Into from deleting blocks during nested list conversion",
   "description": "BUG - Using Turn Into with a bullet list with sub elements and trying to turn into a different type of list (check, number) deletes the whole blocks, alongside some that weren’t even selected. See example below.\n  ```\n  # Header\n  \n  - Bullet 1\n    - Bullet 2\n  - Bullet 3\n  \n  Paragraph 1\n  \n  ## Header 2\n  \n  Paragraph 2\n  \n  Turn Into with bullet 1 and 2 selected will not only delete them but also everything until the next non-list element, which in this case would be Paragraph 1.\n  ```",
   "type": "bug",
-  "status": "pending",
+  "status": "done",
   "priority": 5,
   "labels": [
     "quick-win",
@@ -22,10 +22,19 @@
       "body": "### Agent-Ready Spec\n\n- **Primary Root Cause** (`src/block-controls.js:1728`): Inside `convertSelectedUnits()`, `flushKept()` runs `pieces.push(list.copy(keptBuffer))` where `keptBuffer` is a plain JS `Array`, not a ProseMirror `Fragment`. `Node.prototype.copy(array)` creates a corrupt node (`nodeSize: NaN`), causing `tr.replaceWith(op.from, op.to, pieces)` (`line 1751`) to drop the entire list (including unselected trailing items). Fix with `list.type.create(list.attrs, keptBuffer)` (or `list.copy(Fragment.from(keptBuffer))`).\n- **Confirmed Secondary Requirements**:\n  1. Nested sub-lists inside a converted parent list item keep their own list type unless also targeted (matching `DESIGN.md` Visual List Conversion).\n  2. Also fix text-selection `formatListItem()` (`src/visual-list-items.js:17-69, 255`) where selecting text across a parent item and its nested child causes `selectedSiblingItems()` to return `null` and fall back to `commands.toggleList()`, over-converting unselected outer siblings.\n- **Effort (`s`)**: Exact ProseMirror fix in `src/block-controls.js` and `src/visual-list-items.js` + regression tests using the ticket's exact nested-list reproduction.",
       "created_at": "2026-12-11T17:04:54Z",
       "updated_at": "2026-12-11T17:04:54Z"
+    },
+    {
+      "id": "39af6e34-a272-4a84-aa51-e5af3c39d477",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented MDBB-010 in `src/block-controls.js` (`convertSelectedUnits` using `liveList.type.create(...)` instead of passing a raw array to `list.copy(...)`, plus live `tr.doc` position mapping for multi-level selections) and `src/visual-list-items.js` (`selectedSiblingItems` falling back to the outer parent `listItem`/`taskItem` on parent-to-nested-child text selections instead of falling through to `commands.toggleList()`, and guarding `!toggle && multi.allSameType(target)`). Verified with block-selection, text-selection `Ctrl+/`, and non-contiguous `Ctrl+Click` nested list Playwright tests in `tests/block-controls.spec.js` (`npm run test:ui` 191/191).",
+      "created_at": "2026-12-12T01:15:19Z",
+      "updated_at": "2026-12-12T01:15:19Z"
     }
   ],
   "effort": "s",
+  "changelog_entry": "Fixed `Turn Into` on nested list items deleting the list and following blocks.",
   "created_at": "2026-11-29T02:01:16Z",
-  "updated_at": "2026-12-11T17:04:54Z",
-  "closed_at": null
+  "updated_at": "2026-12-12T01:15:19Z",
+  "closed_at": "2026-12-12T01:15:19Z"
 }

@@ -5,7 +5,7 @@
   "title": "Preserve text color when copying and pasting",
   "description": "BUG - Copy-pasting text that has a <span style=\"color: #d9534f\">color</span> causes it to lose its color. This probably hides a whole class of bugs related to HTML.",
   "type": "bug",
-  "status": "pending",
+  "status": "done",
   "priority": 5,
   "labels": [
     "quick-win",
@@ -22,10 +22,19 @@
       "body": "### Agent-Ready Spec\n\n- **Root Cause** (`src/markdown.js:245-248`): `TextColor.parseHTML` only matches `#[\\da-f]{3,6}`, so copying colored text from Visual/Hybrid/browser — where Chromium puts CSS `color: rgb(r, g, b)` / `rgba(...)` in clipboard HTML — drops the color mark on paste. Also lacks a property boundary `(?:^|;)\\s*`, allowing `background-color: #...` to false-match `color:`.\n- **Fix**:\n  - Update `TextColor.parseHTML` to match `(?:^|;)\\s*color\\s*:` and accept `#hex`, `rgb(...)`, and `rgba(...)` (converting via `rgbToHex` in `src/colors.js`).\n  - Also harden `FontFamily.parseHTML` (`src/markdown.js:269-272`) to handle multi-font fallback stacks (picking the first matching Nexus font). All other `parseHTML` rules were audited and do not share this bug.\n- **Effort (`xs`)**: Targeted parser fix in `src/markdown.js` + copy-paste unit and Playwright tests.",
       "created_at": "2026-12-11T17:06:56Z",
       "updated_at": "2026-12-11T17:06:56Z"
+    },
+    {
+      "id": "12462d59-2122-4961-a06d-7137789aa998",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented MDBB-016 across `src/colors.js` (`parseCssColor` supporting `#hex`, `rgb()`, `rgba()`, CSS4 slash alpha, `!important`, and rejecting zero-alpha/invalid colors), `src/fonts.js` (`normalizeFontStack` picking the first specific Nexus font without matching trailing generic UI fallbacks), and `src/markdown.js` (`TextColor.parseHTML` and `FontFamily.parseHTML` with `(?:^|;)\\s*` property boundaries so `background-color` no longer false-matches). Verified with `tests/colors.test.js`, `tests/fonts.test.js` (`npm test` 256/256), and clipboard copy-paste + HTML paste Playwright tests in `tests/block-controls.spec.js` (`npm run test:ui` 191/191).",
+      "created_at": "2026-12-12T01:15:19Z",
+      "updated_at": "2026-12-12T01:15:19Z"
     }
   ],
   "effort": "xs",
+  "changelog_entry": "Fixed copy-pasted text losing `rgb()`/`rgba()` colors and hardened `font-family` stack parsing against UI fallback fonts.",
   "created_at": "2026-11-29T02:01:25Z",
-  "updated_at": "2026-12-11T17:06:56Z",
-  "closed_at": null
+  "updated_at": "2026-12-12T01:15:19Z",
+  "closed_at": "2026-12-12T01:15:19Z"
 }

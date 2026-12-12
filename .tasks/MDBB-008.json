@@ -5,7 +5,7 @@
   "title": "Fix excess spacing before nested bullets in Visual mode",
   "description": "BUG - Idented bullet point blocks move further down than non-idented ones in Visual mode, causing excessing space between these and their parent bullet block.",
   "type": "bug",
-  "status": "pending",
+  "status": "done",
   "priority": 5,
   "labels": [
     "quick-win",
@@ -22,10 +22,19 @@
       "body": "### Agent-Ready Spec\n\n- **Root Cause** (`src/style.css:213, 495-497, 504-514`): `.tiptap p { margin: 0 0 1em; }` is only cleared by `li > p:last-child` and `li > div > p:last-child`. When a list item contains a nested `<ul>`/`<ol>` (`<li><p>Parent</p><ul>…</ul></li>`), `<p>` is not `:last-child` and keeps a `1em` bottom margin (~3× the `0.35em` sibling gap; task items also add `margin-top: 0.35em` on nested lists).\n- **Fix**: Clear/align the bottom margin on `<p>` directly preceding a nested list (`li > p:has(+ :is(ul, ol))` and `li[data-type=taskItem] > div > p:has(+ :is(ul, ol))`) so parent-to-child spacing matches the `0.35em` item gap while preserving `1em` spacing between multiple paragraphs inside a loose list item.\n- **Effort (`xs`)**: Targeted CSS rule in `src/style.css` + Playwright spacing regression check.",
       "created_at": "2026-12-11T17:04:54Z",
       "updated_at": "2026-12-11T17:04:54Z"
+    },
+    {
+      "id": "f3e17fb0-2ba5-432d-9e43-c892a28a3987",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented MDBB-008 in `src/style.css` by adding `:has(+ :is(ul, ol))` margin-bottom `0.35em` rules on `li > p` and `li[data-type=taskItem] > div > p` so parent-to-nested-list spacing matches sibling item gaps while preserving `1em` spacing between multiple paragraphs inside loose list items. Verified with Playwright bounding-box regression tests in `tests/block-controls.spec.js` (`npm run test:ui` 191/191).",
+      "created_at": "2026-12-12T01:15:19Z",
+      "updated_at": "2026-12-12T01:15:19Z"
     }
   ],
   "effort": "xs",
+  "changelog_entry": "Fixed excess vertical spacing before nested bullet and ordered lists inside Visual list and task items.",
   "created_at": "2026-11-29T02:01:13Z",
-  "updated_at": "2026-12-11T17:04:54Z",
-  "closed_at": null
+  "updated_at": "2026-12-12T01:15:19Z",
+  "closed_at": "2026-12-12T01:15:19Z"
 }

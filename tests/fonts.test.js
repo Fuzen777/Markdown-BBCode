@@ -1,7 +1,7 @@
 // ==> Section 1 - Nexus Font Tests <==
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { NEXUS_FONTS, normalizeFontName } from '../src/fonts.js';
+import { NEXUS_FONTS, normalizeFontName, normalizeFontStack } from '../src/fonts.js';
 import { parseMarkdown, serializeMarkdown, markdownToBBCode, markdownToBBCodeWithWarnings } from '../src/markdown.js';
 import { importBBCode } from '../src/bbcode-import.js';
 import { formatMarkdownSelection, inspectMarkdownFormatting } from '../src/source-formatting.js';
@@ -17,6 +17,15 @@ test('normalizeFontName accepts only the Nexus fonts, in any casing or quoting',
   assert.equal(normalizeFontName('Papyrus'), null);
   assert.equal(normalizeFontName(''), null);
   assert.equal(normalizeFontName(undefined), null);
+});
+
+test('normalizeFontStack picks the first specific Nexus font and ignores trailing generic UI fallbacks', () => {
+  assert.equal(normalizeFontStack('Sans-serif'), 'Sans-serif');
+  assert.equal(normalizeFontStack('Serif'), 'Serif');
+  assert.equal(normalizeFontStack("'Courier New', Consolas, monospace"), 'Courier New');
+  assert.equal(normalizeFontStack("UnknownFont, 'Georgia', serif"), 'Georgia');
+  assert.equal(normalizeFontStack("'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif"), null);
+  assert.equal(normalizeFontStack(''), null);
 });
 
 test('font spans round-trip as a mark and export to Nexus [font]', () => {

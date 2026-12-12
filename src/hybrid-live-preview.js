@@ -379,9 +379,17 @@ const inlineRules = [
   { regex: /(?<!\*)\*(?!\*)([^*\n]+?)(?<!\*)\*(?!\*)/g, openLen: 1, closeLen: 1, cls: 'hybrid-live-italic' },
 ];
 
+const NO_SPELLCHECK = { spellcheck: 'false' };
+
+function overlapsSpanList(spans, from, to) {
+  return spans.some(([s, e]) => from < e && to > s);
+}
+
 function collectInlineDecorations(lineText, lineFrom, isActive, addMark, addReplace, lineLigatures = null, prefixOffset = 0) {
   const hiddenSpans = [];
-  const canHide = (from, to) => from < to && !hiddenSpans.some(([s, e]) => from < e && to > s);
+  const handledHtmlSpans = [];
+  const linkSpans = [];
+  const canHide = (from, to) => from < to && !overlapsSpanList(hiddenSpans, from, to);
   const reserveHidden = (from, to, widget = null) => {
     if (!canHide(from, to)) return false;
     hiddenSpans.push([from, to]);
@@ -393,7 +401,7 @@ function collectInlineDecorations(lineText, lineFrom, isActive, addMark, addRepl
   for (const match of lineText.matchAll(/(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)/g)) {
     codeSpans.push([lineFrom + match.index, lineFrom + match.index + match[0].length]);
   }
-  const inCodeSpan = (from, to) => codeSpans.some(([s, e]) => from < e && to > s);
+  const inCodeSpan = (from, to) => overlapsSpanList(codeSpans, from, to);
 
   const styledSpans = [
     ...[...lineText.matchAll(/<span\s+style=(['"])\s*color:\s*(#[\da-f]{3}(?:[\da-f]{3})?|[a-z]+)\s*;?\s*\1\s*>([\s\S]*?)<\/span>/gi)]
@@ -407,9 +415,10 @@ function collectInlineDecorations(lineText, lineFrom, isActive, addMark, addRepl
     const openEnd = lineFrom + match.index + match[0].indexOf('>') + 1;
     const closeStart = lineFrom + match.index + match[0].length - 7;
     const end = lineFrom + match.index + match[0].length;
+    handledHtmlSpans.push([start, openEnd], [closeStart, end]);
     if (isActive) {
-      addMark(start, openEnd, 'hybrid-marker');
-      addMark(closeStart, end, 'hybrid-marker');
+      addMark(start, openEnd, 'hybrid-marker', NO_SPELLCHECK);
+      addMark(closeStart, end, 'hybrid-marker', NO_SPELLCHECK);
     } else {
       reserveHidden(start, openEnd);
       reserveHidden(closeStart, end);
@@ -429,14 +438,14 @@ function collectInlineDecorations(lineText, lineFrom, isActive, addMark, addRepl
     const labelStart = alias !== undefined ? start + 2 + target.length + 1 : start + 2;
     const labelEnd = end - 2;
     if (isActive) {
-      addMark(start, labelStart, 'hybrid-marker');
-      addMark(labelEnd, end, 'hybrid-marker');
+      addMark(start, labelStart, 'hybrid-marker', NO_SPELLCHECK);
+      addMark(labelEnd, end, 'hybrid-marker', NO_SPELLCHECK);
     } else {
       reserveHidden(start, labelStart);
       reserveHidden(labelEnd, end);
     }
     if (labelStart < labelEnd) {
-      addMark(labelStart, labelEnd, 'hybrid-live-wiki-link', { 'data-wiki-target': target, 'data-local-link': wikiLinkKind(target), title: target });
+      addMark(labelStart, labelEnd, 'hybrid-live-wiki-link', { 'data-wiki-target': target, 'data-local-link': wikiLinkKind(target), spellcheck: 'false', title: target });
     }
   }
 
@@ -445,9 +454,11 @@ function collectInlineDecorations(lineText, lineFrom, isActive, addMark, addRepl
     const labelStart = start + 1;
     const labelEnd = labelStart + match[1].length;
     const end = start + match[0].length;
+    if (inCodeSpan(start, end)) continue;
+    linkSpans.push([start, end]);
     if (isActive) {
-      addMark(start, labelStart, 'hybrid-marker');
-      addMark(labelEnd, end, 'hybrid-marker');
+      addMark(start, labelStart, 'hybrid-marker', NO_SPELLCHECK);
+      addMark(labelEnd, end, 'hybrid-marker', NO_SPELLCHECK);
     } else {
       reserveHidden(start, labelStart);
       reserveHidden(labelEnd, end);
@@ -457,8 +468,20 @@ function collectInlineDecorations(lineText, lineFrom, isActive, addMark, addRepl
       addMark(labelStart, labelEnd, 'hybrid-live-link', {
         'data-href': match[2],
         ...(localKind ? { 'data-local-link': localKind } : {}),
+        spellcheck: 'false',
         title: `Ctrl+Click to open ${match[2]}`,
       });
+    }
+  }
+
+  for (const match of lineText.matchAll(/!\[([^\]]*)\]\(([^)\s]+)\)/g)) {
+    const start = lineFrom + match.index;
+    const end = start + match[0].length;
+    if (inCodeSpan(start, end)) continue;
+    linkSpans.push([start, end]);
+    const urlPartStart = start + 2 + match[1].length;
+    if (urlPartStart < end && !overlapsSpanList(hiddenSpans, urlPartStart, end)) {
+      addMark(urlPartStart, end, null, NO_SPELLCHECK);
     }
   }
 
@@ -473,16 +496,35 @@ function collectInlineDecorations(lineText, lineFrom, isActive, addMark, addRepl
       const innerEnd = start + match[0].length - markerCloseLen;
       const end = start + match[0].length;
       if (innerStart >= innerEnd || (!rule.dynamicFence && inCodeSpan(start, end))) continue;
+      const isCode = rule.cls === 'hybrid-live-code';
+      if (rule.cls === 'hybrid-live-underline') {
+        handledHtmlSpans.push([start, innerStart], [innerEnd, end]);
+      }
+      const markerAttrs = (isCode || rule.cls === 'hybrid-live-underline') ? NO_SPELLCHECK : undefined;
       if (isActive) {
-        addMark(start, innerStart, 'hybrid-marker');
-        addMark(innerEnd, end, 'hybrid-marker');
+        addMark(start, innerStart, 'hybrid-marker', markerAttrs);
+        addMark(innerEnd, end, 'hybrid-marker', markerAttrs);
       } else {
         if (!canHide(start, innerStart) || !canHide(innerEnd, end)) continue;
         reserveHidden(start, innerStart);
         reserveHidden(innerEnd, end);
       }
-      addMark(innerStart, innerEnd, rule.cls);
+      addMark(innerStart, innerEnd, rule.cls, isCode ? NO_SPELLCHECK : undefined);
     }
+  }
+
+  for (const match of lineText.matchAll(/<!--[\s\S]*?-->|<\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s+[^<>]*)?\/?>/g)) {
+    const start = lineFrom + match.index;
+    const end = start + match[0].length;
+    if (inCodeSpan(start, end) || overlapsSpanList(hiddenSpans, start, end) || overlapsSpanList(handledHtmlSpans, start, end)) continue;
+    addMark(start, end, null, NO_SPELLCHECK);
+  }
+
+  for (const match of lineText.matchAll(/(?:<)?(?:https?:\/\/|mailto:)[^\s<>()[\]]+(?:>)?/gi)) {
+    const start = lineFrom + match.index;
+    const end = start + match[0].length;
+    if (inCodeSpan(start, end) || overlapsSpanList(hiddenSpans, start, end) || overlapsSpanList(linkSpans, start, end)) continue;
+    addMark(start, end, null, NO_SPELLCHECK);
   }
 
   if (lineLigatures?.length) {
@@ -681,17 +723,17 @@ function buildLiveDecorations(view, isReadOnly, getLigaturesMode = () => 'aesthe
         inCode = true;
         fenceChar = openFence.char;
         fenceLength = openFence.length;
-        addLine(line.from, 'hybrid-line-code');
-        addMark(line.from, line.from + clean.length, isActive ? 'hybrid-marker' : 'hybrid-live-fence');
+        addLine(line.from, 'hybrid-line-code', NO_SPELLCHECK);
+        addMark(line.from, line.from + clean.length, isActive ? 'hybrid-marker' : 'hybrid-live-fence', NO_SPELLCHECK);
         continue;
       }
     } else {
-      addLine(line.from, 'hybrid-line-code');
+      addLine(line.from, 'hybrid-line-code', NO_SPELLCHECK);
       if (isClosingFence(clean, fenceChar, fenceLength)) {
         inCode = false;
         fenceChar = '';
         fenceLength = 0;
-        addMark(line.from, line.from + clean.length, isActive ? 'hybrid-marker' : 'hybrid-live-fence');
+        addMark(line.from, line.from + clean.length, isActive ? 'hybrid-marker' : 'hybrid-live-fence', NO_SPELLCHECK);
       }
       continue;
     }
@@ -774,7 +816,7 @@ function buildLiveDecorations(view, isReadOnly, getLigaturesMode = () => 'aesthe
     }
 
     if (trimmed === '||' || /^<div\b/i.test(trimmed) || /^<\/div\s*>$/i.test(trimmed)) {
-      addMark(line.from, line.from + clean.length, isActive ? 'hybrid-marker' : 'hybrid-live-fence');
+      addMark(line.from, line.from + clean.length, isActive ? 'hybrid-marker' : 'hybrid-live-fence', trimmed === '||' ? undefined : NO_SPELLCHECK);
       continue;
     }
 

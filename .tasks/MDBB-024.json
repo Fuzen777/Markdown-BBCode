@@ -5,7 +5,7 @@
   "title": "Keep the block selected after clicking its drag handle and pressing Esc",
   "description": "FIX - Click the drag handle then Esc should leave the user in block selection mode, with the block just interacted with selected.",
   "type": "improvement",
-  "status": "pending",
+  "status": "done",
   "priority": 5,
   "labels": [
     "quick-win",
@@ -30,10 +30,19 @@
       "body": "### Agent-Ready Spec\n\n- **Root Cause**: Both Visual (`src/block-controls.js:1382`) and Hybrid (`src/hybrid-editor.js:356`) gate handle-click + `Esc` on `&& !this.selectedIndices.size`, so clicking block B's drag handle while block A is already selected and pressing `Esc` does not switch selection to block B.\n- **Fix**:\n  - Remove the `!this.selectedIndices.size` guard so handle-click + `Esc` always enters block-selection mode on the clicked handle's block.\n  - **Hybrid watch-out**: blur `.block-handle` inside `selectBlockUnitRange()` (`src/hybrid-editor.js:2441-2453`) (or check if that block is already the sole selected block) so a second `Esc` still exits block-selection mode cleanly.\n  - Ensure `openMenu` (`src/block-controls.js:1125`) targets the clicked block cleanly when opened from a handle outside an existing selection.\n- **Effort (`xs`)**: Small logic fix in `src/block-controls.js` and `src/hybrid-editor.js` + Playwright regression tests in both modes.",
       "created_at": "2026-12-11T17:06:56Z",
       "updated_at": "2026-12-11T17:06:56Z"
+    },
+    {
+      "id": "75ac0493-1518-40c1-9320-26b9ea47cc0a",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented MDBB-024 in `src/block-controls.js` (`isUnitSelected`, clearing unrelated prior selection when opening a handle menu on an unselected block, and removing the `!this.selectedIndices.size` guard on handle-menu `Esc`) and `src/hybrid-editor.js` (removing `!this.selectedIndices.size` from handle `Esc` handling and blurring `.block-handle` in `selectBlock`/`selectBlockUnitRange` so a second `Esc` exits cleanly). Verified with Visual and Hybrid Playwright regression tests in `tests/block-controls.spec.js` and `tests/hybrid.spec.js` (`npm run test:ui` 191/191).",
+      "created_at": "2026-12-12T01:15:19Z",
+      "updated_at": "2026-12-12T01:15:19Z"
     }
   ],
   "effort": "xs",
+  "changelog_entry": "Fixed clicking a block's drag handle and pressing `Esc` failing to switch selection when another block was already selected.",
   "created_at": "2026-11-29T02:01:35Z",
-  "updated_at": "2026-12-11T17:06:56Z",
-  "closed_at": null
+  "updated_at": "2026-12-12T01:15:19Z",
+  "closed_at": "2026-12-12T01:15:19Z"
 }

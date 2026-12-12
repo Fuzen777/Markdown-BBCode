@@ -5,7 +5,7 @@
   "title": "RMB on a folder in the navigator => Create new folder (as child of the selected folder)",
   "description": "",
   "type": "feature",
-  "status": "review",
+  "status": "done",
   "priority": 5,
   "labels": [],
   "order": 21000.0,
@@ -25,6 +25,6 @@
   "review_since": "2026-12-07T00:45:11Z",
   "changelog_entry": "Right-click a folder for New Folder Here, or a file for New Folder In Folder, to create a folder from the Folder Browser.",
   "created_at": "2026-12-07T00:25:36Z",
-  "updated_at": "2026-12-07T00:45:11Z",
-  "closed_at": null
+  "updated_at": "2026-12-12T00:33:58Z",
+  "closed_at": "2026-12-12T00:33:58Z"
 }

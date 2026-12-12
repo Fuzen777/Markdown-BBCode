@@ -1103,9 +1103,26 @@ export class BlockControls {
   }
 
   // ==> Section 3 - Menus And Keyboard Interaction <==
+  isUnitSelected(index) {
+    if (!this.selectedIndices.size) return false;
+    const unit = this.units[index];
+    if (!unit) return false;
+    if (this.selectedIndices.has(index)) return true;
+    const movable = this.movableUnit(unit);
+    const movableIndex = movable === unit ? index : this.units.indexOf(movable);
+    if (movableIndex >= 0 && this.selectedIndices.has(movableIndex)) return true;
+    return this.selectedTopUnits().some(entry => (
+      unit.position >= entry.unit.position
+      && unit.position < entry.unit.position + entry.unit.node.nodeSize
+    ));
+  }
+
   openMenu(slash, insert = false, query = '', { fromHandle = false } = {}) {
     if (!this.editor.isEditable) return;
     this.closeCalloutSubmenu();
+    if (fromHandle && !slash && !insert && this.selectedIndices.size > 0 && !this.isUnitSelected(this.activeIndex)) {
+      this.clearMultiSelection();
+    }
     this.menuMode = slash ? 'slash' : insert ? 'insert' : 'actions';
     this.menuSlash = Boolean(slash);
     this.menuInsert = Boolean(insert);
@@ -1394,7 +1411,7 @@ export class BlockControls {
         this.closeCalloutSubmenu();
         return;
       }
-      const selectFromHandle = this.menuOpenedFromHandle && !this.selectedIndices.size;
+      const selectFromHandle = this.menuOpenedFromHandle;
       const targetIndex = this.activeIndex;
       this.slashDismissed = this.menuMode === 'slash' ? this.currentSlashText() : null;
       this.closeMenu();
@@ -1734,13 +1751,23 @@ export class BlockControls {
         }
         continue;
       }
-      const { list, indices } = op.group;
-      if (listTypes.has(type) && list.type.name === type && indices.size >= list.childCount) continue;
+      const liveFrom = tr.mapping.slice(startStepIndex).map(op.from, -1);
+      const liveList = tr.doc.nodeAt(liveFrom);
+      if (!liveList || !listTypes.has(liveList.type.name)) continue;
+      const liveTo = liveFrom + liveList.nodeSize;
+      const { indices } = op.group;
+      if (listTypes.has(type) && liveList.type.name === type && indices.size >= liveList.childCount) continue;
       const pieces = [];
       let keptBuffer = [];
       let convertedListBuffer = [];
       const flushKept = () => {
-        if (keptBuffer.length) { pieces.push(list.copy(keptBuffer)); keptBuffer = []; }
+        if (keptBuffer.length) {
+          const attrs = liveList.type.name === 'orderedList' && pieces.length > 0
+            ? { ...liveList.attrs, start: 1 }
+            : liveList.attrs;
+          pieces.push(liveList.type.create(attrs, keptBuffer));
+          keptBuffer = [];
+        }
       };
       const flushConvertedList = () => {
         if (convertedListBuffer.length) {
@@ -1749,7 +1776,7 @@ export class BlockControls {
           convertedListBuffer = [];
         }
       };
-      list.forEach((item, _offset, idx) => {
+      liveList.forEach((item, _offset, idx) => {
         if (!indices.has(idx)) {
           flushConvertedList();
           keptBuffer.push(item);
@@ -1763,7 +1790,7 @@ export class BlockControls {
       });
       flushKept();
       flushConvertedList();
-      tr.replaceWith(op.from, op.to, pieces);
+      tr.replaceWith(liveFrom, liveTo, pieces);
     }
 
     let mappedStart = tr.mapping.slice(startStepIndex).map(overallFrom, -1);

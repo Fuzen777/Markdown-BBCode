@@ -496,6 +496,7 @@ button.table-col-handle.icon-button { width: 22px; height: 14px; padding: 0; cur
 .tiptap ul:not([data-type=taskList]) > li, .tiptap ol > li { display: list-item; margin-bottom: 0.35em; }
 .tiptap ul:not([data-type=taskList]) > li:last-child, .tiptap ol > li:last-child { margin-bottom: 0; }
 .tiptap ul:not([data-type=taskList]) > li > p:last-child, .tiptap ol > li > p:last-child { margin-bottom: 0; }
+.tiptap ul:not([data-type=taskList]) > li > p:has(+ :is(ul, ol)), .tiptap ol > li > p:has(+ :is(ul, ol)) { margin-bottom: 0.35em; }
 .tiptap table { width: 100%; border-collapse: collapse; table-layout: fixed; margin: 14px 0; }
 .tiptap td, .tiptap th { border: 1px solid var(--border); padding: 7px 10px; position: relative; min-width: 60px; vertical-align: top; }
 .tiptap th { background: var(--control); font-weight: 600; }
@@ -513,6 +514,7 @@ button.table-col-handle.icon-button { width: 22px; height: 14px; padding: 0; cur
 .tiptap ul[data-type=taskList] > li > label, .tiptap li[data-type=taskItem] > label { flex: 0 0 auto; display: flex; align-items: center; height: 1lh; position: relative; user-select: none; }
 .tiptap ul[data-type=taskList] > li > label input, .tiptap li[data-type=taskItem] > label input { margin: 0; }
 .tiptap ul[data-type=taskList] > li > div > p:last-child, .tiptap li[data-type=taskItem] > div > p:last-child { margin-bottom: 0; }
+.tiptap ul[data-type=taskList] > li > div > p:has(+ :is(ul, ol)), .tiptap li[data-type=taskItem] > div > p:has(+ :is(ul, ol)) { margin-bottom: 0.35em; }
 .tiptap [data-callout], .tiptap [data-type=callout], .callout { border-left: 4px solid var(--accent); background: var(--control); padding: 12px 16px; margin: 12px 0; border-radius: 6px; }
 .tiptap summary { cursor: pointer; font-weight: 600; }
 .callout-title { font-weight: 600; margin-bottom: 6px; }

@@ -36,36 +36,58 @@ function selectedSiblingItems(transaction) {
       allSameType: name => shared.type.name === name,
     };
   }
-  if (sharedDepth >= $from.depth || sharedDepth >= $to.depth) return null;
-  const startChild = Math.min($from.index(sharedDepth), $to.index(sharedDepth));
-  const endChild = Math.max($from.index(sharedDepth), $to.index(sharedDepth));
-  if (startChild >= endChild) return null;
-  const lists = [];
-  let offset = sharedDepth === 0 ? 0 : sharedPos + 1;
-  for (let i = 0; i <= endChild; i++) {
-    const child = shared.child(i);
-    if (i >= startChild) {
-      if (!LIST_TYPES.has(child.type.name)) return null;
-      const startPos = Math.max(transaction.selection.from, offset + 1);
-      const endPos = Math.min(transaction.selection.to, offset + child.nodeSize - 1);
-      let itemOffset = offset + 1;
-      let firstIdx = child.childCount;
-      let lastIdx = -1;
-      for (let j = 0; j < child.childCount; j++) {
-        const item = child.child(j);
-        const itemEnd = itemOffset + item.nodeSize;
-        if (itemEnd > startPos && itemOffset < endPos) {
-          firstIdx = Math.min(firstIdx, j);
-          lastIdx = Math.max(lastIdx, j);
+  if (sharedDepth < $from.depth && sharedDepth < $to.depth) {
+    const startChild = Math.min($from.index(sharedDepth), $to.index(sharedDepth));
+    const endChild = Math.max($from.index(sharedDepth), $to.index(sharedDepth));
+    if (startChild < endChild) {
+      const lists = [];
+      let offset = sharedDepth === 0 ? 0 : sharedPos + 1;
+      let validSiblingLists = true;
+      for (let i = 0; i <= endChild; i++) {
+        const child = shared.child(i);
+        if (i >= startChild) {
+          if (!LIST_TYPES.has(child.type.name)) {
+            validSiblingLists = false;
+            break;
+          }
+          const startPos = Math.max(transaction.selection.from, offset + 1);
+          const endPos = Math.min(transaction.selection.to, offset + child.nodeSize - 1);
+          let itemOffset = offset + 1;
+          let firstIdx = child.childCount;
+          let lastIdx = -1;
+          for (let j = 0; j < child.childCount; j++) {
+            const item = child.child(j);
+            const itemEnd = itemOffset + item.nodeSize;
+            if (itemEnd > startPos && itemOffset < endPos) {
+              firstIdx = Math.min(firstIdx, j);
+              lastIdx = Math.max(lastIdx, j);
+            }
+            itemOffset = itemEnd;
+          }
+          if (firstIdx > lastIdx) {
+            validSiblingLists = false;
+            break;
+          }
+          lists.push({ list: child, listPos: offset, startIndex: firstIdx, endIndex: lastIdx });
         }
-        itemOffset = itemEnd;
+        offset += child.nodeSize;
       }
-      if (firstIdx > lastIdx) return null;
-      lists.push({ list: child, listPos: offset, startIndex: firstIdx, endIndex: lastIdx });
+      if (validSiblingLists && lists.length) {
+        return { lists, allSameType: name => lists.every(entry => entry.list.type.name === name) };
+      }
     }
-    offset += child.nodeSize;
   }
-  return lists.length ? { lists, allSameType: name => lists.every(entry => entry.list.type.name === name) } : null;
+  if (['listItem', 'taskItem'].includes(shared.type.name) && sharedDepth >= 1) {
+    const parentList = $from.node(sharedDepth - 1);
+    if (LIST_TYPES.has(parentList.type.name)) {
+      const itemIndex = $from.index(sharedDepth - 1);
+      return {
+        lists: [{ list: parentList, listPos: $from.before(sharedDepth - 1), startIndex: itemIndex, endIndex: itemIndex }],
+        allSameType: name => parentList.type.name === name,
+      };
+    }
+  }
+  return null;
 }
 
 function listSliceOffsets(list, startIndex, endIndex) {
@@ -254,6 +276,7 @@ export const VisualListItems = Extension.create({
         const multi = selectedSiblingItems(tr);
         if (!multi) return commands.toggleList(target, itemType);
         if (toggle && multi.allSameType(target)) return commands.liftListItem(itemType);
+        if (!toggle && multi.allSameType(target)) return true;
         if (dispatch) convertSiblingItems(tr, multi, target);
         return true;
       },
