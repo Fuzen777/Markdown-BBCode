@@ -184,6 +184,65 @@ export function togglePinnedFolder(list, dirPath) {
   return [...(Array.isArray(list) ? list : []), clean];
 }
 
+export function pruneExpandedSiblings(expandedPaths, targetDirPath) {
+  const result = new Set(expandedPaths);
+  const targetKey = folderPathKey(targetDirPath);
+  const parent = parentDirectory(targetDirPath);
+  if (!targetKey || !parent) return result;
+  const parentKey = folderPathKey(parent);
+  for (const key of result) {
+    if (key === targetKey || key === parentKey) continue;
+    if (isPathInsideRoot(key, parentKey) && !isPathInsideRoot(key, targetKey)) {
+      result.delete(key);
+    }
+  }
+  return result;
+}
+
+export function pruneDeletedNavigatorState(state, targetPath, isDir = false) {
+  if (!state || !targetPath) return;
+  const cleanTarget = normalizeFolderPath(targetPath);
+  const targetKey = folderPathKey(cleanTarget);
+  if (!targetKey) return;
+  const matchesDeleted = candidate => {
+    const candidateKey = folderPathKey(candidate);
+    if (!candidateKey) return false;
+    return candidateKey === targetKey || (isDir && isPathInsideRoot(candidateKey, targetKey));
+  };
+  if (Array.isArray(state.pinnedFolders)) {
+    state.pinnedFolders = state.pinnedFolders.filter(item => !matchesDeleted(item));
+  }
+  if (Array.isArray(state.recentFolders)) {
+    state.recentFolders = state.recentFolders.filter(item => !matchesDeleted(item));
+  }
+  if (state.manualOrder && typeof state.manualOrder === 'object') {
+    for (const key of Object.keys(state.manualOrder)) {
+      if (matchesDeleted(key)) delete state.manualOrder[key];
+    }
+    const parent = parentDirectory(cleanTarget);
+    const parentKey = parent ? folderPathKey(parent) : '';
+    if (parentKey && Array.isArray(state.manualOrder[parentKey])) {
+      const deletedName = folderLabel(cleanTarget).toLowerCase();
+      state.manualOrder[parentKey] = state.manualOrder[parentKey].filter(name => name !== deletedName);
+    }
+  }
+}
+
+export function reorderPinnedFolders(list, sourcePath, targetPath, position = 'before') {
+  const sourceKey = folderPathKey(sourcePath);
+  const targetKey = folderPathKey(targetPath);
+  const entries = Array.isArray(list) ? [...list] : [];
+  if (!sourceKey || !targetKey || sourceKey === targetKey) return entries;
+  const sourceIndex = entries.findIndex(item => folderPathKey(item) === sourceKey);
+  if (sourceIndex < 0) return entries;
+  const [moved] = entries.splice(sourceIndex, 1);
+  const targetIndex = entries.findIndex(item => folderPathKey(item) === targetKey);
+  if (targetIndex < 0) return Array.isArray(list) ? [...list] : [];
+  const after = position === 'after' || position === 'right';
+  entries.splice(targetIndex + (after ? 1 : 0), 0, moved);
+  return entries;
+}
+
 export function folderBrowserState(saved = {}) {
   const width = Number(saved?.width);
   const dedupe = value => {
@@ -202,7 +261,7 @@ export function folderBrowserState(saved = {}) {
   const rootPath = saved?.rootPath ? normalizeFolderPath(saved.rootPath) : null;
   return {
     open: typeof saved?.open === 'boolean' ? saved.open : true,
-    width: Number.isFinite(width) ? Math.max(170, Math.min(420, Math.round(width))) : 236,
+    width: Number.isFinite(width) ? Math.max(210, Math.min(420, Math.round(width))) : 236,
     pinnedFolders: dedupe(saved?.pinnedFolders),
     manualOrder: Object.fromEntries(Object.entries(saved?.manualOrder || {}).filter(([, names]) => Array.isArray(names))
       .map(([path, names]) => [folderPathKey(path), [...new Set(names.filter(name => typeof name === 'string').map(name => name.toLowerCase()))]])),
@@ -210,5 +269,6 @@ export function folderBrowserState(saved = {}) {
     rootPath,
     rootLocked: Boolean(saved?.rootLocked && rootPath),
     showAllFolders: Boolean(saved?.showAllFolders),
+    collapseSiblings: Boolean(saved?.collapseSiblings),
   };
 }

@@ -233,8 +233,80 @@ export function markdownLigatureExcludedSpans(text) {
 }
 
 export function isMarkdownLigatureExcludedAt(text, pos, cachedSpans = null) {
-  const spans = cachedSpans || markdownLigatureExcludedSpans(text);
-  return spans.some(([from, to]) => pos >= from && pos < to);
+  if (cachedSpans) return cachedSpans.some(([from, to]) => pos >= from && pos < to);
+  if (!text || pos < 0 || pos >= text.length) return false;
+
+  if (text.startsWith('---')) {
+    const fm = text.match(/^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/);
+    if (fm && pos < fm[0].length) return true;
+  }
+
+  const lineStart = pos === 0 ? 0 : text.lastIndexOf('\n', text[pos] === '\n' ? pos - 1 : pos) + 1;
+  const rawLineEnd = text.indexOf('\n', lineStart);
+  const lineEnd = rawLineEnd < 0 ? text.length : rawLineEnd;
+  const rawCleanEnd = lineEnd > lineStart && text[lineEnd - 1] === '\r' ? lineEnd - 1 : lineEnd;
+  if (pos >= rawCleanEnd) return false;
+
+  // Walk only line starts up to `lineStart` to determine fence state cleanly without scanning prior lines with inline regexes.
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+  let cursor = 0;
+  while (cursor <= lineStart) {
+    const nextNl = text.indexOf('\n', cursor);
+    const curEnd = nextNl < 0 ? text.length : nextNl;
+    const clean = text.slice(cursor, curEnd > cursor && text[curEnd - 1] === '\r' ? curEnd - 1 : curEnd);
+    if (!inFence) {
+      const opening = matchOpeningFence(clean);
+      if (opening) {
+        inFence = true;
+        fenceChar = opening.char;
+        fenceLen = opening.length;
+        if (cursor === lineStart) return true;
+      }
+    } else {
+      if (cursor === lineStart) return true;
+      if (isClosingFence(clean, fenceChar, fenceLen)) {
+        inFence = false;
+        fenceChar = '';
+        fenceLen = 0;
+      }
+    }
+    if (nextNl < 0 || curEnd >= lineStart) break;
+    cursor = curEnd + 1;
+  }
+
+  const lineClean = text.slice(lineStart, rawCleanEnd);
+  if (HR_LINE_PATTERN.test(lineClean)) return true;
+  if (TABLE_DELIM_PATTERN.test(lineClean) && lineClean.includes('-')) return true;
+
+  if (lineClean[pos - lineStart] === '|') {
+    const prevPipeLine = cursorPrev => {
+      if (cursorPrev <= 0) return false;
+      const pEnd = cursorPrev - 1;
+      const pStart = pEnd === 0 ? 0 : text.lastIndexOf('\n', pEnd - 1) + 1;
+      const pClean = text.slice(pStart, pEnd > pStart && text[pEnd - 1] === '\r' ? pEnd - 1 : pEnd);
+      return TABLE_DELIM_PATTERN.test(pClean) && pClean.includes('-');
+    };
+    const nextNlPos = rawLineEnd;
+    let nextIsTable = false;
+    if (nextNlPos >= 0) {
+      const nStart = nextNlPos + 1;
+      const nEndRaw = text.indexOf('\n', nStart);
+      const nEnd = nEndRaw < 0 ? text.length : nEndRaw;
+      const nClean = text.slice(nStart, nEnd > nStart && text[nEnd - 1] === '\r' ? nEnd - 1 : nEnd);
+      nextIsTable = TABLE_DELIM_PATTERN.test(nClean) && nClean.includes('-');
+    }
+    if (nextIsTable || prevPipeLine(lineStart)) return true;
+  }
+
+  INLINE_EXCLUDE_PATTERN.lastIndex = 0;
+  let inlineMatch;
+  const relPos = pos - lineStart;
+  while ((inlineMatch = INLINE_EXCLUDE_PATTERN.exec(lineClean))) {
+    if (relPos >= inlineMatch.index && relPos < inlineMatch.index + inlineMatch[0].length) return true;
+  }
+  return false;
 }
 
 /**
@@ -270,6 +342,7 @@ export function findLigatureMatchesInMarkdown(text) {
 }
 
 // ==> Section 3 - Visual Mode Tiptap Extension <==
+export const LIGATURE_LARGE_DOC_CEILING = 500_000;
 export const ligaturesPluginKey = new PluginKey('ligatures');
 
 function hasExcludedMark($pos, marks = []) {
@@ -284,6 +357,68 @@ function insideCodeBlock($pos) {
   return false;
 }
 
+function buildAestheticDecorationsInRange(doc, from, to, decorations = []) {
+  doc.nodesBetween(from, to, (node, pos) => {
+    if (node.type.spec.code) return false;
+    if (!node.isText) return true;
+    if (node.marks?.some(mark => ['code', 'link', 'rawInlineHtml'].includes(mark.type.name))) return false;
+    const matches = findLigatureMatchesInPlainText(node.text, { excludeLineStartDivider: true });
+    for (const match of matches) {
+      const absFrom = pos + match.from;
+      const absTo = pos + match.to;
+      if (absTo <= from || absFrom >= to) continue;
+      const spec = { side: 1, ignoreSelection: true, ligFrom: absFrom, ligTo: absTo };
+      decorations.push(
+        Decoration.widget(absFrom, () => {
+          const span = document.createElement('span');
+          span.className = 'ligature-glyph';
+          span.dataset.ligature = match.out;
+          span.setAttribute('aria-hidden', 'true');
+          return span;
+        }, spec),
+      );
+      decorations.push(Decoration.inline(absFrom, absTo, { class: 'ligature-hidden' }, { ligFrom: absFrom, ligTo: absTo }));
+    }
+    return false;
+  });
+  return decorations;
+}
+
+function buildAestheticDecorationSet(doc) {
+  if (doc.content.size > LIGATURE_LARGE_DOC_CEILING) return DecorationSet.empty;
+  const decorations = buildAestheticDecorationsInRange(doc, 0, doc.content.size);
+  return decorations.length ? DecorationSet.create(doc, decorations) : DecorationSet.empty;
+}
+
+function updateAestheticDecorationSet(transaction, previousSet, newDoc) {
+  if (newDoc.content.size > LIGATURE_LARGE_DOC_CEILING) return DecorationSet.empty;
+  if (!previousSet) return buildAestheticDecorationSet(newDoc);
+  let set = previousSet.map(transaction.mapping, newDoc);
+  const touchedRanges = [];
+  for (let stepIdx = 0; stepIdx < transaction.mapping.maps.length; stepIdx++) {
+    const map = transaction.mapping.maps[stepIdx];
+    const remainingMapping = transaction.mapping.slice(stepIdx + 1);
+    map.forEach((_oldFrom, _oldTo, newFrom, newTo) => {
+      const from = Math.max(0, Math.min(remainingMapping.map(newFrom, -1), newDoc.content.size));
+      const to = Math.max(from, Math.min(remainingMapping.map(newTo, 1), newDoc.content.size));
+      const $from = newDoc.resolve(from);
+      const $to = newDoc.resolve(to);
+      const blockFrom = $from.depth >= 1 ? $from.before(1) : 0;
+      const blockTo = $to.depth >= 1 ? $to.after(1) : newDoc.content.size;
+      const prev = touchedRanges.at(-1);
+      if (prev && blockFrom <= prev[1]) prev[1] = Math.max(prev[1], blockTo);
+      else touchedRanges.push([blockFrom, blockTo]);
+    });
+  }
+  for (const [blockFrom, blockTo] of touchedRanges) {
+    const stale = set.find(blockFrom, blockTo);
+    if (stale.length) set = set.remove(stale);
+    const rebuilt = buildAestheticDecorationsInRange(newDoc, blockFrom, blockTo);
+    if (rebuilt.length) set = set.add(newDoc, rebuilt);
+  }
+  return set;
+}
+
 export const Ligatures = Extension.create({
   name: 'ligatures',
   addProseMirrorPlugins() {
@@ -291,20 +426,33 @@ export const Ligatures = Extension.create({
       new Plugin({
         key: ligaturesPluginKey,
         state: {
-          init: () => ({ mode: 'aesthetic', lastReplacement: null }),
-          apply(transaction, previous) {
+          init: (_config, state) => ({
+            mode: 'aesthetic',
+            lastReplacement: null,
+            baseSet: buildAestheticDecorationSet(state.doc),
+          }),
+          apply(transaction, previous, _oldState, newState) {
             const meta = transaction.getMeta(ligaturesPluginKey);
-            let next = previous;
+            let mode = previous.mode;
+            let lastReplacement = previous.lastReplacement;
+            let baseSet = previous.baseSet;
             if (meta && Object.hasOwn(meta, 'mode')) {
-              next = { mode: normalizeLigaturesMode(meta.mode), lastReplacement: null };
+              mode = normalizeLigaturesMode(meta.mode);
+              lastReplacement = null;
+              baseSet = mode === 'aesthetic' ? buildAestheticDecorationSet(newState.doc) : DecorationSet.empty;
             }
             if (meta && Object.hasOwn(meta, 'lastReplacement')) {
-              return { ...next, lastReplacement: meta.lastReplacement };
+              return { mode, lastReplacement: meta.lastReplacement, baseSet };
             }
-            if (transaction.docChanged || transaction.selectionSet) {
-              return { ...next, lastReplacement: null };
+            if (transaction.docChanged) {
+              lastReplacement = null;
+              baseSet = mode === 'aesthetic' ? updateAestheticDecorationSet(transaction, baseSet, newState.doc) : DecorationSet.empty;
+              return { mode, lastReplacement, baseSet };
             }
-            return next;
+            if (transaction.selectionSet) {
+              return { mode, lastReplacement: null, baseSet };
+            }
+            return { mode, lastReplacement, baseSet };
           },
         },
         props: {
@@ -344,36 +492,36 @@ export const Ligatures = Extension.create({
           decorations(state) {
             const pluginState = ligaturesPluginKey.getState(state);
             if (!pluginState || pluginState.mode !== 'aesthetic') return DecorationSet.empty;
+            let set = pluginState.baseSet;
+            if (!set || set === DecorationSet.empty) return DecorationSet.empty;
             const searchState = state.plugins.find(plugin => plugin.key?.startsWith('searchHighlight'))?.getState(state);
             const searchMatches = searchState?.matches || [];
             const sel = state.selection;
-            const decorations = [];
-            state.doc.descendants((node, pos) => {
-              if (node.type.spec.code) return false;
-              if (!node.isText) return true;
-              if (node.marks?.some(mark => ['code', 'link', 'rawInlineHtml'].includes(mark.type.name))) return false;
-              const matches = findLigatureMatchesInPlainText(node.text, { excludeLineStartDivider: true });
-              for (const match of matches) {
-                const absFrom = pos + match.from;
-                const absTo = pos + match.to;
-                if (sel.from <= absTo && sel.to >= absFrom) {
-                  continue;
+            const docSize = state.doc.content.size;
+            const toRemove = [];
+            const selHits = set.find(Math.max(0, sel.from - 8), Math.min(docSize, sel.to + 8));
+            for (const deco of selHits) {
+              const ligFrom = deco.spec?.ligFrom ?? deco.from;
+              const ligTo = deco.spec?.ligTo ?? deco.to;
+              if (sel.from <= ligTo && sel.to >= ligFrom) toRemove.push(deco);
+            }
+            if (searchMatches.length <= 200) {
+              for (const sm of searchMatches) {
+                const hits = set.find(Math.max(0, sm.from - 8), Math.min(docSize, sm.to + 8));
+                for (const deco of hits) {
+                  const ligFrom = deco.spec?.ligFrom ?? deco.from;
+                  const ligTo = deco.spec?.ligTo ?? deco.to;
+                  if (ligFrom < sm.to && ligTo > sm.from) toRemove.push(deco);
                 }
-                if (searchMatches.some(sm => absFrom < sm.to && absTo > sm.from)) continue;
-                decorations.push(
-                  Decoration.widget(absFrom, () => {
-                    const span = document.createElement('span');
-                    span.className = 'ligature-glyph';
-                    span.dataset.ligature = match.out;
-                    span.setAttribute('aria-hidden', 'true');
-                    return span;
-                  }, { side: 1, ignoreSelection: true }),
-                );
-                decorations.push(Decoration.inline(absFrom, absTo, { class: 'ligature-hidden' }));
               }
-              return false;
-            });
-            return decorations.length ? DecorationSet.create(state.doc, decorations) : DecorationSet.empty;
+            } else {
+              set.find(0, docSize).forEach(deco => {
+                const ligFrom = deco.spec?.ligFrom ?? deco.from;
+                const ligTo = deco.spec?.ligTo ?? deco.to;
+                if (searchMatches.some(sm => ligFrom < sm.to && ligTo > sm.from)) toRemove.push(deco);
+              });
+            }
+            return toRemove.length ? set.remove(toRemove) : set;
           },
         },
       }),

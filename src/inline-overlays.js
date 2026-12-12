@@ -1,5 +1,6 @@
 // ==> Section 1 - Inline Link, Code Block And Image Overlays <==
 import { setButtonIcon, createIcon } from './icons.js';
+import { loadImageViaProxy, reloadImageSafely } from './image-loader.js';
 
 const isLocalHref = href => Boolean(href) && !/^(?:https?:\/\/|mailto:|#)/i.test(href);
 const isFolderHref = href => isLocalHref(href) && href.split(/[?#]/)[0].endsWith('/');
@@ -53,20 +54,29 @@ export class InlineOverlays {
 
     this.boundMove = event => this.pointerMove(event);
     this.boundScroll = () => this.update();
-    this.boundTransaction = () => this.update();
+    this.boundTransaction = ({ transaction } = {}) => {
+      if (transaction?.docChanged) this.scanImages();
+      this.update();
+    };
     this.boundKey = event => {
-      if (event.key === 'Escape') this.hideAll();
+      if (event.key === 'Escape') {
+        this.hoveredImage = null;
+        this.hoveredLink = null;
+        this.hoveredCodePre = null;
+        this.hideAll();
+      }
     };
     this.boundMediaError = event => {
-      if (event.target?.tagName === 'IMG' && !event.target.classList.contains('ProseMirror-separator')) {
-        event.target.dataset.broken = 'true';
-        if (this.hoveredImage === event.target) this.updateImageOverlay();
+      const target = event.target;
+      if (target?.tagName === 'IMG' && !target.classList.contains('ProseMirror-separator')) {
+        this.handleBrokenImage(target);
       }
     };
     this.boundMediaLoad = event => {
-      if (event.target?.tagName === 'IMG' && !event.target.classList.contains('ProseMirror-separator')) {
-        delete event.target.dataset.broken;
-        if (this.hoveredImage === event.target) this.updateImageOverlay();
+      const target = event.target;
+      if (target?.tagName === 'IMG' && !target.classList.contains('ProseMirror-separator')) {
+        delete target.dataset.broken;
+        if (this.hoveredImage === target) this.updateImageOverlay();
       }
     };
 
@@ -78,8 +88,8 @@ export class InlineOverlays {
     host.addEventListener('load', this.boundMediaLoad, true);
     this.resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(() => this.update()) : null;
     this.resizeObserver?.observe(host);
-    editor.on('selectionUpdate', this.boundTransaction);
     editor.on('transaction', this.boundTransaction);
+    this.scanImages();
   }
 
   createLinkPopover() {
@@ -205,16 +215,10 @@ export class InlineOverlays {
       const dom = this.editor.view.nodeDOM(this.activeImagePos);
       const img = this.hoveredImage?.isConnected ? this.hoveredImage : (dom instanceof Element ? (dom.tagName === 'IMG' ? dom : dom.querySelector('img')) : null);
       if (!img || !node.attrs.src) return;
-      delete img.dataset.broken;
-      try {
-        const parsed = new URL(node.attrs.src, window.location.href);
-        parsed.searchParams.set('_mbb_retry', String(Date.now()));
-        img.src = parsed.toString();
-      } catch {
-        const originalSrc = node.attrs.src;
-        img.src = '';
-        requestAnimationFrame(() => { if (img.isConnected) img.src = originalSrc; });
-      }
+      void reloadImageSafely(img, node.attrs.src, {
+        fetchRemoteImage: this.callbacks.fetchRemoteImage,
+        onDone: () => this.updateImageOverlay(),
+      });
       this.updateImageOverlay();
     });
     this.imageRetryBtn.hidden = true;
@@ -246,6 +250,35 @@ export class InlineOverlays {
     pill.addEventListener('pointerenter', () => clearTimeout(this.imageHideTimer));
     pill.addEventListener('pointerleave', () => this.scheduleHideImage());
     return pill;
+  }
+
+  handleBrokenImage(img) {
+    if (!img?.isConnected) return;
+    const rawSrc = img.dataset.originalSrc || img.getAttribute('src') || '';
+    if (rawSrc && !img.dataset.originalSrc && !/^blob:|^data:/i.test(rawSrc)) {
+      img.dataset.originalSrc = rawSrc;
+    }
+    img.dataset.broken = 'true';
+    if (this.hoveredImage === img) this.updateImageOverlay();
+    if (
+      /^https?:\/\//i.test(rawSrc)
+      && img.dataset.proxyAttempted !== rawSrc
+      && typeof this.callbacks.fetchRemoteImage === 'function'
+    ) {
+      img.dataset.proxyAttempted = rawSrc;
+      void loadImageViaProxy(img, rawSrc, this.callbacks.fetchRemoteImage).then(ok => {
+        if (ok && this.hoveredImage === img) this.updateImageOverlay();
+      });
+    }
+  }
+
+  scanImages() {
+    if (!this.host?.isConnected) return;
+    for (const img of this.host.querySelectorAll('.tiptap img:not(.ProseMirror-separator)')) {
+      if (img.complete && img.naturalWidth === 0 && img.getAttribute('src')) {
+        this.handleBrokenImage(img);
+      }
+    }
   }
 
   selectLinkData(data) {
@@ -525,7 +558,6 @@ export class InlineOverlays {
     clearTimeout(this.codeHideTimer);
     clearTimeout(this.imageHideTimer);
     clearTimeout(this.copiedTimer);
-    this.editor.off('selectionUpdate', this.boundTransaction);
     this.editor.off('transaction', this.boundTransaction);
     document.removeEventListener('pointermove', this.boundMove);
     this.host.removeEventListener('scroll', this.boundScroll);

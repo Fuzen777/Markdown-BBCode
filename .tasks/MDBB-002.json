@@ -5,7 +5,7 @@
   "title": "\"Collapse siblings\" settings - an icon in the navigator that can be quickly toggled.",
   "description": "So when opening a folder that’s a subfolder of the same parent, the previous one collapses. ",
   "type": "bug",
-  "status": "pending",
+  "status": "done",
   "priority": 5,
   "labels": [
     "agent-ready"
@@ -21,10 +21,19 @@
       "body": "### Agent-Ready Spec\n\n- **Placement & UI**: Add a quick-toggle icon button in the Navigator header action bar (`.folder-sidebar-actions` in `index.html:100-110`; widen `#folder-sidebar` `min-width` slightly from `170px` in `src/style.css:744` if needed so all 7 icons fit comfortably). Add a Material Symbols Rounded SVG icon under `src/assets/icons/`, expose `aria-pressed`, and use a custom `data-tooltip` (never duplicate native `title`).\n- **Behavior**:\n  - Defaults to `false`.\n  - Toggling ON does **not** collapse already-open siblings — it takes effect on the **next** folder expansion.\n  - When enabled, expanding a folder collapses its currently-expanded sibling folders (same parent) and prunes their expanded descendants from `FolderBrowser.expandedPaths` (`src/folder-browser.js:50, 1073-1085`).\n  - Applies at **every** nesting level (including subfolders of subfolders).\n  - Programmatic reveals (`Reveal Active File`, `Show In Folder Browser`, `expandAncestors`, `focusFolder`) obey the setting along the expanded ancestor chain.\n- **Persistence & Settings**: Persist under `folderBrowser.collapseSiblings` in `session.json` (`src/folder-browser-model.js:203-213`, `src/documents.js`) and mirror as a toggle in `Settings > General` (`src/settings/settings-dialog.js`) through the same setter.\n- **Effort (`s`)**: Single persisted boolean, sibling-pruning helper, header button + Settings toggle, and unit/Playwright tests.",
       "created_at": "2026-12-11T17:00:51Z",
       "updated_at": "2026-12-11T17:00:51Z"
+    },
+    {
+      "id": "57bf22f7-791d-4dca-8ec2-cd0cbe5c7e04",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented `Collapse Sibling Folders` (`unfold_less.svg`, `#folder-collapse-siblings-btn`, `pruneExpandedSiblings` in `src/folder-browser-model.js`, `applyCollapseSiblings` in `src/folder-browser.js`, `setCollapseSiblings` in `src/main.js`, and Settings > General toggle) with `210px` sidebar min-width (`index.html`, `src/style.css`). Verified with `npm test` (280/280 passed) and `npm run test:ui` (205/205 passed).",
+      "created_at": "2026-12-12T04:45:43Z",
+      "updated_at": "2026-12-12T04:45:43Z"
     }
   ],
   "effort": "s",
+  "changelog_entry": "Added Collapse Sibling Folders toggle in the Folder Browser header and Settings > General, plus 210px sidebar min-width.",
   "created_at": "2026-11-29T01:56:21Z",
-  "updated_at": "2026-12-11T17:00:51Z",
-  "closed_at": null
+  "updated_at": "2026-12-12T04:45:43Z",
+  "closed_at": "2026-12-12T04:45:43Z"
 }

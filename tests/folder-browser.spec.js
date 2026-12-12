@@ -68,6 +68,7 @@ async function installFilesystemBridge(page, { dirs = [], files = {}, session = 
       pendingPaths: [],
       pickedOpen: null,
       revealedPaths: [],
+      deletedPaths: [],
       emit(name, payload = null) { callbacks[eventHandlers[name]]?.({ event: name, payload }); },
     };
 
@@ -213,6 +214,24 @@ async function installFilesystemBridge(page, { dirs = [], files = {}, session = 
             return newNorm;
           }
           throw { kind: 'missing', message: 'The item to rename no longer exists.' };
+        }
+        if (command === 'delete_path') {
+          const clean = norm(args.path);
+          const cleanKey = clean.toLowerCase();
+          const isMatch = candidate => {
+            const cKey = norm(candidate).toLowerCase();
+            return cKey === cleanKey || cKey.startsWith(cleanKey + '\\');
+          };
+          let found = false;
+          for (const fk of Object.keys(fileMap)) {
+            if (isMatch(fk)) { delete fileMap[fk]; found = true; }
+          }
+          for (const dp of [...dirSet]) {
+            if (isMatch(dp)) { dirSet.delete(dp); found = true; }
+          }
+          if (!found) throw { kind: 'missing', message: 'Item no longer exists.' };
+          window.fsMock.deletedPaths.push(clean);
+          return clean;
         }
         if (command === 'read_file') {
           const key = Object.keys(fileMap).find(k => norm(k).toLowerCase() === norm(args.path).toLowerCase());
@@ -969,4 +988,193 @@ test('New Folder Here and New Folder In Folder create empty child folders that s
   await folderInput.fill('Archive');
   await folderInput.press('Enter');
   await expect(rowByPath(page, 'C:\\Make\\Archive')).toHaveClass(/selected/);
+});
+
+test('MDBB-003: pinned folders reorder via drag in both switcher dropdown and empty launch view and persist order', async ({ page }) => {
+  await installFilesystemBridge(page, {
+    dirs: ['C:\\Pins', 'C:\\Pins\\Alpha', 'C:\\Pins\\Beta', 'C:\\Pins\\Gamma'],
+    files: {
+      'C:\\Pins\\Alpha\\a.md': '# Alpha',
+      'C:\\Pins\\Beta\\b.md': '# Beta',
+      'C:\\Pins\\Gamma\\g.md': '# Gamma',
+    },
+    session: {
+      version: 2,
+      documents: [],
+      folderBrowser: {
+        open: true,
+        width: 236,
+        pinnedFolders: ['C:\\Pins\\Alpha', 'C:\\Pins\\Beta', 'C:\\Pins\\Gamma'],
+        recentFolders: [],
+        rootPath: null,
+        rootLocked: false,
+      },
+    },
+  });
+
+  // 1) Reorder pinned folders inside the empty-root launch view (#folder-tree).
+  const launchRows = page.locator('#folder-tree .folder-launch-pinned');
+  await expect(launchRows).toHaveCount(3);
+  const firstBox = await launchRows.nth(0).boundingBox();
+  const thirdBox = await launchRows.nth(2).boundingBox();
+  await page.mouse.move(thirdBox.x + thirdBox.width / 2, thirdBox.y + thirdBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(firstBox.x + firstBox.width / 2, firstBox.y + 3, { steps: 6 });
+  await page.mouse.up();
+
+  await expect.poll(async () => page.evaluate(() => window.fsMock.session?.folderBrowser?.pinnedFolders))
+    .toEqual(['C:\\Pins\\Gamma', 'C:\\Pins\\Alpha', 'C:\\Pins\\Beta']);
+  await expect(launchRows.nth(0)).toHaveAttribute('data-pinned-path', 'C:\\Pins\\Gamma');
+
+  // 2) Normal click opens Gamma as root, and switcher dropdown allows reordering without dismissing.
+  await launchRows.nth(0).click();
+  await expect(page.locator('#folder-root-name')).toHaveText('Gamma');
+  await page.locator('#folder-root-switcher').click();
+  const switcherRows = page.locator('#folder-switcher-menu .folder-switcher-pinned-row');
+  await expect(switcherRows).toHaveCount(3);
+
+  const s0 = await switcherRows.nth(0).boundingBox();
+  const s2 = await switcherRows.nth(2).boundingBox();
+  await page.mouse.move(s0.x + s0.width / 2, s0.y + s0.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(s2.x + s2.width / 2, s2.y + s2.height - 3, { steps: 6 });
+  await page.mouse.up();
+
+  await expect(page.locator('#folder-switcher-menu')).toBeVisible();
+  await expect.poll(async () => page.evaluate(() => window.fsMock.session?.folderBrowser?.pinnedFolders))
+    .toEqual(['C:\\Pins\\Alpha', 'C:\\Pins\\Beta', 'C:\\Pins\\Gamma']);
+
+  // Clicking the unpin button inside the switcher menu still works cleanly.
+  await page.getByRole('button', { name: 'Unpin Beta', exact: true }).click();
+  await expect.poll(async () => page.evaluate(() => window.fsMock.session?.folderBrowser?.pinnedFolders))
+    .toEqual(['C:\\Pins\\Alpha', 'C:\\Pins\\Gamma']);
+});
+
+test('MDBB-002: Collapse Siblings toggle collapses siblings at every nesting level, obeys Reveal, and syncs with Settings', async ({ page }) => {
+  await installFilesystemBridge(page, {
+    dirs: [
+      'C:\\Workspace',
+      'C:\\Workspace\\Alpha',
+      'C:\\Workspace\\Beta',
+      'C:\\Workspace\\Alpha\\SubOne',
+      'C:\\Workspace\\Alpha\\SubTwo',
+    ],
+    files: {
+      'C:\\Workspace\\Alpha\\a.md': '# Alpha',
+      'C:\\Workspace\\Alpha\\SubOne\\one.md': '# One',
+      'C:\\Workspace\\Alpha\\SubTwo\\two.md': '# Two',
+      'C:\\Workspace\\Beta\\b.md': '# Beta',
+    },
+  });
+  await page.evaluate(() => {
+    window.fsMock.pendingPaths.push('C:\\Workspace');
+    window.fsMock.emit('open-files');
+  });
+  await expect(page.locator('#folder-root-name')).toHaveText('Workspace');
+
+  // Expand Alpha -> SubOne and Beta while setting is OFF.
+  await rowByPath(page, 'C:\\Workspace\\Alpha').click();
+  await rowByPath(page, 'C:\\Workspace\\Alpha\\SubOne').click();
+  await expect(rowByPath(page, 'C:\\Workspace\\Alpha')).toHaveAttribute('aria-expanded', 'true');
+  await expect(rowByPath(page, 'C:\\Workspace\\Alpha\\SubOne')).toHaveAttribute('aria-expanded', 'true');
+
+  // Toggling ON does NOT immediately collapse already-open folders.
+  const collapseBtn = page.getByRole('button', { name: 'Collapse Sibling Folders', exact: true });
+  await collapseBtn.click();
+  await expect(collapseBtn).toHaveAttribute('aria-pressed', 'true');
+  await expect(rowByPath(page, 'C:\\Workspace\\Alpha\\SubOne')).toHaveAttribute('aria-expanded', 'true');
+
+  // Next nested expansion (SubTwo) collapses sibling SubOne while keeping Alpha open.
+  await rowByPath(page, 'C:\\Workspace\\Alpha\\SubTwo').click();
+  await expect(rowByPath(page, 'C:\\Workspace\\Alpha\\SubTwo')).toHaveAttribute('aria-expanded', 'true');
+  await expect(rowByPath(page, 'C:\\Workspace\\Alpha\\SubOne')).toHaveAttribute('aria-expanded', 'false');
+  await expect(rowByPath(page, 'C:\\Workspace\\Alpha')).toHaveAttribute('aria-expanded', 'true');
+
+  // Expanding Beta collapses Alpha (and prunes its expanded descendants), then expanding Alpha shows SubTwo collapsed.
+  await rowByPath(page, 'C:\\Workspace\\Beta').click();
+  await expect(rowByPath(page, 'C:\\Workspace\\Beta')).toHaveAttribute('aria-expanded', 'true');
+  await expect(rowByPath(page, 'C:\\Workspace\\Alpha')).toHaveAttribute('aria-expanded', 'false');
+  await rowByPath(page, 'C:\\Workspace\\Alpha').click();
+  await expect(rowByPath(page, 'C:\\Workspace\\Alpha\\SubTwo')).toHaveAttribute('aria-expanded', 'false');
+
+  // Programmatic Reveal / active file switch also collapses open siblings.
+  await page.evaluate(() => {
+    window.fsMock.pendingPaths.push('C:\\Workspace\\Beta\\b.md');
+    window.fsMock.emit('open-files');
+  });
+  await expect(rowByPath(page, 'C:\\Workspace\\Beta')).toHaveAttribute('aria-expanded', 'true');
+  await expect(rowByPath(page, 'C:\\Workspace\\Alpha')).toHaveAttribute('aria-expanded', 'false');
+
+  // Persists across reload and mirrors Settings > General.
+  await expect.poll(() => page.evaluate(() => window.fsMock.session?.folderBrowser?.collapseSiblings)).toBe(true);
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
+  await expect(page.getByRole('button', { name: 'Collapse Sibling Folders', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const group = page.getByRole('group', { name: 'Collapse Sibling Folders', exact: true });
+  await expect(group.getByRole('button', { name: 'On', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await group.getByRole('button', { name: 'Off', exact: true }).click();
+  await page.getByRole('button', { name: 'Close Settings', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Collapse Sibling Folders', exact: true })).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('MDBB-033: Navigator Delete moves files and folders to Recycle Bin with confirmation and open-tab handling', async ({ page }) => {
+  await installFilesystemBridge(page, {
+    dirs: ['C:\\Trash', 'C:\\Trash\\Sub'],
+    files: {
+      'C:\\Trash\\clean.md': '# Clean',
+      'C:\\Trash\\pinned.md': '# Pinned Clean',
+      'C:\\Trash\\dirty.md': '# Dirty Initial',
+      'C:\\Trash\\Sub\\inside.md': '# Inside',
+    },
+  });
+  await page.evaluate(() => {
+    window.fsMock.pendingPaths.push('C:\\Trash', 'C:\\Trash\\clean.md', 'C:\\Trash\\pinned.md', 'C:\\Trash\\dirty.md');
+    window.fsMock.emit('open-files');
+  });
+  await expect(page.locator('.tab', { hasText: 'dirty.md' })).toBeVisible();
+
+  // Pin pinned.md tab, dirty the active dirty.md tab.
+  await page.locator('.tab', { hasText: 'pinned.md' }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Pin Tab', exact: true }).click();
+  await page.locator('.tab', { hasText: 'dirty.md' }).click();
+  await page.locator('.tiptap').click();
+  await page.keyboard.type(' unsaved');
+  await expect(page.locator('.tab', { hasText: 'dirty.md •' })).toBeVisible();
+
+  // Deleting inside the editor does NOT trigger Navigator delete.
+  await page.keyboard.press('Delete');
+  expect(await page.evaluate(() => window.fsMock.deletedPaths)).toEqual([]);
+
+  // Single clean file RMB Delete deletes directly with NO confirmation and closes its tab.
+  await rowByPath(page, 'C:\\Trash\\clean.md').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+  await expect(rowByPath(page, 'C:\\Trash\\clean.md')).toHaveCount(0);
+  await expect(page.locator('.tab', { hasText: 'clean.md' })).toHaveCount(0);
+
+  // Clean pinned tab auto-closes too via keyboard Delete when tree is focused.
+  await rowByPath(page, 'C:\\Trash\\pinned.md').click();
+  await page.locator('#folder-tree').focus();
+  await page.keyboard.press('Delete');
+  await expect(page.locator('.tab', { hasText: 'pinned.md' })).toHaveCount(0);
+
+  // Dirty file deleted externally via RMB stays open in File Missing On Disk state!
+  await rowByPath(page, 'C:\\Trash\\dirty.md').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+  await expect(rowByPath(page, 'C:\\Trash\\dirty.md')).toHaveCount(0);
+  await expect(page.locator('.tab', { hasText: 'dirty.md !' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Review Missing File', exact: true })).toBeVisible();
+
+  // Folder Delete shows confirmation dialog; Cancel keeps it, Confirm deletes folder and contents.
+  await rowByPath(page, 'C:\\Trash\\Sub').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+  const dialog = page.locator('dialog[open]');
+  await expect(dialog).toContainText('Move "Sub" and its contents to the Recycle Bin?');
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(rowByPath(page, 'C:\\Trash\\Sub')).toBeVisible();
+
+  await rowByPath(page, 'C:\\Trash\\Sub').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Move To Recycle Bin', exact: true }).click();
+  await expect(rowByPath(page, 'C:\\Trash\\Sub')).toHaveCount(0);
 });

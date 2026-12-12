@@ -4,6 +4,7 @@ export function installReorderDrag(host, selector, locate, drop, options = {}) {
   const sameGroup = typeof options.sameGroup === 'function' ? options.sameGroup : null;
   const isChildRow = typeof options.isChildRow === 'function' ? options.isChildRow : null;
   const onDragEnd = typeof options.onDragEnd === 'function' ? options.onDragEnd : null;
+  const ignoreSelector = typeof options.ignoreSelector === 'string' && options.ignoreSelector ? options.ignoreSelector : '';
   let gesture = null;
   let indicator = null;
   let skipClick = false;
@@ -193,7 +194,7 @@ export function installReorderDrag(host, selector, locate, drop, options = {}) {
   host.addEventListener('pointerdown', event => {
     skipClick = false;
     const row = event.target.closest(selector);
-    if (event.button !== 0 || !row || event.target.closest('input, .close-tab')) return;
+    if (event.button !== 0 || !row || event.target.closest('input, .close-tab') || (ignoreSelector && event.target.closest(ignoreSelector))) return;
     gesture = { row, id: event.pointerId, x: event.clientX, y: event.clientY, dragging: false, snapshot: [], siblings: [], sourceIndex: -1, stepSpan: 0, sourceRect: null, ghost: null };
   });
 

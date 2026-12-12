@@ -43,6 +43,9 @@ export class MarkdownEditor {
     this.lastRecordedSnapshot = null;
     this.applyingHistory = false;
     this.externalUndoDepth = 0;
+    this.cachedVisualDoc = null;
+    this.cachedVisualBody = null;
+    this.visualHistoryTimer = null;
     this.onChange = onChange;
     this.onSelectionChange = onSelectionChange;
     this.onBubbleCommand = onBubbleCommand;
@@ -179,6 +182,10 @@ export class MarkdownEditor {
     this.tabHistory = tabHistory;
     this.externalUndoDepth = 0;
     this.applyingHistory = false;
+    clearTimeout(this.visualHistoryTimer);
+    this.visualHistoryTimer = null;
+    this.cachedVisualDoc = null;
+    this.cachedVisualBody = null;
     this.linkPicker?.close();
     this.properties?.detach();
     this.path = path;
@@ -279,7 +286,23 @@ export class MarkdownEditor {
               },
             },
           },
-          onUpdate: () => { this.visualChanged = true; this.recordHistoryChange({ force: false }); this.onChange(); this.updateVisualLinkPicker(); },
+          onUpdate: () => {
+            this.visualChanged = true;
+            this.cachedVisualDoc = null;
+            this.cachedVisualBody = null;
+            if (this.isLargeDocument() && !this.applyingHistory) {
+              clearTimeout(this.visualHistoryTimer);
+              this.visualHistoryTimer = setTimeout(() => {
+                this.visualHistoryTimer = null;
+                this.recordHistoryChange({ force: false });
+              }, 220);
+              this.onChange({ typing: true });
+            } else {
+              this.recordHistoryChange({ force: false });
+              this.onChange();
+            }
+            this.updateVisualLinkPicker();
+          },
           onSelectionUpdate: () => this.updateVisualLinkPicker(),
           onTransaction: () => this.onSelectionChange(),
         });
@@ -462,8 +485,25 @@ export class MarkdownEditor {
   // Replaces the front matter while Visual or Hybrid is open, leaving the editor body, its undo
   // history and selection untouched. Returns false (and changes nothing) when the new front matter
   // would change how the body parses, such as a body that itself starts with `---`.
+  isLargeDocument() {
+    if (this.mode === 'visual' && this.editor) {
+      return this.editor.state.doc.content.size >= 40_000 || (this.documentSource?.body?.length ?? 0) >= 60_000;
+    }
+    if (this.mode === 'hybrid' && this.hybridView) return this.hybridView.body.length >= 60_000;
+    return this.sourceElement.value.length >= 60_000;
+  }
+
+  flushPendingVisualWork() {
+    if (this.visualHistoryTimer) {
+      clearTimeout(this.visualHistoryTimer);
+      this.visualHistoryTimer = null;
+      this.recordHistoryChange({ force: false });
+    }
+  }
+
   replacePrefix(prefix, { fromPanel = false } = {}) {
     if (this.readonly || this.sourceMode() || !this.documentSource) return false;
+    this.flushPendingVisualWork();
     if (prefix === this.documentSource.prefix) return true;
     const body = this.currentBody();
     const parsed = readDocumentSource(prefix + body, isMdbbcode(this.path));
@@ -534,6 +574,7 @@ export class MarkdownEditor {
 
   exportTabState() {
     if (!this.tabHistory) return;
+    this.flushPendingVisualWork();
     const scroller = this.sourceMode() ? this.sourceElement : this.mode === 'hybrid' ? this.hybridElement : this.visualElement;
     if (scroller) this.tabHistory.scrollByMode[this.mode] = scroller.scrollTop;
     this.tabHistory.stack.breakCoalescing();
@@ -626,12 +667,19 @@ export class MarkdownEditor {
   visualBody() {
     if (!this.visualChanged) return this.documentSource.body;
     const doc = this.editor.state.doc;
+    if (this.cachedVisualDoc === doc && this.cachedVisualBody !== null) return this.cachedVisualBody;
     for (let index = this.visualSnapshots.length - 1; index >= 0; index--) {
-      if (this.visualSnapshots[index].doc.eq(doc)) return this.visualSnapshots[index].body;
+      if (this.visualSnapshots[index].doc.eq(doc)) {
+        this.cachedVisualDoc = doc;
+        this.cachedVisualBody = this.visualSnapshots[index].body;
+        return this.cachedVisualBody;
+      }
     }
     let body = serializeMarkdown(this.editor.getJSON());
     if (this.visualEol === '\r\n') body = body.replace(/\r?\n/g, '\r\n');
     if (this.visualTrailingNewline && body && !/\r?\n$/.test(body)) body += this.visualEol;
+    this.cachedVisualDoc = doc;
+    this.cachedVisualBody = body;
     return body;
   }
 
@@ -652,6 +700,8 @@ export class MarkdownEditor {
   }
 
   rememberVisualSnapshot(doc, body) {
+    this.cachedVisualDoc = null;
+    this.cachedVisualBody = null;
     this.visualSnapshots.push({ doc, body });
     if (this.visualSnapshots.length > 40) this.visualSnapshots.splice(1, this.visualSnapshots.length - 40);
   }
@@ -840,6 +890,7 @@ export class MarkdownEditor {
   }
   undo(redo = false) {
     if (this.readonly) return false;
+    this.flushPendingVisualWork();
     const beforeSnap = this.captureSnapshot();
     if (this.sourceMode()) {
       const target = redo ? this.tabHistory?.stack?.redo(beforeSnap) : this.tabHistory?.stack?.undo(beforeSnap);
@@ -1158,10 +1209,10 @@ export class MarkdownEditor {
     const pos = field.selectionStart;
     if (pos < 2) return false;
     const value = field.value;
-    if (isMarkdownLigatureExcludedAt(value, pos - 1)) return false;
     const lineStart = value.lastIndexOf('\n', pos - 1) + 1;
     const rule = matchLigatureAtEnd(value.slice(lineStart, pos));
     if (!rule) return false;
+    if (isMarkdownLigatureExcludedAt(value, pos - 1)) return false;
     const from = pos - rule.match.length;
     if (from < lineStart) return false;
     this.replaceSourceSpan(from, pos, rule.out);
@@ -1211,7 +1262,16 @@ export class MarkdownEditor {
     this.sourceSearchState = { matches, activeIndex };
     if (this.sourceBackdrop) {
       const value = this.sourceElement.value;
-      const segments = buildSearchHighlightSegments(value, matches, activeIndex);
+      let renderMatches = matches;
+      let renderActive = activeIndex;
+      if (matches.length > 2000) {
+        const center = Math.max(0, activeIndex);
+        const startIdx = Math.max(0, center - 400);
+        const endIdx = Math.min(matches.length, center + 400);
+        renderMatches = matches.slice(startIdx, endIdx);
+        renderActive = activeIndex >= startIdx && activeIndex < endIdx ? activeIndex - startIdx : -1;
+      }
+      const segments = buildSearchHighlightSegments(value, renderMatches, renderActive);
       const fragment = document.createDocumentFragment();
       for (const seg of segments) {
         if (seg.type === 'plain') {

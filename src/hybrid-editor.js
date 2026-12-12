@@ -24,12 +24,14 @@ import {
 import { codeFenceFor } from './code-fence.js';
 import { findDetailedMatches, splitMatchRanges, searchSliceClasses } from './find-replace.js';
 import { getCodeHighlighter, loadCodeHighlighter } from './code-highlight-loader.js';
+import { replaceMarkdownImageAt, loadImageViaProxy, reloadImageSafely } from './image-loader.js';
 import { MAX_HISTORY_STEPS } from './tab-history.js';
 import { STANDARD_CALLOUT_TYPES } from './callout.js';
 import { isFormatFeatureVisible } from './format-capabilities.js';
 import { buildInlineCommands } from './inline-commands.js';
 import {
   normalizeLigaturesMode,
+  LIGATURE_LARGE_DOC_CEILING,
   findLigatureMatchesInPlainText,
   matchLigatureAtEnd,
   isMarkdownLigatureExcludedAt,
@@ -46,6 +48,8 @@ import {
 } from './hybrid-live-preview.js';
 
 const hybridBaseKeymap = defaultKeymap.filter(binding => !/^(?:Shift-)?(?:Mod|Ctrl)-(?:[a-z]|\/)$/i.test(binding.key || ''));
+const HYBRID_LAZY_THRESHOLD = 60;
+const HYBRID_LAZY_WINDOW = 25;
 
 const setHybridSearchEffect = StateEffect.define();
 
@@ -314,10 +318,13 @@ export class HybridEditor {
     this.slashContext = null;
     this.hoveredLink = null;
     this.linkHideTimer = null;
+    this.hoveredImageData = null;
+    this.imageHideTimer = null;
     this.calloutSubmenu = null;
     this.ligaturesMode = normalizeLigaturesMode(callbacks.getLigaturesMode?.());
     this.codeLigatureUndo = null;
     this.applyingCodeLigature = false;
+    this.previewObserver = null;
     this.searchState = { matches: [], activeIndex: -1, query: '', caseSensitive: false, regex: false };
 
     this.indicator = document.createElement('div');
@@ -338,8 +345,9 @@ export class HybridEditor {
     this.slashMenu.hidden = true;
     this.slashMenu.onmousedown = event => event.preventDefault();
     this.linkPopover = this.createLinkPopover();
+    this.imageOverlay = this.createImageOverlay();
 
-    document.body.append(this.indicator, this.ghost, this.marquee, this.multiBar, this.slashMenu, this.linkPopover);
+    document.body.append(this.indicator, this.ghost, this.marquee, this.multiBar, this.slashMenu, this.linkPopover, this.imageOverlay);
 
     this.boundDragEscape = event => {
       if (this.callbacks.linkPicker?.handleKeyDown(event)) return;
@@ -432,7 +440,7 @@ export class HybridEditor {
         }
       }
     };
-    this.boundScroll = () => { this.positionMultiBar(); this.hideLinkPopover(); this.notifyBubble(); };
+    this.boundScroll = () => { this.positionMultiBar(); this.hideLinkPopover(); this.hideImagePopover(); this.notifyBubble(); };
     this.boundHostPointerDown = event => this.hostPointerDown(event);
     this.boundWindowPointerMove = event => { this.marqueeMove(event); this.previewPointerMove(event); };
     this.boundWindowPointerUp = event => this.marqueeEnd(event);
@@ -447,18 +455,7 @@ export class HybridEditor {
     this.boundMediaError = event => {
       const img = event.target;
       if (img?.tagName !== 'IMG' || !img.closest?.('.hybrid-preview')) return;
-      img.dataset.broken = 'true';
-      if (!img.parentElement?.classList.contains('hybrid-broken-wrap')) {
-        const wrap = document.createElement('span');
-        wrap.className = 'hybrid-broken-wrap';
-        const retry = document.createElement('button');
-        retry.type = 'button';
-        retry.className = 'hybrid-image-retry';
-        retry.setAttribute('aria-label', 'Retry Image');
-        retry.textContent = 'Retry';
-        img.replaceWith(wrap);
-        wrap.append(img, retry);
-      }
+      this.handlePreviewBrokenImage(img);
     };
     this.boundMediaLoad = event => {
       const img = event.target;
@@ -468,6 +465,7 @@ export class HybridEditor {
       if (wrap?.classList.contains('hybrid-broken-wrap')) {
         wrap.replaceWith(img);
       }
+      if (this.hoveredImageData?.img === img) this.updateImagePopover();
     };
 
     this.scroller.addEventListener('scroll', this.boundScroll);
@@ -527,9 +525,208 @@ export class HybridEditor {
     return popover;
   }
 
+  createImageOverlay() {
+    const pill = document.createElement('div');
+    pill.className = 'image-pill hybrid-image-pill';
+    pill.setAttribute('role', 'toolbar');
+    pill.setAttribute('aria-label', 'Image Actions');
+    pill.hidden = true;
+
+    this.imageStatus = document.createElement('span');
+    this.imageStatus.className = 'image-pill-status';
+
+    const makeBtn = (icon, label, action) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      setButtonIcon(button, icon, label);
+      button.onmousedown = event => event.preventDefault();
+      button.onclick = action;
+      return button;
+    };
+
+    this.imageRetryBtn = makeBtn('refresh', 'Retry Image', () => {
+      const data = this.hoveredImageData;
+      if (!data?.img?.isConnected || !data.src) return;
+      this.retryPreviewImage(data.img, data.src);
+    });
+    this.imageRetryBtn.hidden = true;
+    this.imageEditBtn = makeBtn('edit', 'Edit Image', () => {
+      const data = this.hoveredImageData;
+      if (!data) return;
+      this.hideImagePopover();
+      this.callbacks.onEditImage?.({
+        mode: 'hybrid',
+        blockIndex: data.blockIndex,
+        imageOrdinal: data.imageOrdinal,
+        src: data.src,
+        alt: data.alt,
+      });
+    });
+    this.imageCopyBtn = makeBtn('content_copy', 'Copy Image URL', () => {
+      const src = this.hoveredImageData?.src;
+      if (src) navigator.clipboard?.writeText(src).catch(() => {});
+    });
+    this.imageDeleteBtn = makeBtn('delete', 'Delete Image', () => {
+      const data = this.hoveredImageData;
+      if (!data || this.readonly) return;
+      this.hideImagePopover();
+      this.updateImageInBlock(data.blockIndex, data.imageOrdinal, null);
+    });
+
+    pill.append(this.imageStatus, this.imageRetryBtn, this.imageEditBtn, this.imageCopyBtn, this.imageDeleteBtn);
+    pill.addEventListener('pointerenter', () => clearTimeout(this.imageHideTimer));
+    pill.addEventListener('pointerleave', () => this.scheduleHideImage());
+    return pill;
+  }
+
+  handlePreviewBrokenImage(img) {
+    if (!img?.isConnected) return;
+    const rawSrc = img.dataset.originalSrc || img.getAttribute('src') || '';
+    if (rawSrc && !img.dataset.originalSrc && !/^blob:|^data:/i.test(rawSrc)) {
+      img.dataset.originalSrc = rawSrc;
+    }
+    img.dataset.broken = 'true';
+    if (!img.parentElement?.classList.contains('hybrid-broken-wrap')) {
+      const wrap = document.createElement('span');
+      wrap.className = 'hybrid-broken-wrap';
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'hybrid-image-retry';
+      retry.setAttribute('aria-label', 'Retry Image');
+      retry.textContent = 'Retry';
+      img.replaceWith(wrap);
+      wrap.append(img, retry);
+    }
+    if (this.hoveredImageData?.img === img) this.updateImagePopover();
+    if (
+      /^https?:\/\//i.test(rawSrc)
+      && img.dataset.proxyAttempted !== rawSrc
+      && typeof this.callbacks.fetchRemoteImage === 'function'
+    ) {
+      img.dataset.proxyAttempted = rawSrc;
+      void loadImageViaProxy(img, rawSrc, this.callbacks.fetchRemoteImage).then(ok => {
+        if (!ok) return;
+        const wrap = img.parentElement;
+        if (wrap?.classList.contains('hybrid-broken-wrap')) wrap.replaceWith(img);
+        if (this.hoveredImageData?.img === img) this.updateImagePopover();
+      });
+    }
+  }
+
+  retryPreviewImage(img, explicitSrc = '') {
+    const rawSrc = explicitSrc || img.dataset.originalSrc || img.getAttribute('src') || '';
+    if (!rawSrc) return;
+    if (!img.dataset.originalSrc && !/^blob:|^data:/i.test(rawSrc)) img.dataset.originalSrc = rawSrc;
+    const wrap = img.parentElement;
+    if (wrap?.classList.contains('hybrid-broken-wrap')) wrap.replaceWith(img);
+    void reloadImageSafely(img, rawSrc, {
+      fetchRemoteImage: this.callbacks.fetchRemoteImage,
+      onDone: () => {
+        if (this.hoveredImageData?.img === img) this.updateImagePopover();
+      },
+    });
+    if (this.hoveredImageData?.img === img) this.updateImagePopover();
+  }
+
+  previewImageData(img) {
+    const shell = img?.closest?.('.hybrid-block');
+    const preview = img?.closest?.('.hybrid-preview');
+    const blockIndex = Number(shell?.dataset.block);
+    if (!preview || !Number.isInteger(blockIndex) || blockIndex < 0) return null;
+    const imgs = [...preview.querySelectorAll('img:not(.ProseMirror-separator)')];
+    const imageOrdinal = imgs.indexOf(img);
+    if (imageOrdinal < 0) return null;
+    const rawSrc = img.dataset.originalSrc || img.getAttribute('src') || '';
+    const alt = img.getAttribute('alt') || '';
+    return { img, blockIndex, imageOrdinal, src: rawSrc, alt };
+  }
+
+  updateImagePopover() {
+    const data = this.hoveredImageData;
+    const img = data?.img;
+    if (!data || !img?.isConnected) { this.hideImagePopover(); return; }
+    const rect = img.getBoundingClientRect();
+    const hostRect = this.scroller.getBoundingClientRect();
+    if (hostRect.height < 24 || hostRect.width < 100 || rect.bottom < hostRect.top || rect.top > hostRect.bottom) {
+      this.hideImagePopover();
+      return;
+    }
+    const broken = img.dataset.broken === 'true' || (img.complete && img.naturalWidth === 0 && Boolean(data.src));
+    this.imageStatus.textContent = broken ? 'Broken Image' : (data.alt || 'No Alt Text');
+    this.imageStatus.classList.toggle('broken', broken);
+    this.imageRetryBtn.hidden = !broken;
+    this.imageEditBtn.disabled = this.readonly;
+    this.imageDeleteBtn.disabled = this.readonly;
+    this.imageOverlay.hidden = false;
+    const width = this.imageOverlay.offsetWidth || 200;
+    const height = this.imageOverlay.offsetHeight || 34;
+    const maxRight = Math.min(window.innerWidth - 8, hostRect.right - 6);
+    const left = Math.max(hostRect.left + 6, Math.min(rect.left, maxRight - width));
+    const aboveTop = rect.top - height - 6;
+    const belowTop = rect.bottom + 6;
+    const top = aboveTop >= hostRect.top + 4 ? aboveTop : Math.min(hostRect.bottom - height - 6, belowTop);
+    this.imageOverlay.style.left = `${Math.round(left)}px`;
+    this.imageOverlay.style.top = `${Math.round(top)}px`;
+  }
+
+  scheduleHideImage() {
+    clearTimeout(this.imageHideTimer);
+    this.imageHideTimer = setTimeout(() => {
+      if (!this.imageOverlay.matches(':hover')) this.hideImagePopover();
+    }, 150);
+  }
+
+  hideImagePopover() {
+    clearTimeout(this.imageHideTimer);
+    this.hoveredImageData = null;
+    this.imageOverlay.hidden = true;
+  }
+
+  updateImageInBlock(blockIndex, imageOrdinal, replacement) {
+    if (this.readonly || blockIndex < 0 || blockIndex >= this.blocks.length) return false;
+    const block = this.blocks[blockIndex];
+    const nextRaw = replaceMarkdownImageAt(block.raw, imageOrdinal, replacement);
+    if (nextRaw === null) return false;
+    this.remember(true);
+    const delta = nextRaw.length - block.raw.length;
+    this.body = this.body.slice(0, block.start) + nextRaw + this.body.slice(block.end);
+    if (!nextRaw.trim()) {
+      this.render(null, false, null, { preserveScroll: true });
+      this.onChange();
+      return true;
+    }
+    block.raw = nextRaw;
+    block.end += delta;
+    for (let next = blockIndex + 1; next < this.blocks.length; next++) {
+      this.blocks[next].start += delta;
+      this.blocks[next].end += delta;
+    }
+    const preview = this.host.children[blockIndex]?.querySelector('.hybrid-preview');
+    if (preview) this.renderPreviewContent(preview, block, blockIndex);
+    else this.render(null, false, null, { preserveScroll: true });
+    this.buildUnits();
+    this.onChange();
+    return true;
+  }
+
   previewPointerMove(event) {
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
+    if (this.imageOverlay.contains(target)) {
+      clearTimeout(this.imageHideTimer);
+    } else {
+      const rawImg = this.host.contains(target) ? target.closest('.hybrid-preview img') : null;
+      const img = rawImg && !rawImg.classList.contains('ProseMirror-separator') ? rawImg : null;
+      if (img) {
+        clearTimeout(this.imageHideTimer);
+        if (this.hoveredImageData?.img !== img) {
+          this.hoveredImageData = this.previewImageData(img);
+          this.updateImagePopover();
+        }
+      } else if (this.hoveredImageData) {
+        this.scheduleHideImage();
+      }
+    }
     if (this.linkPopover.contains(target)) { clearTimeout(this.linkHideTimer); return; }
     const link = this.host.contains(target) ? target.closest('.hybrid-preview a, .hybrid-live-link') : null;
     const href = link?.getAttribute('data-href') || link?.getAttribute('href');
@@ -907,7 +1104,7 @@ export class HybridEditor {
   }
 
   applyPreviewLigatures(preview) {
-    if (!preview || this.ligaturesMode !== 'aesthetic') return;
+    if (!preview || this.ligaturesMode !== 'aesthetic' || this.body.length > LIGATURE_LARGE_DOC_CEILING) return;
     const textNodes = [];
     const walker = document.createTreeWalker(preview, NodeFilter.SHOW_TEXT, {
       acceptNode(node) {
@@ -955,6 +1152,11 @@ export class HybridEditor {
       }
       if (this.ligaturesMode === 'aesthetic') this.applyPreviewLigatures(preview);
       this.highlightPreviewElement(preview);
+      for (const img of preview.querySelectorAll('img:not(.ProseMirror-separator)')) {
+        if (img.complete && img.naturalWidth === 0 && img.getAttribute('src')) {
+          this.handlePreviewBrokenImage(img);
+        }
+      }
     } catch {
       const raw = document.createElement('pre');
       raw.className = 'raw-block';
@@ -987,12 +1189,19 @@ export class HybridEditor {
     }
   }
 
-  buildPreviewElement(block, index) {
+  buildPreviewElement(block, index, { lazy = false } = {}) {
     const preview = document.createElement('div');
     preview.className = 'hybrid-preview tiptap';
     preview.tabIndex = 0;
     preview.setAttribute('role', 'button');
-    this.renderPreviewContent(preview, block, index);
+    if (lazy && block.raw.trim()) {
+      preview.dataset.lazyPreview = 'true';
+      preview.setAttribute('aria-label', `Edit Block ${index + 1}`);
+      const lineCount = Math.max(1, (block.raw.match(/\n/g) || []).length + 1);
+      preview.style.minHeight = `${Math.min(420, Math.max(24, lineCount * 22))}px`;
+    } else {
+      this.renderPreviewContent(preview, block, index);
+    }
 
     preview.onclick = event => {
       const liveIndex = Number(preview.parentElement?.dataset.block ?? index);
@@ -1026,20 +1235,7 @@ export class HybridEditor {
         event.stopPropagation();
         const wrap = event.target.closest('.hybrid-broken-wrap');
         const img = wrap?.querySelector('img');
-        if (img) {
-          const rawSrc = img.dataset.originalSrc || img.getAttribute('src') || '';
-          if (!img.dataset.originalSrc && rawSrc) img.dataset.originalSrc = rawSrc;
-          delete img.dataset.broken;
-          wrap.replaceWith(img);
-          try {
-            const parsed = new URL(rawSrc, window.location.href);
-            parsed.searchParams.set('_mbb_retry', String(Date.now()));
-            img.src = parsed.toString();
-          } catch {
-            img.src = '';
-            requestAnimationFrame(() => { if (img.isConnected) img.src = rawSrc; });
-          }
-        }
+        if (img) this.retryPreviewImage(img);
         return;
       }
       const link = event.target.closest('a');
@@ -1083,10 +1279,25 @@ export class HybridEditor {
     return preview;
   }
 
+  hydratePreview(index) {
+    if (index < 0 || index >= this.blocks.length) return;
+    const shell = this.host.children[index];
+    const preview = shell?.querySelector('.hybrid-preview[data-lazy-preview="true"]');
+    if (!preview) return;
+    delete preview.dataset.lazyPreview;
+    preview.style.minHeight = '';
+    this.previewObserver?.unobserve(shell);
+    this.renderPreviewContent(preview, this.blocks[index], index);
+    if (this.searchState.matches.length) this.applyPreviewSearchHighlightsForBlock(index);
+  }
+
   render(activeOffset = null, focus = true, cursorOffset = null, { preserveScroll = false } = {}) {
     const savedScrollTop = this.scroller.scrollTop;
+    this.previewObserver?.disconnect();
+    this.previewObserver = null;
     this.closeMenus();
     this.hideLinkPopover();
+    this.hideImagePopover();
     this.code?.destroy();
     this.code = null;
     this.activeIndex = null;
@@ -1094,9 +1305,23 @@ export class HybridEditor {
     this.host.replaceChildren();
     this.blocks = segmentMarkdown(this.body);
     if (!this.blocks.length) this.blocks = [{ start: 0, end: 0, raw: '', type: 'paragraph' }];
+    const initialActiveIdx = activeOffset !== null
+      ? Math.max(0, this.blocks.findIndex(block => activeOffset >= block.start && activeOffset < block.end))
+      : 0;
+    const useLazy = this.blocks.length > HYBRID_LAZY_THRESHOLD;
+    if (useLazy && typeof IntersectionObserver === 'function') {
+      this.previewObserver = new IntersectionObserver(entries => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const idx = Number(entry.target?.dataset?.block);
+          if (Number.isInteger(idx)) this.hydratePreview(idx);
+        }
+      }, { root: this.scroller, rootMargin: '600px 0px' });
+    }
     // Blank lines render like Visual: the first one between two content blocks is a paragraph-sized gap,
     // the others (leading, trailing, repeated) take no height until activated. Source still shows them all.
     const lastContentIndex = this.blocks.findLastIndex(block => block.type !== 'space');
+    const fragment = document.createDocumentFragment();
     this.blocks.forEach((block, index) => {
       const shell = document.createElement('section');
       shell.className = 'hybrid-block';
@@ -1108,11 +1333,14 @@ export class HybridEditor {
         shell.dataset.tightAfter = 'true';
       }
       shell.dataset.block = index;
-      shell.append(this.controls(index), this.buildPreviewElement(block, index));
+      const lazy = useLazy && block.type !== 'space' && Math.abs(index - initialActiveIdx) > HYBRID_LAZY_WINDOW;
+      shell.append(this.controls(index), this.buildPreviewElement(block, index, { lazy }));
       shell.addEventListener('pointermove', () => this.scheduleAlignControls(shell));
       shell.addEventListener('focusin', () => this.scheduleAlignControls(shell));
-      this.host.append(shell);
+      fragment.append(shell);
+      if (lazy && this.previewObserver) this.previewObserver.observe(shell);
     });
+    this.host.append(fragment);
     this.buildUnits();
     if (activeOffset !== null) {
       const index = this.blocks.findIndex(block => activeOffset >= block.start && activeOffset < block.end);
@@ -1143,6 +1371,7 @@ export class HybridEditor {
     if (!this.canRestoreIncrementally(oldIndex)) return false;
     this.closeMenus();
     this.hideLinkPopover();
+    this.hideImagePopover();
     this.code?.destroy();
     this.code = null;
     this.activeIndex = null;
@@ -1315,7 +1544,7 @@ export class HybridEditor {
                 this.blocks[next].end += delta;
               }
               shell.classList.toggle('list-block', (block.type === 'list' || block.type === 'taskList' || isListBlockMarkdown(raw)));
-              this.buildUnits();
+              this.updateUnitsForActiveBlock(this.activeIndex, delta);
               this.onChange();
             }
             if (update.docChanged || update.selectionSet) {
@@ -2585,51 +2814,85 @@ export class HybridEditor {
     return target instanceof Element && Boolean(target.closest('input, textarea, select, dialog, .properties-panel, #find-bar, #folder-sidebar, #outline-docked-pane, .drafts-panel, .popup-menu'));
   }
 
+  unitsForBlock(blockIndex) {
+    const block = this.blocks[blockIndex];
+    if (!block) return [];
+    const shell = this.host.children[blockIndex];
+    const isList = (block.type === 'list' || block.type === 'taskList') && isListBlockMarkdown(block.raw);
+    if (isList && shell) {
+      const items = parseMarkdownListItems(block.raw);
+      const preview = shell.querySelector('.hybrid-preview');
+      const isHydrated = preview && preview.dataset.lazyPreview !== 'true';
+      const lisCount = isHydrated ? preview.querySelectorAll('li').length : items.length;
+      if (items.length && items.length === lisCount) {
+        return items.map(item => ({
+          kind: 'listItem',
+          blockIndex,
+          itemIndex: item.index,
+          start: block.start + item.startOffset,
+          end: block.start + item.endOffset,
+          ownEnd: block.start + item.ownEndOffset,
+          offsetInBlock: item.startOffset,
+          indent: item.indent,
+          startLine: item.startLine,
+          ownEndLine: item.ownEndLine,
+          raw: this.body.slice(block.start + item.startOffset, block.start + item.endOffset),
+          type: 'listItem',
+        }));
+      }
+    }
+    return [{
+      kind: 'block',
+      blockIndex,
+      itemIndex: null,
+      start: block.start,
+      end: block.end,
+      ownEnd: block.end,
+      offsetInBlock: 0,
+      indent: 0,
+      startLine: 0,
+      ownEndLine: 0,
+      raw: block.raw,
+      type: block.type,
+    }];
+  }
+
   buildUnits() {
     const units = [];
-    this.blocks.forEach((block, blockIndex) => {
-      const shell = this.host.children[blockIndex];
-      const isList = (block.type === 'list' || block.type === 'taskList') && isListBlockMarkdown(block.raw);
-      if (isList && shell) {
-        const items = parseMarkdownListItems(block.raw);
-        const preview = shell.querySelector('.hybrid-preview');
-        const lisCount = preview ? preview.querySelectorAll('li').length : items.length;
-        if (items.length && items.length === lisCount) {
-          for (const item of items) {
-            units.push({
-              kind: 'listItem',
-              blockIndex,
-              itemIndex: item.index,
-              start: block.start + item.startOffset,
-              end: block.start + item.endOffset,
-              ownEnd: block.start + item.ownEndOffset,
-              offsetInBlock: item.startOffset,
-              indent: item.indent,
-              startLine: item.startLine,
-              ownEndLine: item.ownEndLine,
-              raw: this.body.slice(block.start + item.startOffset, block.start + item.endOffset),
-              type: 'listItem',
-            });
-          }
-          return;
-        }
-      }
-      units.push({
-        kind: 'block',
-        blockIndex,
-        itemIndex: null,
-        start: block.start,
-        end: block.end,
-        ownEnd: block.end,
-        offsetInBlock: 0,
-        indent: 0,
-        startLine: 0,
-        ownEndLine: 0,
-        raw: block.raw,
-        type: block.type,
-      });
-    });
+    for (let blockIndex = 0; blockIndex < this.blocks.length; blockIndex++) {
+      for (const unit of this.unitsForBlock(blockIndex)) units.push(unit);
+    }
     this.units = units;
+  }
+
+  updateUnitsForActiveBlock(blockIndex, delta) {
+    if (!this.units.length || blockIndex < 0 || blockIndex >= this.blocks.length) {
+      this.buildUnits();
+      return;
+    }
+    let startIdx = -1;
+    let endIdx = -1;
+    for (let i = 0; i < this.units.length; i++) {
+      if (this.units[i].blockIndex === blockIndex) {
+        if (startIdx < 0) startIdx = i;
+        endIdx = i + 1;
+      } else if (endIdx >= 0) {
+        break;
+      }
+    }
+    if (startIdx < 0) {
+      this.buildUnits();
+      return;
+    }
+    if (delta) {
+      for (let i = endIdx; i < this.units.length; i++) {
+        this.units[i].start += delta;
+        this.units[i].end += delta;
+        this.units[i].ownEnd += delta;
+      }
+    }
+    const replacement = this.unitsForBlock(blockIndex);
+    this.units.splice(startIdx, endIdx - startIdx, ...replacement);
   }
 
   unitIndexForOffset(offset) {
@@ -2853,9 +3116,9 @@ export class HybridEditor {
     if (this.readonly || event.button !== 0) return;
     if (event.target.closest?.('.hybrid-block-controls, .hybrid-insert-menu, .hybrid-action-menu, .hybrid-turn-menu, .hybrid-slash-menu, .multi-block-bar, .properties-panel, .cm-editor, summary, button, input, select, a')) return;
     const hostRect = this.scroller.getBoundingClientRect();
-    const previews = [...this.host.querySelectorAll('.hybrid-block:not(.blank-block) > :is(.hybrid-preview, .hybrid-source)')];
-    const lefts = previews.map(element => element.getBoundingClientRect().left).filter(Number.isFinite);
-    const previewLeft = lefts.length ? Math.min(...lefts) : hostRect.left + 108;
+    const firstPreview = this.host.querySelector('.hybrid-block:not(.blank-block) > :is(.hybrid-preview, .hybrid-source)');
+    const firstLeft = firstPreview ? firstPreview.getBoundingClientRect().left : NaN;
+    const previewLeft = Number.isFinite(firstLeft) ? firstLeft : hostRect.left + 108;
     const shells = [...this.host.children];
     const lastShell = shells.at(-1);
     const lastBottom = lastShell ? lastShell.getBoundingClientRect().bottom : hostRect.top;
@@ -3635,7 +3898,8 @@ export class HybridEditor {
     this.searchState = { matches: [], activeIndex: -1, query: '', caseSensitive: false, regex: false };
     this.code?.dispatch({ effects: [setHybridSearchEffect.of(Decoration.none), refreshLivePreviewEffect.of(null)] });
     for (const shell of this.host.children) {
-      clearPreviewSearchMarks(shell.querySelector('.hybrid-preview'));
+      const preview = shell.querySelector('.hybrid-preview');
+      if (preview && preview.dataset.lazyPreview !== 'true') clearPreviewSearchMarks(preview);
     }
   }
 
@@ -3673,19 +3937,26 @@ export class HybridEditor {
 
   applyPreviewSearchHighlightsForBlock(blockIndex) {
     const shell = this.host.children[blockIndex];
-    const preview = shell?.querySelector('.hybrid-preview');
+    let preview = shell?.querySelector('.hybrid-preview');
     if (!preview) return;
-    clearPreviewSearchMarks(preview);
     const block = this.blocks[blockIndex];
     const { matches, activeIndex, query, caseSensitive, regex } = this.searchState;
-    if (!block || !matches.length || !query) return;
     const blockMatches = [];
-    for (let globalIndex = 0; globalIndex < matches.length; globalIndex++) {
-      const match = matches[globalIndex];
-      if (match.from < block.end && match.to > block.start) {
-        blockMatches.push({ match, globalIndex });
+    if (block && matches.length && query) {
+      for (let globalIndex = 0; globalIndex < matches.length; globalIndex++) {
+        const match = matches[globalIndex];
+        if (match.from < block.end && match.to > block.start) {
+          blockMatches.push({ match, globalIndex });
+        }
       }
     }
+    if (preview.dataset.lazyPreview === 'true') {
+      if (!blockMatches.length) return;
+      this.hydratePreview(blockIndex);
+      preview = shell?.querySelector('.hybrid-preview');
+      if (!preview) return;
+    }
+    clearPreviewSearchMarks(preview);
     if (!blockMatches.length) return;
     const { text } = collectPreviewTextNodes(preview);
     if (!text) return;
@@ -3855,10 +4126,13 @@ export class HybridEditor {
 
   destroy() {
     this.destroyed = true;
+    this.previewObserver?.disconnect();
+    this.previewObserver = null;
     this.removeClipboard();
     this.closeMenus();
     this.callbacks.linkPicker?.close();
     this.hideLinkPopover();
+    this.hideImagePopover();
     this.endDrag();
     this.bubbleListeners.clear();
     this.scroller.removeEventListener('scroll', this.boundScroll);
@@ -3877,6 +4151,7 @@ export class HybridEditor {
     this.multiBar.remove();
     this.slashMenu.remove();
     this.linkPopover.remove();
+    this.imageOverlay.remove();
     this.code?.destroy();
     this.host.replaceChildren();
   }

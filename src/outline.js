@@ -3,7 +3,7 @@ import { setButtonIcon } from './icons.js';
 import { matchOpeningFence, isClosingFence } from './code-fence.js';
 import { cleanHeadingLabel, slugifyHeading, extractMarkdownHeadings, enrichOutlineHeadings } from './heading-links.js';
 
-export function extractOutlineHeadings(editor) {
+export function extractOutlineHeadings(editor, { includeLineIndices = false } = {}) {
   if (!editor) return [];
   if (editor.mode === 'visual' && editor.editor) {
     const headings = [];
@@ -23,10 +23,10 @@ export function extractOutlineHeadings(editor) {
         });
       }
     });
-    const sourceHeadings = extractMarkdownHeadings(editor.val());
+    const sourceHeadings = includeLineIndices ? extractMarkdownHeadings(editor.val()) : null;
     return enrichOutlineHeadings(headings.map((item, idx) => ({
       ...item,
-      lineIndex: sourceHeadings[idx]?.lineIndex,
+      lineIndex: sourceHeadings?.[idx]?.lineIndex,
       slug: slugifyHeading(item.text),
     })));
   }
@@ -154,6 +154,7 @@ export class DocumentOutline {
     this.onModeChange = onModeChange;
     this.mode = 'off';
     this.headings = [];
+    this.headingsSignature = '';
     this.activeIndex = -1;
     this.hidePopoverTimer = null;
     this.rafPending = false;
@@ -226,7 +227,11 @@ export class DocumentOutline {
     if (this.mode === 'off') return;
     const editor = this.getEditor();
     this.headings = extractOutlineHeadings(editor);
-    this.renderLists();
+    const sig = this.headings.map(h => `${h.level}:${h.text}`).join('\u0000');
+    if (sig !== this.headingsSignature) {
+      this.headingsSignature = sig;
+      this.renderLists();
+    }
     this.updateActiveHeading();
   }
 

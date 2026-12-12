@@ -1246,6 +1246,90 @@ fn create_directory(state: tauri::State<AppState>, path: String) -> Result<Strin
     createDirectoryImpl(Path::new(&path))
 }
 
+#[cfg(windows)]
+fn moveToRecycleBin(path: &Path) -> Result<String, StorageError> {
+    use std::os::windows::ffi::OsStrExt;
+    #[cfg_attr(target_pointer_width = "32", repr(C, packed(1)))]
+    #[cfg_attr(target_pointer_width = "64", repr(C))]
+    struct SHFileOpStructW {
+        hwnd: *mut c_void,
+        wFunc: u32,
+        pFrom: *const u16,
+        pTo: *const u16,
+        fFlags: u16,
+        fAnyOperationsAborted: i32,
+        hNameMappings: *mut c_void,
+        lpszProgressTitle: *const u16,
+    }
+    #[link(name = "shell32")]
+    extern "system" {
+        fn SHFileOperationW(lpFileOp: *mut SHFileOpStructW) -> i32;
+    }
+
+    let (logical, clean, _meta) = validateDeletablePath(path)?;
+    let mut wide: Vec<u16> = Path::new(&clean).as_os_str().encode_wide().collect();
+    if wide.is_empty() || wide.contains(&0) {
+        return Err(StorageError::io("Invalid path."));
+    }
+    wide.push(0);
+    wide.push(0);
+    let _ = logical;
+
+    const FO_DELETE: u32 = 0x0003;
+    const FOF_SILENT: u16 = 0x0004;
+    const FOF_NOCONFIRMATION: u16 = 0x0010;
+    const FOF_ALLOWUNDO: u16 = 0x0040;
+    const FOF_NOERRORUI: u16 = 0x0400;
+
+    let mut op = SHFileOpStructW {
+        hwnd: std::ptr::null_mut(),
+        wFunc: FO_DELETE,
+        pFrom: wide.as_ptr(),
+        pTo: std::ptr::null(),
+        fFlags: FOF_SILENT | FOF_NOCONFIRMATION | FOF_ALLOWUNDO | FOF_NOERRORUI,
+        fAnyOperationsAborted: 0,
+        hNameMappings: std::ptr::null_mut(),
+        lpszProgressTitle: std::ptr::null(),
+    };
+    let code = unsafe { SHFileOperationW(&mut op) };
+    if code != 0 || op.fAnyOperationsAborted != 0 {
+        return Err(StorageError::io(format!(
+            "Could not move item to Recycle Bin (error {code})."
+        )));
+    }
+    Ok(clean)
+}
+
+#[cfg(not(windows))]
+fn moveToRecycleBin(path: &Path) -> Result<String, StorageError> {
+    let (logical, clean, meta) = validateDeletablePath(path)?;
+    if meta.is_dir() {
+        fs::remove_dir_all(&logical).map_err(StorageError::io)?;
+    } else {
+        fs::remove_file(&logical).map_err(StorageError::io)?;
+    }
+    Ok(clean)
+}
+
+fn validateDeletablePath(path: &Path) -> Result<(PathBuf, String, fs::Metadata), StorageError> {
+    let meta = fs::symlink_metadata(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            StorageError::missing("Item no longer exists.")
+        } else {
+            StorageError::io(error)
+        }
+    })?;
+    let logical = normalizeLogicalPath(path)?;
+    let clean = normalizeDisplayPath(&logical);
+    let hasNormal = logical
+        .components()
+        .any(|component| matches!(component, Component::Normal(_)));
+    if !hasNormal || logical.parent().is_none() {
+        return Err(StorageError::io("Cannot delete a drive or share root."));
+    }
+    Ok((logical, clean, meta))
+}
+
 #[tauri::command]
 fn rename_path(
     state: tauri::State<AppState>,
@@ -1254,6 +1338,129 @@ fn rename_path(
 ) -> Result<String, StorageError> {
     let _writeGuard = state.writeLock.lock().map_err(StorageError::io)?;
     renamePathImpl(Path::new(&oldPath), Path::new(&newPath))
+}
+
+#[tauri::command]
+fn delete_path(state: tauri::State<AppState>, path: String) -> Result<String, StorageError> {
+    let _writeGuard = state.writeLock.lock().map_err(StorageError::io)?;
+    moveToRecycleBin(Path::new(&path))
+}
+
+#[derive(Debug, Serialize)]
+struct RemoteImagePayload {
+    mime: String,
+    dataBase64: String,
+}
+
+const MAX_REMOTE_IMAGE_BYTES: usize = 15 * 1024 * 1024;
+
+fn isUnsafeRemoteIp(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || v4.is_documentation()
+        }
+        std::net::IpAddr::V6(v6) => {
+            let first = v6.segments()[0];
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (first & 0xfe00) == 0xfc00
+                || (first & 0xffc0) == 0xfe80
+                || v6
+                    .to_ipv4_mapped()
+                    .is_some_and(|v4| isUnsafeRemoteIp(std::net::IpAddr::V4(v4)))
+        }
+    }
+}
+
+fn validateRemoteImageUrl(raw: &str) -> Result<reqwest::Url, StorageError> {
+    let parsed = reqwest::Url::parse(raw.trim())
+        .map_err(|_| StorageError::io("Enter a complete HTTP(S) image URL."))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(StorageError::io("Only HTTP(S) image URLs are supported."));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(StorageError::io("Image URLs cannot include credentials."));
+    }
+    let Some(hostStr) = parsed.host_str() else {
+        return Err(StorageError::io("Image URL must include a host."));
+    };
+    let cleanHost = hostStr.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = cleanHost.parse::<std::net::IpAddr>() {
+        if isUnsafeRemoteIp(ip) {
+            return Err(StorageError::io("Private or loopback image hosts are blocked."));
+        }
+    } else {
+        let lower = cleanHost.to_ascii_lowercase();
+        if lower == "localhost" || lower.ends_with(".localhost") || lower.ends_with(".local") {
+            return Err(StorageError::io("Local network image hosts are blocked."));
+        }
+    }
+    Ok(parsed)
+}
+
+#[tauri::command]
+async fn fetch_remote_image(url: String) -> Result<RemoteImagePayload, StorageError> {
+    let parsed = validateRemoteImageUrl(&url)?;
+    let redirectPolicy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 {
+            return attempt.error("Too many redirects.");
+        }
+        if validateRemoteImageUrl(attempt.url().as_str()).is_err() {
+            return attempt.error("Blocked unsafe redirect target.");
+        }
+        attempt.follow()
+    });
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .redirect(redirectPolicy)
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 MarkdownBBCode/0.2")
+        .build()
+        .map_err(StorageError::io)?;
+    let mut response = client
+        .get(parsed)
+        .send()
+        .await
+        .map_err(StorageError::io)?
+        .error_for_status()
+        .map_err(StorageError::io)?;
+    validateRemoteImageUrl(response.url().as_str())?;
+    let contentType = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if !contentType.starts_with("image/") {
+        return Err(StorageError::io("Remote resource did not return an image content type."));
+    }
+    if response
+        .content_length()
+        .is_some_and(|len| len > MAX_REMOTE_IMAGE_BYTES as u64)
+    {
+        return Err(StorageError::io("Remote image exceeds the 15 MB size limit."));
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(StorageError::io)? {
+        if bytes.len() + chunk.len() > MAX_REMOTE_IMAGE_BYTES {
+            return Err(StorageError::io("Remote image exceeds the 15 MB size limit."));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(RemoteImagePayload {
+        mime: contentType,
+        dataBase64: base64::engine::general_purpose::STANDARD.encode(&bytes),
+    })
 }
 
 #[tauri::command]
@@ -2451,6 +2658,8 @@ fn main() {
             create_file,
             create_directory,
             rename_path,
+            delete_path,
+            fetch_remote_image,
             reveal_in_explorer,
             app_runtime_info,
             get_theme_preference,
@@ -3439,5 +3648,41 @@ mod tests {
         assert!(paths.contains(&"nested.txt"));
         assert!(!paths.contains(&"hidden.md"));
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn validates_deletable_paths_safely() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("notes.md");
+        let dir = root.path().join("docs");
+        fs::write(&file, "# Notes").unwrap();
+        fs::create_dir(&dir).unwrap();
+        assert!(validateDeletablePath(&file).is_ok());
+        assert!(validateDeletablePath(&dir).is_ok());
+
+        let missing = root.path().join("missing.md");
+        let errMissing = validateDeletablePath(&missing).unwrap_err();
+        assert_eq!(errMissing.kind, "missing");
+
+        #[cfg(windows)]
+        {
+            assert!(validateDeletablePath(Path::new("C:\\")).is_err());
+            assert!(validateDeletablePath(Path::new("\\\\server\\share")).is_err());
+        }
+    }
+
+    #[test]
+    fn validates_remote_image_urls() {
+        assert!(validateRemoteImageUrl("https://images.steamusercontent.com/ugc/123/456/").is_ok());
+        assert!(validateRemoteImageUrl("http://staticdelivery.nexusmods.com/mods/1/images/2").is_ok());
+        assert!(validateRemoteImageUrl("file:///C:/secret.png").is_err());
+        assert!(validateRemoteImageUrl("data:image/png;base64,AAA").is_err());
+        assert!(validateRemoteImageUrl("https://user:pass@example.com/pic.png").is_err());
+        assert!(validateRemoteImageUrl("http://localhost:8080/a.png").is_err());
+        assert!(validateRemoteImageUrl("http://127.0.0.1/a.png").is_err());
+        assert!(validateRemoteImageUrl("http://192.168.1.5/a.png").is_err());
+        assert!(validateRemoteImageUrl("http://10.0.0.1/a.png").is_err());
+        assert!(validateRemoteImageUrl("http://169.254.169.254/latest/meta-data").is_err());
+        assert!(validateRemoteImageUrl("http://[::1]/a.png").is_err());
     }
 }

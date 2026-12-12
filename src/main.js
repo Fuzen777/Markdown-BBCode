@@ -23,7 +23,7 @@ import { sourceUnits, editingUnit, mappedOffset, ownsOffset } from './lint/lint-
 import { DISMISSABLE_PROMPTS, normalizeDismissedPrompts } from './prompts.js';
 import { FolderBrowser } from './folder-browser.js';
 import { DiffDialog } from './diff-dialog.js';
-import { detectTextFormat, normalizeFolderPath, parentDirectory, addRecentFolder, relocatedPath } from './folder-browser-model.js';
+import { detectTextFormat, normalizeFolderPath, parentDirectory, folderLabel, isPathInsideRoot, addRecentFolder, relocatedPath } from './folder-browser-model.js';
 import { shortcutKey, isTurnIntoShortcut, isSettingsShortcut, isAddPropertyShortcut, isPlainPasteShortcut } from './shortcuts.js';
 import { installContextMenuGuard } from './context-menu.js';
 import { openPopupMenu } from './popup-menu.js';
@@ -52,6 +52,8 @@ const backend = {
   createFile: (path, content = '') => invoke('create_file', { path, content }),
   createDirectory: path => invoke('create_directory', { path }),
   renamePath: (oldPath, newPath) => invoke('rename_path', { oldPath, newPath }),
+  deletePath: path => invoke('delete_path', { path }),
+  fetchRemoteImage: url => invoke('fetch_remote_image', { url }),
   revealInExplorer: path => invoke('reveal_in_explorer', { path }),
   runtimeInfo: () => invoke('app_runtime_info'),
   getThemePreference: () => invoke('get_theme_preference'),
@@ -109,6 +111,11 @@ let trackedFormatDocId = null;
 let trackedExplicitFormat = null;
 let drainingPendingPaths = false;
 let drainPendingPathsAgain = false;
+let deferredCaptureTimer = null;
+let lastEditTimestamp = 0;
+let lastTabsSignature = '';
+let cachedWordSource = null;
+let cachedWordCount = 0;
 const closedTabs = [];
 const tabActivationHistory = [];
 const tabHistoryStore = new TabHistoryStore();
@@ -183,12 +190,46 @@ function handleExternalSync(documentRecord, info) {
 }
 
 // ==> Section 2 - Editor And Tab Rendering <==
+function isWhitespaceChar(code) {
+  return code === 32 || code === 9 || code === 10 || code === 13 || code === 11 || code === 12 || code === 160 || code === 0xfeff;
+}
+
 function countWords(source) {
-  let body = source;
-  try { body = readDocumentSource(source).body; }
-  catch { /* fall back to full source */ }
-  const trimmed = body.trim();
-  return trimmed ? trimmed.split(/\s+/).length : 0;
+  if (typeof source !== 'string' || !source) return 0;
+  if (source === cachedWordSource) return cachedWordCount;
+  let bodyStart = 0;
+  if (source.startsWith('---')) {
+    const firstNl = source.indexOf('\n');
+    if (firstNl > 0 && /^---[ \t]*\r?$/.test(source.slice(0, firstNl))) {
+      let cursor = firstNl + 1;
+      while (cursor < source.length) {
+        const nl = source.indexOf('\n', cursor);
+        const lineEnd = nl < 0 ? source.length : nl;
+        const line = source.slice(cursor, lineEnd > cursor && source[lineEnd - 1] === '\r' ? lineEnd - 1 : lineEnd);
+        if (/^---[ \t]*$/.test(line)) {
+          bodyStart = nl < 0 ? source.length : nl + 1;
+          break;
+        }
+        if (nl < 0) break;
+        cursor = nl + 1;
+      }
+    }
+  }
+  let words = 0;
+  let inWord = false;
+  for (let i = bodyStart; i < source.length; i++) {
+    const code = source.charCodeAt(i);
+    const space = code <= 160 ? isWhitespaceChar(code) : /\s/.test(source[i]);
+    if (space) {
+      inWord = false;
+    } else if (!inWord) {
+      inWord = true;
+      words++;
+    }
+  }
+  cachedWordSource = source;
+  cachedWordCount = words;
+  return words;
 }
 
 function updateBBCodePreview() {
@@ -525,45 +566,53 @@ function render() {
     pendingTabRender = true;
   } else {
     pendingTabRender = false;
-    elements.tabs.replaceChildren();
-    for (const documentRecord of visibleTabs()) {
-      const tabGroup = document.createElement('div');
-      tabGroup.className = 'tab-group';
-      tabGroup.dataset.tabId = documentRecord.id;
-      tabGroup.dataset.pinned = String(Boolean(documentRecord.pinned));
-      tabGroup.classList.toggle('active', documentRecord.id === store.activeId);
-      tabGroup.onmousedown = event => { if (event.button === 1) event.preventDefault(); };
-      tabGroup.onauxclick = event => {
-        if (event.button !== 1) return;
-        event.preventDefault();
-        if (!documentRecord.pinned) void runAction(() => closeTab(documentRecord));
-      };
-      tabGroup.oncontextmenu = event => {
-        event.preventDefault();
-        openPopupMenu(event.clientX, event.clientY, tabMenuItems(documentRecord), { className: 'tab-context-menu' });
-      };
-      const tab = document.createElement('button');
-      tab.className = 'tab';
-      tab.role = 'tab';
-      tab.setAttribute('aria-selected', String(documentRecord.id === store.activeId));
+    const tabs = visibleTabs();
+    const nextSignature = `${tabCloseMode}|${store.activeId}|` + tabs.map(documentRecord => {
       const changed = documentRecord.content !== documentRecord.savedContent;
-      tab.textContent = `${documentName(documentRecord)}${documentRecord.error ? ' !' : changed ? ' •' : ''}`;
-      if (documentRecord.pinned) {
-        tab.prepend(createIcon('push_pin'));
-        tab.setAttribute('aria-label', `Pinned: ${tab.textContent}`);
+      return `${documentRecord.id}:${documentName(documentRecord)}:${documentRecord.path || ''}:${Boolean(documentRecord.pinned)}:${Boolean(changed)}:${documentRecord.error ? '!' : ''}`;
+    }).join('|');
+    if (nextSignature !== lastTabsSignature) {
+      lastTabsSignature = nextSignature;
+      elements.tabs.replaceChildren();
+      for (const documentRecord of tabs) {
+        const tabGroup = document.createElement('div');
+        tabGroup.className = 'tab-group';
+        tabGroup.dataset.tabId = documentRecord.id;
+        tabGroup.dataset.pinned = String(Boolean(documentRecord.pinned));
+        tabGroup.classList.toggle('active', documentRecord.id === store.activeId);
+        tabGroup.onmousedown = event => { if (event.button === 1) event.preventDefault(); };
+        tabGroup.onauxclick = event => {
+          if (event.button !== 1) return;
+          event.preventDefault();
+          if (!documentRecord.pinned) void runAction(() => closeTab(documentRecord));
+        };
+        tabGroup.oncontextmenu = event => {
+          event.preventDefault();
+          openPopupMenu(event.clientX, event.clientY, tabMenuItems(documentRecord), { className: 'tab-context-menu' });
+        };
+        const tab = document.createElement('button');
+        tab.className = 'tab';
+        tab.role = 'tab';
+        tab.setAttribute('aria-selected', String(documentRecord.id === store.activeId));
+        const changed = documentRecord.content !== documentRecord.savedContent;
+        tab.textContent = `${documentName(documentRecord)}${documentRecord.error ? ' !' : changed ? ' •' : ''}`;
+        if (documentRecord.pinned) {
+          tab.prepend(createIcon('push_pin'));
+          tab.setAttribute('aria-label', `Pinned: ${tab.textContent}`);
+        }
+        tab.title = documentRecord.path || 'Recoverable Draft';
+        tab.onclick = () => runAction(() => activate(documentRecord.id));
+        tabGroup.append(tab);
+        if (!documentRecord.pinned && tabCloseMode !== 'off') {
+          const closeButton = document.createElement('button');
+          closeButton.className = 'close-tab';
+          setButtonIcon(closeButton, 'close', `Close ${documentName(documentRecord)}`);
+          closeButton.setAttribute('aria-label', `Close ${documentName(documentRecord)}`);
+          closeButton.onclick = () => runAction(() => closeTab(documentRecord));
+          tabGroup.append(closeButton);
+        }
+        elements.tabs.append(tabGroup);
       }
-      tab.title = documentRecord.path || 'Recoverable Draft';
-      tab.onclick = () => runAction(() => activate(documentRecord.id));
-      tabGroup.append(tab);
-      if (!documentRecord.pinned && tabCloseMode !== 'off') {
-        const closeButton = document.createElement('button');
-        closeButton.className = 'close-tab';
-        setButtonIcon(closeButton, 'close', `Close ${documentName(documentRecord)}`);
-        closeButton.setAttribute('aria-label', `Close ${documentName(documentRecord)}`);
-        closeButton.onclick = () => runAction(() => closeTab(documentRecord));
-        tabGroup.append(closeButton);
-      }
-      elements.tabs.append(tabGroup);
     }
   }
   const draftCount = hiddenDrafts(store.documents).length;
@@ -617,8 +666,44 @@ function render() {
   settingsDialog?.sync();
 }
 
-function capture() {
+function markActiveTabDirty() {
+  const activeDocument = store.active;
+  if (!activeDocument) return;
+  const tabEl = elements.tabs.querySelector(`.tab-group[data-tab-id="${CSS.escape(activeDocument.id)}"] > .tab`);
+  if (tabEl && !activeDocument.error) {
+    const labelText = `${documentName(activeDocument)} •`;
+    if (activeDocument.pinned) {
+      const textNode = [...tabEl.childNodes].find(node => node.nodeType === 3);
+      if (textNode) textNode.nodeValue = labelText;
+      tabEl.setAttribute('aria-label', `Pinned: ${labelText}`);
+    } else if (tabEl.textContent !== labelText) {
+      tabEl.textContent = labelText;
+    }
+    lastTabsSignature = '';
+  }
+  if (!activeDocument.error && !globalError && activeDocument.path) {
+    elements['save-status'].textContent = 'Saving…';
+  }
+}
+
+function capture({ typing = false } = {}) {
   if (loadingDocument || !store.active) return;
+  lastEditTimestamp = Date.now();
+  if (typing && editor.mode === 'visual' && editor.isLargeDocument()) {
+    markActiveTabDirty();
+    scheduleSave();
+    clearTimeout(deferredCaptureTimer);
+    deferredCaptureTimer = setTimeout(() => {
+      deferredCaptureTimer = null;
+      capture({ typing: false });
+    }, 220);
+    return;
+  }
+  if (deferredCaptureTimer) {
+    clearTimeout(deferredCaptureTimer);
+    deferredCaptureTimer = null;
+  }
+  editor.flushPendingVisualWork?.();
   const currentValue = editor.val();
   if (currentValue === baselineValue) return;
   store.active.content = currentValue;
@@ -632,7 +717,10 @@ function capture() {
 function scheduleSave() {
   clearTimeout(recoveryTimer);
   clearTimeout(autosaveTimer);
-  recoveryTimer = setTimeout(() => { void persist().catch(() => {}); }, 250);
+  let totalChars = 0;
+  for (const docRecord of store.documents) totalChars += docRecord.content?.length ?? 0;
+  const recoveryDelay = totalChars > 100_000 ? 1000 : 250;
+  recoveryTimer = setTimeout(() => { void persist().catch(() => {}); }, recoveryDelay);
   autosaveTimer = setTimeout(() => {
     void Promise.allSettled(store.documents.filter(documentRecord => documentRecord.path && !documentRecord.error).map(documentRecord => store.flush(documentRecord)))
       .then(() => persist()).catch(() => {});
@@ -640,6 +728,8 @@ function scheduleSave() {
 }
 
 function showDocument() {
+  clearTimeout(deferredCaptureTimer);
+  deferredCaptureTimer = null;
   if (loadedHistoryDocId && tabHistoryStore.entries.has(loadedHistoryDocId) && editor) {
     editor.exportTabState();
   }
@@ -797,6 +887,10 @@ function rawSourceOffset(raw, offset) {
 
 function trackEditingBlock() {
   if (!lintController?.enabled || loadingDocument || !store.active || editor.readonly || editingSession?.finishing) return;
+  if ((store.active.content?.length ?? 0) > lintController.largeFileBytes && editor.isLargeDocument()) {
+    if (editingSession) { editingSession = null; showLintResult(); }
+    return;
+  }
   const surface = editor.sourceMode() ? editor.sourceElement : editor.mode === 'hybrid' ? editor.hybridView?.code?.contentDOM : editor.editor?.view.dom;
   if (!surface?.contains(document.activeElement)) return;
   const text = editor.val();
@@ -1243,7 +1337,7 @@ async function resolveLocalTargetInfo(target, { isWiki = false } = {}) {
 }
 
 function jumpToHeadingAnchor(fragment, { x, y } = {}) {
-  const headings = enrichOutlineHeadings(extractOutlineHeadings(editor));
+  const headings = enrichOutlineHeadings(extractOutlineHeadings(editor, { includeLineIndices: true }));
   const matches = matchHeadingTargets(headings, fragment);
   if (!matches.length) {
     showToast({ title: 'Heading Not Found', body: `#${String(fragment || '').replace(/^#+/, '')}` });
@@ -1338,6 +1432,7 @@ function settingsHost() {
       propertiesPanel: store.propertiesPanel.behavior,
       tabCloseButton: normalizeTabCloseButton(store.preferences.tabCloseButton),
       ligatures: normalizeLigaturesMode(store.preferences.ligatures),
+      collapseSiblings: Boolean(store.folderBrowser.collapseSiblings),
       linkSearch: normalizeLinkSearchSettings(store.preferences.linkSearch),
       lint: store.lint,
       project: store.lint.enabled ? projectLintState : null,
@@ -1379,6 +1474,7 @@ function settingsHost() {
       settingsDialog?.sync();
       await persist();
     }),
+    setCollapseSiblings: enabled => runAction(() => setCollapseSiblings(enabled)),
     setLintEnabled: enabled => runAction(() => setLintEnabled(enabled)),
     updateLint: patch => runAction(() => updateLintSettings(patch)),
     loadPresetConfig: preset => loadPresetConfig(preset),
@@ -1393,6 +1489,15 @@ async function changeTheme(theme) {
   themePreference = await switchTheme(theme, backend.setThemePreference);
   renderThemeSwitch(elements['theme-switch'], themePreference);
   settingsDialog?.sync();
+}
+
+async function setCollapseSiblings(enabled) {
+  const next = Boolean(enabled);
+  if (Boolean(store.folderBrowser.collapseSiblings) === next) return;
+  store.folderBrowser.collapseSiblings = next;
+  folderBrowser?.syncCollapseSiblings();
+  settingsDialog?.sync();
+  await persist();
 }
 
 async function openSettings(page) {
@@ -2385,6 +2490,13 @@ async function openImageDialog(editTarget = null) {
 
   const src = elements['image-url-input'].value.trim();
   const alt = elements['image-alt-input'].value.trim();
+  if (editTarget?.mode === 'hybrid') {
+    if (editor.mode === 'hybrid' && editor.hybridView?.updateImageInBlock(editTarget.blockIndex, editTarget.imageOrdinal, { src, alt })) {
+      editor.focus();
+      capture();
+      return;
+    }
+  }
   if (editTarget && editor.mode === 'visual' && editor.editor && !editor.editor.isDestroyed) {
     const node = editor.editor.state.doc.nodeAt(editTarget.pos);
     if (node && node.type.name === 'image') {
@@ -2474,6 +2586,7 @@ async function initialize() {
       onEditLink: () => runAction(() => formatDocument('link')),
       onEditImage: target => runAction(() => openImageDialog(target)),
       onInsertImage: () => runAction(() => openImageDialog()),
+      fetchRemoteImage: url => backend.fetchRemoteImage(url),
       onRendered: () => { if (lintMarkers) syncLintMarkers(); },
       getPropertiesCollapsed: () => propertiesPanelCollapsed(store.propertiesPanel),
       // Only the Remember behaviour keeps the toggled state; the fixed behaviours reapply on every open.
@@ -2514,6 +2627,7 @@ async function initialize() {
   folderBrowser = new FolderBrowser(elements, backend, {
     getState: () => store.folderBrowser,
     persistState: () => persist(),
+    onSetCollapseSiblings: enabled => runAction(() => setCollapseSiblings(enabled)),
     getOpenDocuments: () => ({
       activePath: store.active?.path || null,
       openPaths: store.documents
@@ -2558,6 +2672,34 @@ async function initialize() {
       if (store.lint.enabled) void refreshLintConfig({ recheck: true });
       render();
       void persist();
+    },
+    confirmDeleteFolder: async dirPath => (await choose(
+      'Delete Folder',
+      `Move "${folderLabel(dirPath)}" and its contents to the Recycle Bin?`,
+      [['delete', 'Move To Recycle Bin'], ['cancel', 'Cancel']],
+    )) === 'delete',
+    onDeleted: async (deletedPath, isDir) => {
+      capture();
+      const targetKey = pathKey(deletedPath);
+      const matchesDeleted = candidatePath => {
+        const key = pathKey(candidatePath);
+        return Boolean(key) && (key === targetKey || (isDir && isPathInsideRoot(key, targetKey)));
+      };
+      for (const record of [...store.documents]) {
+        if (!matchesDeleted(record.path)) continue;
+        if (record.content === record.savedContent) {
+          removeClosedTab(record);
+        } else {
+          record.error = { kind: 'missing', message: 'The file no longer exists on disk.' };
+        }
+      }
+      for (let idx = closedTabs.length - 1; idx >= 0; idx--) {
+        if (matchesDeleted(closedTabs[idx].path)) closedTabs.splice(idx, 1);
+      }
+      fileLinkIndex?.invalidate();
+      if (store.lint.enabled) void refreshLintConfig({ recheck: true });
+      await persist();
+      render();
     },
   });
   document.addEventListener('keydown', keyboardShortcut, true);
@@ -2886,7 +3028,8 @@ async function initialize() {
   catch (error) { globalError = errorMessage(error); render(); }
   scheduleSave();
   const runExternalCheck = () => {
-    if (closingWindow || anyDialogOpen() || !store.active) return;
+    if (closingWindow || anyDialogOpen() || !store.active || !store.active.path) return;
+    if ((store.active.content?.length ?? 0) > 100_000 && Date.now() - lastEditTimestamp < 2000) return;
     capture();
     void store.checkExternal(store.active);
   };

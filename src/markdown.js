@@ -20,6 +20,7 @@ import { MarkdownManager } from '@tiptap/markdown';
 import { VisualListItems, indentAcrossListBoundary } from './visual-list-items.js';
 import { localLinkKind, wikiLinkKind } from './file-link-index.js';
 import { INTERNAL_LINK_WARNING, isInternalAnchorHref } from './heading-links.js';
+import { isCdnImageUrl } from './image-loader.js';
 import { Marked } from 'marked';
 import { HtmlComment, HtmlBlock, isHtmlNodeType } from './html-block.js';
 import { isStandaloneHtmlComment } from './html-sanitize.js';
@@ -103,7 +104,8 @@ export function isImageUrl(value) {
     const path = url.pathname.toLowerCase();
     if (/\.(?:png|jpe?g|gif|webp|svg|avif|bmp|ico)$/i.test(path)) return true;
     const format = url.searchParams.get('format') || url.searchParams.get('fm') || '';
-    return /^(?:png|jpe?g|gif|webp|avif|bmp)$/i.test(format);
+    if (/^(?:png|jpe?g|gif|webp|avif|bmp)$/i.test(format)) return true;
+    return isCdnImageUrl(url);
   } catch {
     return false;
   }
@@ -387,25 +389,29 @@ export const blockHighlightPluginKey = new PluginKey('blockHighlight');
 export const activePlaceholderPluginKey = new PluginKey('activePlaceholder');
 export const codeHighlightPluginKey = new PluginKey('codeHighlight');
 
+function addCodeHighlightDecorationsForNode(node, pos, highlighter, decorations) {
+  const lang = String(node.attrs?.language || '').trim();
+  const text = node.textContent || '';
+  if (!lang || !text || text.length > 50_000) return false;
+  if (!highlighter) return true;
+  for (const tok of highlighter.tokenizeCode(text, lang)) {
+    const from = pos + 1 + tok.from;
+    const to = pos + 1 + tok.to;
+    if (to > from && to <= pos + 1 + text.length) {
+      decorations.push(Decoration.inline(from, to, { class: `tok-${tok.type}` }));
+    }
+  }
+  return false;
+}
+
 function buildCodeHighlightDecorations(doc) {
   const highlighter = getCodeHighlighter();
   const decorations = [];
   let needsLoad = false;
   doc.descendants((node, pos) => {
     if (node.type.name !== 'codeBlock') return true;
-    const lang = String(node.attrs?.language || '').trim();
-    const text = node.textContent || '';
-    if (!lang || !text || text.length > 50_000) return false;
-    if (!highlighter) {
+    if (addCodeHighlightDecorationsForNode(node, pos, highlighter, decorations)) {
       needsLoad = true;
-      return false;
-    }
-    for (const tok of highlighter.tokenizeCode(text, lang)) {
-      const from = pos + 1 + tok.from;
-      const to = pos + 1 + tok.to;
-      if (to > from && to <= pos + 1 + text.length) {
-        decorations.push(Decoration.inline(from, to, { class: `tok-${tok.type}` }));
-      }
     }
     return false;
   });
@@ -413,6 +419,45 @@ function buildCodeHighlightDecorations(doc) {
     set: decorations.length ? DecorationSet.create(doc, decorations) : DecorationSet.empty,
     needsLoad,
   };
+}
+
+function updateCodeHighlightDecorations(transaction, previous, newDoc) {
+  const highlighter = getCodeHighlighter();
+  if (!highlighter || !previous?.set) return buildCodeHighlightDecorations(newDoc);
+  let set = previous.set.map(transaction.mapping, newDoc);
+  const changedSpans = [];
+  for (const map of transaction.mapping.maps) {
+    map.forEach((_oldStart, _oldEnd, newStart, newEnd) => {
+      const mappedFrom = transaction.mapping.maps[transaction.mapping.maps.length - 1] === map
+        ? newStart
+        : transaction.mapping.slice(transaction.mapping.maps.indexOf(map) + 1).map(newStart, -1);
+      const mappedTo = transaction.mapping.maps[transaction.mapping.maps.length - 1] === map
+        ? newEnd
+        : transaction.mapping.slice(transaction.mapping.maps.indexOf(map) + 1).map(newEnd, 1);
+      changedSpans.push([Math.min(mappedFrom, mappedTo), Math.max(mappedFrom, mappedTo)]);
+    });
+  }
+  if (!changedSpans.length) return { set, needsLoad: false };
+
+  const refreshedCodePositions = new Set();
+  const added = [];
+  for (const [spanFrom, spanTo] of changedSpans) {
+    const clampedFrom = Math.max(0, Math.min(spanFrom, newDoc.content.size));
+    const clampedTo = Math.max(clampedFrom, Math.min(spanTo, newDoc.content.size));
+    newDoc.nodesBetween(clampedFrom, clampedTo, (node, pos) => {
+      if (node.type.name !== 'codeBlock') return true;
+      if (refreshedCodePositions.has(pos)) return false;
+      refreshedCodePositions.add(pos);
+      const blockFrom = pos;
+      const blockTo = pos + node.nodeSize;
+      const stale = set.find(blockFrom, blockTo);
+      if (stale.length) set = set.remove(stale);
+      addCodeHighlightDecorationsForNode(node, pos, highlighter, added);
+      return false;
+    });
+  }
+  if (added.length) set = set.add(newDoc, added);
+  return { set, needsLoad: false };
 }
 
 const CodeHighlight = Extension.create({
@@ -447,6 +492,9 @@ const CodeHighlight = Extension.create({
           init: (_config, state) => buildCodeHighlightDecorations(state.doc),
           apply(transaction, previous, _oldState, newState) {
             if (!transaction.docChanged && !transaction.getMeta(codeHighlightPluginKey)) return previous;
+            if (transaction.docChanged && !transaction.getMeta(codeHighlightPluginKey) && !previous?.needsLoad) {
+              return updateCodeHighlightDecorations(transaction, previous, newState.doc);
+            }
             return buildCodeHighlightDecorations(newState.doc);
           },
         },
@@ -1264,12 +1312,37 @@ function isTightBoundary(previous, next) {
 
 class EditorMarkdownManager extends MarkdownManager {
   escapeMarkdownSyntax(text) { return super.escapeMarkdownSyntax(text).replaceAll('|', '\\|'); }
+  parseValidated(markdown, validateTokenFn) {
+    if (!this.hasMarked()) throw new Error('No marked instance available for parsing');
+    const previousParseLexer = this.activeParseLexer;
+    const parseLexer = this.createLexer();
+    this.activeParseLexer = parseLexer;
+    try {
+      const tokens = parseLexer.lex(markdown);
+      validateTokenFn?.(tokens);
+      return {
+        type: 'doc',
+        content: this.parseTokens(tokens, true),
+      };
+    } finally {
+      this.activeParseLexer = previousParseLexer;
+    }
+  }
   parseTokens(tokens, parseImplicitEmptyParagraphs = false) {
     markTightHeadings(tokens);
     return super.parseTokens(tokens.map(htmlBlockToken), parseImplicitEmptyParagraphs);
   }
   parseInlineTokens(tokens) {
     return super.parseInlineTokens(tokens.map(token => (token.type === 'html' && !token.block ? { type: 'rawInlineHtml', raw: token.raw } : token)));
+  }
+  applyMarkToContent(markType, content, attrs) {
+    const mapped = super.applyMarkToContent(markType, content, attrs);
+    return mapped.map(node => {
+      if (node.type !== 'image') return node;
+      const existingMarks = node.marks || [];
+      const newMark = attrs ? { type: markType, attrs } : { type: markType };
+      return { ...node, marks: [...existingMarks, newMark] };
+    });
   }
   renderNodes(nodeOrNodes, parentNode, separator = '', index = 0, level = 0) {
     if (
@@ -1329,14 +1402,14 @@ function lineOfOffset(text, offset) {
 
 export function parseMarkdown(source) {
   const normalized = source.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
-  const topLevelTokens = markdownManager.instance.lexer(normalized);
-  let tokenOffset = 0;
-  for (const token of topLevelTokens) {
-    try { validateTokens([token]); }
-    catch (error) { throw annotateParseError(error, token.type === 'def' ? 'reference' : 'html', lineOfOffset(normalized, tokenOffset + (token.raw?.length - token.raw?.trimStart().length || 0))); }
-    tokenOffset += token.raw?.length || 0;
-  }
-  const documentModel = markdownManager.parse(normalized);
+  const documentModel = markdownManager.parseValidated(normalized, topLevelTokens => {
+    let tokenOffset = 0;
+    for (const token of topLevelTokens) {
+      try { validateTokens([token]); }
+      catch (error) { throw annotateParseError(error, token.type === 'def' ? 'reference' : 'html', lineOfOffset(normalized, tokenOffset + (token.raw?.length - token.raw?.trimStart().length || 0))); }
+      tokenOffset += token.raw?.length || 0;
+    }
+  });
   if (!documentModel.content?.length) documentModel.content = [{ type: 'paragraph' }];
   const normalizeBlocks = node => {
     node.content?.forEach(normalizeBlocks);
@@ -1387,8 +1460,9 @@ export function serializeMarkdown(documentModel) {
 
 // ==> Section 3 - Nexus BBCode Output <==
 function safeUrl(value) {
-  if (!/^(https?:\/\/|mailto:)/i.test(value || '') || /[[\]\r\n]/.test(value)) throw new Error('Links and images need a complete HTTP(S) URL (or mailto link).');
-  return value;
+  const url = String(value || '');
+  if (!/^(https?:\/\/|mailto:)/i.test(url) || /[\r\n]/.test(url)) throw new Error('Links and images need a complete HTTP(S) URL (or mailto link).');
+  return url.replace(/\[/g, '%5B').replace(/\]/g, '%5D');
 }
 
 function isListBlock(node) {
@@ -1442,7 +1516,7 @@ function nexusSoleYouTubeId(paragraphNode) {
   });
   if (!children.length) return null;
 
-  if (children.length === 1 && children[0].type === 'image') {
+  if (children.length === 1 && children[0].type === 'image' && !(children[0].marks || []).some(mark => mark.type === 'link')) {
     return extractYouTubeId(children[0].attrs?.src || '');
   }
 
@@ -1568,7 +1642,11 @@ export function bbcodeNode(node, allowEmbed = true) {
     case 'horizontalRule': return '[line]';
     case 'htmlComment': return '';
     case 'htmlBlock': return node.attrs?.raw || '';
-    case 'image': return `[img]${safeUrl(node.attrs.src)}[/img]`;
+    case 'image': {
+      const imgTag = `[img]${safeUrl(node.attrs.src)}[/img]`;
+      const linkMark = (node.marks || []).find(mark => mark.type === 'link' && !isInternalAnchorHref(mark.attrs?.href));
+      return linkMark ? `[url=${safeUrl(linkMark.attrs.href)}]${imgTag}[/url]` : imgTag;
+    }
     case 'blockquote': return `[quote]${blocks()}[/quote]`;
     case 'toggleBlock': {
       const children = node.content || [];
@@ -1622,22 +1700,42 @@ export function markdownToBBCode(source, target = 'nexus') {
 
 // ==> Section 4 - Source Blocks And Export Warnings <==
 export function segmentMarkdown(source) {
-  const normalizedOffsets = [0];
-  let normalized = '';
-  for (let index = 0; index < source.length; index++) {
-    if (source[index] === '\r' && source[index + 1] === '\n') index++;
-    normalized += source[index];
-    normalizedOffsets.push(index + 1);
+  const hasCr = source.includes('\r');
+  let normalized = source;
+  let crlfPositions = null;
+  if (hasCr) {
+    normalized = source.replace(/\r\n/g, '\n');
+    crlfPositions = [];
+    let searchAt = 0;
+    while (true) {
+      const idx = source.indexOf('\r\n', searchAt);
+      if (idx < 0) break;
+      crlfPositions.push(idx - crlfPositions.length);
+      searchAt = idx + 2;
+    }
   }
+  const toSourceOffset = crlfPositions?.length
+    ? normOffset => {
+      let lo = 0;
+      let hi = crlfPositions.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (crlfPositions[mid] < normOffset) lo = mid + 1;
+        else hi = mid;
+      }
+      return normOffset + lo;
+    }
+    : normOffset => normOffset;
+
   const tokens = markdownManager.instance.lexer(normalized);
   const blocks = [];
   let offset = 0;
   let leadingStart = 0;
   for (const token of tokens) {
-    const start = normalizedOffsets[offset];
+    const start = toSourceOffset(offset);
     if (typeof token.raw !== 'string' || normalized.slice(offset, offset + token.raw.length) !== token.raw) return [{ start: 0, end: source.length, raw: source, type: 'raw' }];
     offset += token.raw.length;
-    const end = normalizedOffsets[offset];
+    const end = toSourceOffset(offset);
     if (token.type === 'space') {
       if (blocks.length) {
         blocks.at(-1).end = end;

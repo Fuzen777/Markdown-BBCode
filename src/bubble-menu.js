@@ -63,8 +63,8 @@ function createVisualAdapter(editor) {
       link: editor.isActive('link'),
       color: editor.isActive('textColor'),
     }),
-    subscribe: fn => { editor.on('selectionUpdate', fn); editor.on('transaction', fn); },
-    unsubscribe: fn => { editor.off('selectionUpdate', fn); editor.off('transaction', fn); },
+    subscribe: fn => { editor.on('transaction', fn); },
+    unsubscribe: fn => { editor.off('transaction', fn); },
   };
 }
 

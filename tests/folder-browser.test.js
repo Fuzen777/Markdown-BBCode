@@ -15,6 +15,9 @@ import {
   detectTextFormat,
   addRecentFolder,
   togglePinnedFolder,
+  reorderPinnedFolders,
+  pruneExpandedSiblings,
+  pruneDeletedNavigatorState,
   folderBrowserState,
 } from '../src/folder-browser-model.js';
 import { DocumentStore, outputPath, pathKey } from '../src/documents.js';
@@ -91,6 +94,7 @@ test('recent folders, pinned folders and DocumentStore folderBrowser state persi
     rootPath: 'C:\\Mods',
     rootLocked: true,
     showAllFolders: false,
+    collapseSiblings: false,
   });
 
   const backend = backendFixture();
@@ -171,4 +175,67 @@ test('pathKey and DocumentStore.open deduplicate slash, UNC and canonical symlin
   const second = await store.open('C:\\Mods\\alias.md');
   assert.equal(first.id, second.id);
   assert.equal(store.documents.length, 1);
+});
+
+test('MDBB-003: reorderPinnedFolders reorders without duplicates and preserves missing-target calls', () => {
+  const pins = ['C:\\Mods\\Alpha', 'C:\\Mods\\Beta', 'C:\\Mods\\Gamma'];
+  assert.deepEqual(reorderPinnedFolders(pins, 'C:\\Mods\\Gamma', 'C:\\Mods\\Alpha', 'before'), ['C:\\Mods\\Gamma', 'C:\\Mods\\Alpha', 'C:\\Mods\\Beta']);
+  assert.deepEqual(reorderPinnedFolders(pins, 'C:\\Mods\\Alpha', 'C:\\Mods\\Beta', 'after'), ['C:\\Mods\\Beta', 'C:\\Mods\\Alpha', 'C:\\Mods\\Gamma']);
+  assert.deepEqual(reorderPinnedFolders(pins, 'C:\\Mods\\Beta', 'C:\\Mods\\Missing', 'before'), pins);
+  assert.deepEqual(reorderPinnedFolders(pins, 'C:\\Mods\\Alpha', 'C:\\Mods\\Alpha', 'after'), pins);
+});
+
+test('MDBB-002: pruneExpandedSiblings collapses sibling folders and descendants at any nesting level while persisting collapseSiblings', () => {
+  const expanded = new Set([
+    'c:\\repo',
+    'c:\\repo\\alpha',
+    'c:\\repo\\alpha\\sub1',
+    'c:\\repo\\alpha\\sub1\\leaf',
+    'c:\\repo\\beta',
+    'c:\\repo\\gamma',
+    'c:\\repo\\gamma\\inner-a',
+    'c:\\repo\\gamma\\inner-a\\deep',
+    'c:\\repo\\gamma\\inner-b',
+  ]);
+  const afterRootSibling = pruneExpandedSiblings(expanded, 'C:\\Repo\\Beta');
+  assert.equal(afterRootSibling.has('c:\\repo'), true);
+  assert.equal(afterRootSibling.has('c:\\repo\\beta'), true);
+  assert.equal(afterRootSibling.has('c:\\repo\\alpha'), false);
+  assert.equal(afterRootSibling.has('c:\\repo\\alpha\\sub1'), false);
+  assert.equal(afterRootSibling.has('c:\\repo\\alpha\\sub1\\leaf'), false);
+  assert.equal(afterRootSibling.has('c:\\repo\\gamma'), false);
+  assert.equal(afterRootSibling.has('c:\\repo\\gamma\\inner-a\\deep'), false);
+
+  const afterNestedSibling = pruneExpandedSiblings(expanded, 'C:\\Repo\\Gamma\\inner-b');
+  assert.equal(afterNestedSibling.has('c:\\repo\\gamma'), true);
+  assert.equal(afterNestedSibling.has('c:\\repo\\gamma\\inner-b'), true);
+  assert.equal(afterNestedSibling.has('c:\\repo\\gamma\\inner-a'), false);
+  assert.equal(afterNestedSibling.has('c:\\repo\\gamma\\inner-a\\deep'), false);
+  // Unrelated branch stays untouched when expanding a nested folder inside Gamma.
+  assert.equal(afterNestedSibling.has('c:\\repo\\alpha'), true);
+  assert.equal(afterNestedSibling.has('c:\\repo\\alpha\\sub1\\leaf'), true);
+
+  assert.equal(folderBrowserState().collapseSiblings, false);
+  assert.equal(folderBrowserState({ collapseSiblings: true, width: 170 }).collapseSiblings, true);
+  assert.equal(folderBrowserState({ collapseSiblings: true, width: 170 }).width, 210);
+});
+
+test('MDBB-033: pruneDeletedNavigatorState removes deleted files, folders, and descendants from pins, recent, and manualOrder', () => {
+  const state = folderBrowserState({
+    pinnedFolders: ['C:\\Repo\\Docs', 'C:\\Repo\\Docs\\Nested', 'C:\\Repo\\Other'],
+    recentFolders: ['C:\\Repo\\Docs\\Nested', 'C:\\Repo\\Other'],
+    manualOrder: {
+      'c:\\repo': ['docs', 'other', 'notes.md'],
+      'c:\\repo\\docs': ['a.md', 'nested'],
+      'c:\\repo\\docs\\nested': ['b.md'],
+      'c:\\repo\\other': ['keep.md'],
+    },
+  });
+  pruneDeletedNavigatorState(state, 'C:\\Repo\\Docs', true);
+  assert.deepEqual(state.pinnedFolders, ['C:\\Repo\\Other']);
+  assert.deepEqual(state.recentFolders, ['C:\\Repo\\Other']);
+  assert.deepEqual(state.manualOrder, {
+    'c:\\repo': ['other', 'notes.md'],
+    'c:\\repo\\other': ['keep.md'],
+  });
 });

@@ -199,51 +199,39 @@ function lineRanges(source) {
   return lines;
 }
 
-function enclosingBlockState(lines, targetIndex) {
-  let inCode = false;
-  let fenceChar = '';
-  let fenceLength = 0;
-  let inSpoiler = false;
-  const divStack = [];
-  for (let index = 0; index <= targetIndex; index++) {
-    const text = lines[index].text;
-    const trimmed = text.trim();
-    if (!inCode) {
-      const openFence = matchOpeningFence(text);
-      if (openFence) {
-        inCode = true;
-        fenceChar = openFence.char;
-        fenceLength = openFence.length;
-        if (index === targetIndex) return { inCode: true, inSpoiler, inCenter: divStack.includes('center'), inRight: divStack.includes('right') };
-        continue;
-      }
-      if (/^\|\|[ \t]*$/.test(trimmed)) inSpoiler = !inSpoiler;
-      else {
-        const alignMatch = trimmed.match(/^<div\s+style=(['"])\s*text-align:\s*(center|right)\s*;?\s*\1\s*>$/i);
-        if (alignMatch) divStack.push(alignMatch[2].toLowerCase());
-        else if (/^<div\b[^>]*>$/i.test(trimmed)) divStack.push('other');
-        else if (/^<\/div\s*>$/i.test(trimmed) && divStack.length) divStack.pop();
-      }
-    } else {
-      if (isClosingFence(text, fenceChar, fenceLength)) {
-        inCode = false;
-        fenceChar = '';
-        fenceLength = 0;
-      }
-      if (index === targetIndex) return { inCode: true, inSpoiler, inCenter: divStack.includes('center'), inRight: divStack.includes('right') };
+function advanceBlockState(ctx, text) {
+  const trimmed = text.trim();
+  if (!ctx.inCode) {
+    const openFence = matchOpeningFence(text);
+    if (openFence) {
+      ctx.inCode = true;
+      ctx.fenceChar = openFence.char;
+      ctx.fenceLength = openFence.length;
+      ctx.inQuoteCallout = false;
+      return true;
     }
+    if (/^\|\|[ \t]*$/.test(trimmed)) {
+      ctx.inSpoiler = !ctx.inSpoiler;
+    } else {
+      const alignMatch = trimmed.match(/^<div\s+style=(['"])\s*text-align:\s*(center|right)\s*;?\s*\1\s*>$/i);
+      if (alignMatch) ctx.divStack.push(alignMatch[2].toLowerCase());
+      else if (/^<div\b[^>]*>$/i.test(trimmed)) ctx.divStack.push('other');
+      else if (/^<\/div\s*>$/i.test(trimmed) && ctx.divStack.length) ctx.divStack.pop();
+    }
+    if (/^ {0,3}>/.test(text)) {
+      if (/^ {0,3}>[ \t]?\[![\w-]+\]/.test(text)) ctx.inQuoteCallout = true;
+    } else {
+      ctx.inQuoteCallout = false;
+    }
+    return false;
   }
-  return { inCode, inSpoiler, inCenter: divStack.includes('center'), inRight: divStack.includes('right') };
-}
-
-function isInsideCallout(lines, index) {
-  if (!/^ {0,3}>/.test(lines[index].text)) return false;
-  let cursor = index;
-  while (cursor > 0 && /^ {0,3}>/.test(lines[cursor - 1].text)) cursor--;
-  for (let probe = cursor; probe <= index; probe++) {
-    if (/^ {0,3}>[ \t]?\[![\w-]+\]/.test(lines[probe].text)) return true;
+  if (isClosingFence(text, ctx.fenceChar, ctx.fenceLength)) {
+    ctx.inCode = false;
+    ctx.fenceChar = '';
+    ctx.fenceLength = 0;
   }
-  return false;
+  ctx.inQuoteCallout = false;
+  return true;
 }
 
 function normalizeColorHex(value) {
@@ -279,13 +267,20 @@ export function inspectMarkdownFormatting(source, start, end) {
     spoiler: false, center: false, right: false, color: null, font: null,
   };
 
+  const ctx = { inCode: false, fenceChar: '', fenceLength: 0, inSpoiler: false, divStack: [], inQuoteCallout: false };
+  for (let index = 0; index < firstIndex; index++) {
+    advanceBlockState(ctx, lines[index].text);
+  }
+
+  let firstLineInCode = false;
   for (let index = firstIndex; index <= lastIndex; index++) {
     const text = lines[index].text;
-    const blockState = enclosingBlockState(lines, index);
-    if (blockState.inCenter) state.center = true;
-    if (blockState.inRight) state.right = true;
-    if (blockState.inSpoiler) state.spoiler = true;
-    if (blockState.inCode) {
+    const inCodeLine = advanceBlockState(ctx, text);
+    if (index === firstIndex) firstLineInCode = inCodeLine;
+    if (ctx.divStack.includes('center')) state.center = true;
+    if (ctx.divStack.includes('right')) state.right = true;
+    if (ctx.inSpoiler) state.spoiler = true;
+    if (inCodeLine) {
       state.code = true;
       styles.add('other');
       continue;
@@ -310,7 +305,7 @@ export function inspectMarkdownFormatting(source, start, end) {
       styles.add('0');
       continue;
     }
-    if (isInsideCallout(lines, index)) {
+    if (ctx.inQuoteCallout) {
       state.callout = true;
       styles.add('0');
       continue;
@@ -329,7 +324,7 @@ export function inspectMarkdownFormatting(source, start, end) {
   }
   state.heading = styles.size === 1 ? [...styles][0] : 'mixed';
 
-  if (firstIndex === lastIndex && !enclosingBlockState(lines, firstIndex).inCode) {
+  if (firstIndex === lastIndex && !firstLineInCode) {
     const line = lines[firstIndex];
     const relStart = clampedStart - line.start;
     const relEnd = Math.min(clampedEnd - line.start, line.text.length);

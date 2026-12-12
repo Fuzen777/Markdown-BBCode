@@ -5,7 +5,7 @@
   "title": "Reorder pins",
   "description": "",
   "type": "bug",
-  "status": "pending",
+  "status": "done",
   "priority": 5,
   "labels": [
     "agent-ready"
@@ -21,10 +21,19 @@
       "body": "### Agent-Ready Spec\n\n- **Scope**: Pinned **tabs** already reorder via drag and keyboard (hold-cancel bug is tracked separately in @MDBB-026). This task adds reordering for **pinned folders** (`store.folderBrowser.pinnedFolders`).\n- **Interaction**: Enable pointer drag-and-drop reordering in **both**:\n  1. The root switcher dropdown (`#folder-switcher-menu`, `FolderBrowser.renderSwitcherMenu` at `src/folder-browser.js:676-742`).\n  2. The empty-root launch view (`#folder-tree`, `FolderBrowser.renderEmptyState` at `src/folder-browser.js:807-846`).\n- **Implementation Notes**:\n  - Reuse `src/reorder-drag.js` (coordinate with @MDBB-026's pointer-capture hardening).\n  - Add `data-path` attributes to pinned-folder rows in both views.\n  - Guard `boundOutside` (`src/folder-browser.js:153-157`) so pointer dragging inside `#folder-switcher-menu` does not dismiss the dropdown.\n  - Keep normal click-to-open and `×` unpin clicks working (respecting `reorder-drag.js`'s drag threshold / `skipClick`).\n  - Persist the new order immediately in `session.json` (`folderBrowser.pinnedFolders`) and keep both views synced.\n- **Effort (`s`)**: Reuses existing `reorder-drag.js` on two small folder-browser lists plus model helper and UI tests.",
       "created_at": "2026-12-11T17:00:51Z",
       "updated_at": "2026-12-11T17:00:51Z"
+    },
+    {
+      "id": "b7bf6ca8-01d9-4733-a295-e598b633f1da",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented pinned folder drag-to-reorder via `reorderPinnedFolders` (`src/folder-browser-model.js`), `options.ignoreSelector` (`src/reorder-drag.js`), `reorderPinned()` / `data-pinned-path` (`src/folder-browser.js`), and drop/handle CSS (`src/style.css`). Verified with `npm test` (280/280 passed) and `npm run test:ui` (205/205 passed).",
+      "created_at": "2026-12-12T04:45:43Z",
+      "updated_at": "2026-12-12T04:45:43Z"
     }
   ],
   "effort": "s",
+  "changelog_entry": "Added drag-to-reorder for pinned folders in the Folder Browser switcher dropdown and empty launch view.",
   "created_at": "2026-11-29T01:59:55Z",
-  "updated_at": "2026-12-11T17:00:51Z",
-  "closed_at": null
+  "updated_at": "2026-12-12T04:45:43Z",
+  "closed_at": "2026-12-12T04:45:43Z"
 }

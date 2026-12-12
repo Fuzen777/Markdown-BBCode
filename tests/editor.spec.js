@@ -74,6 +74,10 @@ test.beforeEach(async ({ page }) => {
         }
         if (command === 'search_directory') return [];
         if (command === 'reveal_in_explorer') return;
+        if (command === 'fetch_remote_image') {
+          if (typeof desktop.fetchRemoteImage === 'function') return desktop.fetchRemoteImage(argumentsObject.url);
+          throw { kind: 'io', message: 'Offline image proxy disabled in mock' };
+        }
         if (command === 'read_file') {
           if (!desktop.files[argumentsObject.path]) throw { kind: 'missing', message: 'Missing file' };
           return structuredClone(desktop.files[argumentsObject.path]);
@@ -4532,4 +4536,119 @@ test('MDBB-004: undo and redo survive tab switches, Source programmatic edits, a
   // Undo history stays in memory only and is never written to session.json.
   const sessionHasUndo = await page.evaluate(() => JSON.stringify(window.testDesktop.session || {}).includes('undoStack'));
   expect(sessionHasUndo).toBe(false);
+});
+
+test('MDBB-030: signed-URL retry preserves query params, Rust proxy rescues hotlink failures, extensionless CDN URLs auto-embed, and Hybrid image pill edits/deletes', async ({ page }) => {
+  const pngBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  const pngBase64 = pngBytes.toString('base64');
+  const seenUrls = [];
+  let allowSigned = false;
+  await page.route('https://signed.example.test/**', async route => {
+    seenUrls.push(route.request().url());
+    if (!allowSigned) await route.fulfill({ status: 403, contentType: 'text/plain', body: 'expired' });
+    else await route.fulfill({ status: 200, contentType: 'image/png', body: pngBytes });
+  });
+  await page.route('https://hotlink.example.test/**', route => route.fulfill({ status: 403, contentType: 'text/plain', body: 'hotlink blocked' }));
+  await page.route('https://images.steamusercontent.com/ugc/**', route => route.fulfill({ status: 200, contentType: 'image/png', body: pngBytes }));
+
+  // 1) Signed URL retry never appends _mbb_retry and keeps exact signature query params.
+  const signedUrl = 'https://signed.example.test/media/photo.png?sig=abc123&expires=999';
+  await setSource(page, `![Signed](${signedUrl})`);
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  const img = page.locator('.tiptap img:not(.ProseMirror-separator)');
+  await expect(img).toHaveAttribute('data-broken', 'true');
+  allowSigned = true;
+  await img.hover();
+  const pill = page.locator('.image-pill').first();
+  await pill.getByRole('button', { name: 'Retry Image', exact: true }).click();
+  await expect(img).not.toHaveAttribute('data-broken', 'true');
+  expect(seenUrls.every(url => !url.includes('_mbb_retry'))).toBe(true);
+  expect(seenUrls.some(url => url === signedUrl)).toBe(true);
+
+  // 2) Hotlink-blocked image falls back to Rust fetch_remote_image proxy while keeping the original https:// Markdown untouched.
+  const blockedUrl = 'https://hotlink.example.test/secret/banner.png';
+  await page.evaluate(b64 => {
+    window.testDesktop.fetchRemoteImage = async () => ({ mime: 'image/png', dataBase64: b64 });
+  }, pngBase64);
+  await setSource(page, `![Blocked](${blockedUrl})`);
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  const proxiedImg = page.locator('.tiptap img:not(.ProseMirror-separator)');
+  await expect(proxiedImg).not.toHaveAttribute('data-broken', 'true');
+  await expect(proxiedImg).toHaveAttribute('src', /^blob:|^data:/);
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.locator('#markdown-source')).toHaveValue(`![Blocked](${blockedUrl})`);
+
+  // 3) Extensionless Steam UGC CDN URL auto-embeds on empty-selection paste in Visual.
+  const ugcUrl = 'https://images.steamusercontent.com/ugc/2484385094933417632/4215D3C2B049A0522A9E/';
+  await setSource(page, '');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await page.locator('.tiptap').click();
+  await page.evaluate(url => {
+    const dt = new DataTransfer();
+    dt.setData('text/plain', url);
+    document.querySelector('.tiptap').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, ugcUrl);
+  await expect(page.locator(`.tiptap img[src="${ugcUrl}"]`)).toBeVisible();
+
+  // 4) Hybrid image pill Edit & Delete update raw Markdown cleanly in one undo step.
+  await setSource(page, 'Intro\n\n![OldAlt](https://images.steamusercontent.com/ugc/2484385094933417632/4215D3C2B049A0522A9E/)');
+  await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  const hybridImg = page.locator('#hybrid-blocks .hybrid-preview img');
+  await hybridImg.hover();
+  const hybridPill = page.locator('.hybrid-image-pill');
+  await expect(hybridPill).toBeVisible();
+  await hybridPill.getByRole('button', { name: 'Edit Image', exact: true }).click();
+  const dialog = page.locator('#image-dialog');
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel('Alt Text', { exact: true }).fill('NewAlt');
+  await dialog.getByRole('button', { name: 'Save Image', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.testDesktop.session?.documents?.[0]?.content)).toContain('![NewAlt](https://images.steamusercontent.com/ugc/2484385094933417632/4215D3C2B049A0522A9E/)');
+
+  await hybridImg.hover();
+  await expect(hybridPill).toBeVisible();
+  await hybridPill.getByRole('button', { name: 'Delete Image', exact: true }).click();
+  await expect(page.locator('#hybrid-blocks .hybrid-preview img')).toHaveCount(0);
+});
+
+test('MDBB-001: 270 KB Markdown file loads and edits cleanly across Source, Visual, and lazy-hydrated Hybrid modes', async ({ page }) => {
+  const unit = '## Entry Heading -> Detail\n\nBody paragraph with **bold** and [Link](https://example.com) plus `code` and arrows -> !=.\n\n- Bullet item\n\n';
+  const hugeDoc = '# Huge Document\n\n' + Array.from({ length: Math.ceil(270_000 / unit.length) }, (_, idx) => `<!-- b${idx} -->\n\n${unit}`).join('');
+  expect(hugeDoc.length).toBeGreaterThan(270_000);
+
+  await page.evaluate(content => {
+    window.testDesktop.files['C:\\Huge.md'] = { path: 'C:\\Huge.md', content, revision: '1' };
+    window.testDesktop.pendingPaths.push('C:\\Huge.md');
+    window.testDesktop.emit('open-files');
+  }, hugeDoc);
+  await expect(page.locator('.tab', { hasText: 'Huge.md' })).toBeVisible();
+
+  // Visual: loads cleanly and marks tab dirty immediately while typing on 270 KB doc, settling on capture.
+  const h1 = page.locator('.tiptap h1').first();
+  await expect(h1).toHaveText('Huge Document');
+  await h1.click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' Visual');
+  await expect(page.locator('.tab', { hasText: 'Huge.md' })).toContainText('•');
+  await expect.poll(() => page.evaluate(() => window.testDesktop.session?.documents?.at(-1)?.content?.startsWith('# Huge Document Visual'))).toBe(true);
+
+  // Source: edit near start and verify undo/dirty state stays responsive.
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  const sourceField = page.locator('#markdown-source');
+  await expect(sourceField).toBeVisible();
+  await sourceField.click();
+  await sourceField.evaluate(el => { el.selectionStart = el.selectionEnd = 22; });
+  await page.keyboard.type(' Source');
+  await expect(sourceField).toHaveValue(/^# Huge Document Visual Source\n/);
+  await page.keyboard.press('Control+z');
+  await expect(sourceField).toHaveValue(/^# Huge Document Visual\n/);
+
+  // Hybrid: mounts with off-screen lazy preview placeholders and hydrates approaching blocks on scroll.
+  await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  const lazyPreviews = page.locator('#hybrid-blocks .hybrid-preview[data-lazy-preview="true"]');
+  const initialLazyCount = await lazyPreviews.count();
+  expect(initialLazyCount).toBeGreaterThan(50);
+
+  // Scrolling down hydrates blocks near the new viewport position.
+  await page.locator('#hybrid-editor').evaluate(el => { el.scrollTop = Math.round(el.scrollHeight * 0.5); });
+  await expect.poll(async () => page.locator('#hybrid-blocks .hybrid-preview[data-lazy-preview="true"]').count()).toBeLessThan(initialLazyCount);
 });

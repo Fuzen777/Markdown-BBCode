@@ -5,7 +5,7 @@
   "title": "Heavy files run super slowly - need to optimize.",
   "description": "e.g. C:\\Users\\Fuzen\\Coding\\Apps\\Tsundoku\\AGENTS.md with its ~270k characters. We might want to check how OpenKnowledge handles it.",
   "type": "improvement",
-  "status": "pending",
+  "status": "done",
   "priority": 5,
   "labels": [
     "agent-ready"
@@ -21,10 +21,19 @@
       "body": "### Agent-Ready Spec\n\n- **Goal**: Optimize Visual, Hybrid, and Source transparently for large files (~270k+ chars, e.g. `Tsundoku\\AGENTS.md`) with **no forced mode switch**. Review OpenKnowledge's large-file handling approach (if accessible) before finalizing the implementation design.\n- **Confirmed Hot Spots To Address**:\n  1. **Visual per-keystroke serialization & UI rebuild** (`src/visual-editor.js:241, 414-424`, `src/main.js:537-547`): stop running full-doc `serializeMarkdown()` synchronously on every keystroke; defer/debounce serialization and avoid full `#tabs.replaceChildren()`, synchronous `countWords()` / YAML re-parsing, and redundant outline DOM rebuilds on every edit.\n  2. **Visual per-transaction full-doc walks**: scope `Ligatures` decorations (`src/ligatures.js:344-377`) to viewport/changed ranges and cache/map `BlockControls` units (`src/block-controls.js:1078-1098`); deduplicate `selectionUpdate` + `transaction` listeners in `InlineOverlays` (`src/inline-overlays.js:78-79`) and `BubbleMenu` (`src/bubble-menu.js:66`).\n  3. **Visual load** (`src/markdown.js:1197-1249`): remove redundant double Marked lexing / duplicate doc construction where safe.\n  4. **Hybrid** (`src/hybrid-editor.js`, `src/markdown.js:1490-1546`): replace char-by-char `segmentMarkdown` string concatenation, virtualize or lazily render off-screen preview blocks instead of synchronous full-doc `parseMarkdown` + `generateHTML` + ligatures TreeWalker, avoid full `buildUnits()` on every keystroke and full `querySelectorAll`/`getBoundingClientRect` on `pointerdown`, and bound/delta-optimize `undoStack` (coordinate with @MDBB-004).\n  5. **Source** (`src/source-formatting.js:265-356`, `src/visual-editor.js:872-889`): eliminate `O(N²)` scans in `inspectMarkdownFormatting` on multi-line selections and localize `Replace`-mode ligature exclusion scanning.\n  6. **Linting & persistence**: avoid the second full `editor.val()` serialize in `trackEditingBlock()` (`src/main.js:710-743`), reduce/throttle 250 ms full-session IPC recovery writes and 3 s external-check churn on large files, and throttle Find/Replace backdrop updates.\n  7. **Safety ceiling**: heavy live decorations may auto-pause only above a high ceiling (e.g. >500 KB) while keeping ~270k files smooth across all modes.\n- **Effort (`xl`)**: Cross-cutting profiling, editor/rendering virtualization across Visual, Hybrid, Source, persistence, and performance benchmarks/tests.",
       "created_at": "2026-12-11T17:00:51Z",
       "updated_at": "2026-12-11T17:00:51Z"
+    },
+    {
+      "id": "554816fb-d81c-4392-9e18-e15a52754fd9",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented large-file performance optimizations across Visual, Hybrid, Source, and persistence: single-lex `parseValidated` & O(N) `segmentMarkdown` (`src/markdown.js`), incremental `CodeHighlight`, incremental ProseMirror ligatures with 500 KB `LIGATURE_LARGE_DOC_CEILING` (`src/ligatures.js`), O(N) `inspectMarkdownFormatting` (`src/source-formatting.js`), cached unit binary search (`src/block-controls.js`), duplicate `selectionUpdate` removal (`src/bubble-menu.js`), Visual outline `includeLineIndices: false` & DOM signature cache (`src/outline.js`), 80 ms large-doc Find debounce (`src/find-replace.js`), lazy off-screen Hybrid preview hydration via `IntersectionObserver` + `content-visibility: auto` + `updateUnitsForActiveBlock` + `hostPointerDown` (`src/hybrid-editor.js`, `src/style.css`), memoized `visualBody()`, debounced `recordHistoryChange` & windowed Source highlights (`src/visual-editor.js`), and deferred `capture({ typing: true })` / `markActiveTabDirty()` / `lastTabsSignature` / linear `countWords()` (`src/main.js`). Verified with `npm test` (280/280 passed, including `tests/performance.test.js`), `npm run lint`, `npm run build`, and `npm run test:ui` (205/205 passed including 270 KB MDBB-001 test).",
+      "created_at": "2026-12-12T04:45:43Z",
+      "updated_at": "2026-12-12T04:45:43Z"
     }
   ],
   "effort": "xl",
+  "changelog_entry": "Optimized large-document editing, scrolling, and persistence across Visual, Hybrid, and Source.",
   "created_at": "2026-11-29T01:54:43Z",
-  "updated_at": "2026-12-11T17:00:51Z",
-  "closed_at": null
+  "updated_at": "2026-12-12T04:45:43Z",
+  "closed_at": "2026-12-12T04:45:43Z"
 }

@@ -18,6 +18,9 @@ import {
   validateFolderName,
   addRecentFolder,
   togglePinnedFolder,
+  reorderPinnedFolders,
+  pruneExpandedSiblings,
+  pruneDeletedNavigatorState,
 } from './folder-browser-model.js';
 
 export class FolderBrowser {
@@ -41,6 +44,7 @@ export class FolderBrowser {
     this.treeContainer = elements['folder-tree'];
     this.pinButton = elements['folder-pin-btn'];
     this.revealButton = elements['folder-reveal-btn'];
+    this.collapseSiblingsButton = elements['folder-collapse-siblings-btn'];
     this.newFileButton = elements['folder-new-file'];
     this.openFolderButton = elements['folder-open-btn'];
     this.refreshButton = elements['folder-refresh-btn'];
@@ -83,6 +87,22 @@ export class FolderBrowser {
       sameGroup: (source, row) => folderPathKey(parentDirectory(source.dataset.path)) === folderPathKey(parentDirectory(row.dataset.path)),
       isChildRow: (parent, row) => parent.dataset.isDir === 'true' && isPathInsideRoot(row.dataset.path, parent.dataset.path),
     });
+
+    const locatePinned = (_source, row, event, rect = row.getBoundingClientRect()) => ({
+      row,
+      position: event.clientY < rect.top + rect.height / 2 ? 'before' : 'after',
+    });
+    installReorderDrag(this.switcherMenu, '.folder-switcher-pinned-row[data-pinned-path]', locatePinned, (source, target) => {
+      this.reorderPinned(source.dataset.pinnedPath, target.row.dataset.pinnedPath, target.position);
+    }, {
+      axis: 'y',
+      ignoreSelector: '.folder-unpin-mini',
+    });
+    installReorderDrag(this.treeContainer, '.folder-launch-pinned[data-pinned-path]', locatePinned, (source, target) => {
+      this.reorderPinned(source.dataset.pinnedPath, target.row.dataset.pinnedPath, target.position);
+    }, {
+      axis: 'y',
+    });
   }
 
   state() {
@@ -95,6 +115,7 @@ export class FolderBrowser {
       [this.openFolderButton, 'folder_open'],
       [this.pinButton, 'push_pin'],
       [this.revealButton, 'my_location'],
+      [this.collapseSiblingsButton, 'unfold_less'],
       [this.refreshButton, 'refresh'],
       [this.closeButton, 'close'],
       [this.upButton, 'arrow_upward'],
@@ -111,6 +132,9 @@ export class FolderBrowser {
     this.openFolderButton.onclick = () => void this.pickAndOpenFolder();
     this.pinButton.onclick = () => this.togglePinCurrent();
     this.revealButton.onclick = () => void this.revealActiveFile();
+    if (this.collapseSiblingsButton) {
+      this.collapseSiblingsButton.onclick = () => this.callbacks.onSetCollapseSiblings?.(!this.state().collapseSiblings);
+    }
     this.refreshButton.onclick = () => void this.refresh();
     this.upButton.onclick = () => void this.climbToParent();
     this.newFileButton.onclick = () => this.beginNewFile();
@@ -151,12 +175,13 @@ export class FolderBrowser {
     this.bindResizer();
 
     this.boundOutside = event => {
+      if (this.switcherMenu.classList.contains('reorder-dragging')) return;
       if (!this.switcherMenu.hidden && !this.switcherMenu.contains(event.target) && !this.switcherButton.contains(event.target)) {
         this.closeSwitcherMenu();
       }
     };
     this.boundWindowKey = event => {
-      if (event.key === 'Escape' && !this.switcherMenu.hidden) this.closeSwitcherMenu();
+      if (event.key === 'Escape' && !this.switcherMenu.hidden && !this.switcherMenu.classList.contains('reorder-dragging')) this.closeSwitcherMenu();
     };
     this.boundHoverRename = event => this.handleHoverRename(event);
     document.addEventListener('pointerdown', this.boundOutside);
@@ -167,7 +192,7 @@ export class FolderBrowser {
   bindResizer() {
     const applyWidth = nextWidth => {
       const state = this.state();
-      state.width = Math.max(170, Math.min(420, Math.round(nextWidth)));
+      state.width = Math.max(210, Math.min(420, Math.round(nextWidth)));
       if (window.innerWidth > 840 && state.open) {
         this.sidebar.style.width = `${state.width}px`;
       }
@@ -210,8 +235,21 @@ export class FolderBrowser {
     await this.callbacks.persistState?.();
   }
 
+  syncCollapseSiblings() {
+    if (!this.collapseSiblingsButton) return;
+    this.collapseSiblingsButton.setAttribute('aria-pressed', String(Boolean(this.state().collapseSiblings)));
+  }
+
+  applyCollapseSiblings(dirPath) {
+    const state = this.state();
+    if (!state.collapseSiblings) return;
+    if (state.rootPath && folderPathKey(dirPath) === folderPathKey(state.rootPath)) return;
+    this.expandedPaths = pruneExpandedSiblings(this.expandedPaths, dirPath);
+  }
+
   async initialize(activePath) {
     this.applyVisibility();
+    this.syncCollapseSiblings();
     const state = this.state();
     this.showAllButton.setAttribute('aria-pressed', String(state.showAllFolders));
     if (state.rootPath) {
@@ -284,6 +322,14 @@ export class FolderBrowser {
     if (picked) await this.openFolder(picked, { lock: true, openSidebar: true });
   }
 
+  reorderPinned(sourcePath, targetPath, position) {
+    const state = this.state();
+    state.pinnedFolders = reorderPinnedFolders(state.pinnedFolders, sourcePath, targetPath, position);
+    if (!this.switcherMenu.hidden) this.renderSwitcherMenu();
+    if (!state.rootPath) this.render();
+    void this.saveState();
+  }
+
   togglePinCurrent() {
     const state = this.state();
     if (!state.rootPath) return;
@@ -326,6 +372,7 @@ export class FolderBrowser {
     if (isPathInsideRoot(clean, this.state().rootPath)) {
       await this.expandAncestors(clean);
       const key = folderPathKey(clean);
+      this.applyCollapseSiblings(clean);
       this.expandedPaths.add(key);
       if (!this.listingCache.has(key)) await this.loadDirectory(clean, false);
       this.selectedPath = clean;
@@ -402,6 +449,7 @@ export class FolderBrowser {
     }
     for (const folder of chain) {
       const key = folderPathKey(folder);
+      this.applyCollapseSiblings(folder);
       this.expandedPaths.add(key);
       if (!this.listingCache.has(key)) {
         await this.loadDirectory(folder, false);
@@ -625,6 +673,7 @@ export class FolderBrowser {
     this.refreshButton.disabled = !hasRoot;
     this.upButton.disabled = !hasRoot || !parentDirectory(state.rootPath);
     this.revealButton.disabled = !activePath;
+    this.syncCollapseSiblings();
     this.renderBreadcrumbs();
   }
 
@@ -687,7 +736,8 @@ export class FolderBrowser {
 
     const appendFolderChoice = (dirPath, isPinnedItem) => {
       const row = document.createElement('div');
-      row.className = 'folder-switcher-item-row';
+      row.className = isPinnedItem ? 'folder-switcher-item-row folder-switcher-pinned-row' : 'folder-switcher-item-row';
+      if (isPinnedItem) row.dataset.pinnedPath = dirPath;
       const item = document.createElement('button');
       item.type = 'button';
       item.className = 'block-menu-item block-type-item';
@@ -821,7 +871,7 @@ export class FolderBrowser {
     openBtn.onclick = () => void this.pickAndOpenFolder();
     wrap.append(openBtn);
 
-    const addGroup = (title, items) => {
+    const addGroup = (title, items, pinned = false) => {
       if (!items.length) return;
       const heading = document.createElement('div');
       heading.className = 'folder-launch-heading';
@@ -830,17 +880,18 @@ export class FolderBrowser {
       for (const dirPath of items) {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'folder-launch-item';
+        btn.className = pinned ? 'folder-launch-item folder-launch-pinned' : 'folder-launch-item';
+        if (pinned) btn.dataset.pinnedPath = dirPath;
         btn.title = dirPath;
-        btn.append(createIcon('folder'), document.createTextNode(folderLabel(dirPath)));
+        btn.append(createIcon(pinned ? 'push_pin' : 'folder'), document.createTextNode(folderLabel(dirPath)));
         btn.onclick = () => void this.openFolder(dirPath, { lock: true });
         wrap.append(btn);
       }
     };
 
-    addGroup('Pinned Folders', state.pinnedFolders);
+    addGroup('Pinned Folders', state.pinnedFolders, true);
     const pinnedKeys = new Set(state.pinnedFolders.map(folderPathKey));
-    addGroup('Recent Folders', state.recentFolders.filter(item => !pinnedKeys.has(folderPathKey(item))));
+    addGroup('Recent Folders', state.recentFolders.filter(item => !pinnedKeys.has(folderPathKey(item))), false);
 
     this.treeContainer.append(wrap);
   }
@@ -1077,6 +1128,7 @@ export class FolderBrowser {
       this.render();
       return;
     }
+    this.applyCollapseSiblings(dirPath);
     this.expandedPaths.add(key);
     if (!this.listingCache.has(key)) {
       await this.loadDirectory(dirPath, false);
@@ -1285,6 +1337,12 @@ export class FolderBrowser {
       const targetPath = rows[idx].dataset.path;
       const entry = this.findEntryByPath(targetPath);
       if (entry) this.beginRename(entry);
+    } else if (event.key === 'Delete' && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && idx >= 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      const targetPath = rows[idx].dataset.path;
+      const entry = this.findEntryByPath(targetPath);
+      if (entry) void this.deleteEntry(entry);
     }
   }
 
@@ -1312,6 +1370,47 @@ export class FolderBrowser {
       if (hit) return hit;
     }
     return this.searchResults.find(item => folderPathKey(item.path) === targetKey) || null;
+  }
+
+  async deleteEntry(entry) {
+    if (!entry?.path || this.deleting) return;
+    const isDir = Boolean(entry.isDir);
+    if (isDir) {
+      const confirmed = await this.callbacks.confirmDeleteFolder?.(entry.path);
+      if (!confirmed) return;
+    }
+    this.deleting = true;
+    try {
+      const deletedPath = await this.backend.deletePath(entry.path);
+      const target = deletedPath || entry.path;
+      const targetKey = folderPathKey(target);
+      const matchesDeleted = candidate => {
+        const key = folderPathKey(candidate);
+        return Boolean(key) && (key === targetKey || (isDir && isPathInsideRoot(key, targetKey)));
+      };
+      const state = this.state();
+      pruneDeletedNavigatorState(state, target, isDir);
+      this.createdFolders = new Set([...this.createdFolders].filter(path => !matchesDeleted(path)));
+      this.expandedPaths = new Set([...this.expandedPaths].filter(key => !matchesDeleted(key)));
+      for (const cacheKey of [...this.listingCache.keys()]) {
+        if (matchesDeleted(cacheKey)) this.listingCache.delete(cacheKey);
+      }
+      if (this.selectedPath && matchesDeleted(this.selectedPath)) this.selectedPath = null;
+      if (state.rootPath && matchesDeleted(state.rootPath)) {
+        const nextRoot = parentDirectory(target);
+        state.rootPath = nextRoot || null;
+        state.rootLocked = false;
+        if (state.rootPath) this.expandedPaths.add(folderPathKey(state.rootPath));
+      }
+      await this.callbacks.onDeleted?.(target, isDir);
+      await this.saveState();
+      if (state.rootPath) await this.refresh();
+      else this.render();
+    } catch (error) {
+      this.showNotice(error?.message || 'Could not delete item.');
+    } finally {
+      this.deleting = false;
+    }
   }
 
   closeContextMenu() {
@@ -1355,6 +1454,7 @@ export class FolderBrowser {
       catch (error) { this.showNotice(error?.message || 'Could not reveal item.'); }
     });
     addOption('content_copy', 'Copy Path', () => navigator.clipboard?.writeText(normalizeFolderPath(entry.path)).catch(() => {}));
+    items.push('divider', { icon: 'delete', label: 'Delete', danger: true, action: () => this.deleteEntry(entry) });
 
     this.contextMenu = openPopupMenu(clientX, clientY, items, { className: 'folder-context-menu' });
   }

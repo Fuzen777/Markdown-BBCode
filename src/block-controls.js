@@ -269,7 +269,8 @@ export class BlockControls {
     this.editor = editor;
     this.host = host;
     this.callbacks = callbacks;
-    this.units = unitsIn(editor.state.doc);
+    this.unitsDoc = editor.state.doc;
+    this.units = unitsIn(this.unitsDoc);
     this.activeIndex = 0;
     this.selectedIndices = new Set();
     this.selectionAnchor = null;
@@ -389,7 +390,7 @@ export class BlockControls {
             }
             if (poppedMeta?.isBlockAction) {
               keepSelectionUpdated = true;
-              this.units = unitsIn(this.editor.state.doc);
+              this.refreshUnitsCache();
               if (poppedMeta.beforeRange) {
                 this.selectUnitsInRange(poppedMeta.beforeRange.start, poppedMeta.beforeRange.end, false);
               } else {
@@ -404,7 +405,7 @@ export class BlockControls {
             }
             if (poppedMeta?.isBlockAction) {
               keepSelectionUpdated = true;
-              this.units = unitsIn(this.editor.state.doc);
+              this.refreshUnitsCache();
               if (poppedMeta.afterRange) {
                 this.selectUnitsInRange(poppedMeta.afterRange.start, poppedMeta.afterRange.end, Boolean(poppedMeta.focusEnd));
               } else if (typeof poppedMeta.afterNear === 'number') {
@@ -437,7 +438,7 @@ export class BlockControls {
                   start: transaction.mapping.map(unit.position, 1),
                   end: transaction.mapping.map(unit.position + unit.node.nodeSize, -1),
                 }));
-            this.units = unitsIn(this.editor.state.doc);
+            this.refreshUnitsCache();
             this.selectedIndices.clear();
             for (const span of mappedSpans) {
               for (let i = 0; i < this.units.length; i++) {
@@ -685,13 +686,37 @@ export class BlockControls {
     return element instanceof Element ? element.getBoundingClientRect() : null;
   }
 
-  unitIndexForPosition(pos) {
-    let best = 0;
-    for (let index = 0; index < this.units.length; index++) {
-      const unit = this.units[index];
-      if (pos >= unit.position && pos <= unit.position + unit.node.nodeSize) best = index;
+  refreshUnitsCache() {
+    const doc = this.editor.state.doc;
+    if (this.unitsDoc !== doc) {
+      this.unitsDoc = doc;
+      this.units = unitsIn(doc);
     }
-    return best;
+    return this.units;
+  }
+
+  unitIndexForPosition(pos) {
+    const units = this.units;
+    if (!units.length) return 0;
+    let lo = 0;
+    let hi = units.length - 1;
+    let candidate = 0;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (units[mid].position <= pos) {
+        candidate = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    for (let index = candidate; index >= 0; index--) {
+      const unit = units[index];
+      const unitEnd = unit.position + unit.node.nodeSize;
+      if (pos >= unit.position && pos <= unitEnd) return index;
+      if (unit.depth === 0 && unitEnd < pos) break;
+    }
+    return 0;
   }
 
   selectedTopUnits() {
@@ -1089,7 +1114,7 @@ export class BlockControls {
 
   update() {
     if (this.editor.isDestroyed) return;
-    this.units = unitsIn(this.editor.state.doc);
+    this.refreshUnitsCache();
     if (this.menu.hidden) this.activeIndex = this.unitIndexForPosition(this.editor.state.selection.$from.pos);
     this.activeIndex = Math.max(0, Math.min(this.activeIndex, this.units.length - 1));
     this.positionControls();

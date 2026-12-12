@@ -322,13 +322,27 @@ export class FindReplaceController {
     this.cheatSheetOpen = false;
     this.lastFocusedField = elements['find-input'];
     this.isMutating = false;
+    this.inputTimer = null;
 
     const bar = elements['find-bar'];
     const findField = elements['find-input'];
     const replaceField = elements['find-replace-input'];
     findField.onfocus = () => { this.lastFocusedField = findField; };
     replaceField.onfocus = () => { this.lastFocusedField = replaceField; };
-    findField.oninput = () => this.refresh();
+    findField.oninput = () => {
+      clearTimeout(this.inputTimer);
+      const editor = this.getEditor();
+      const approxLength = editor?.sourceMode()
+        ? editor.sourceElement.value.length
+        : editor?.mode === 'hybrid'
+          ? (editor.hybridView?.body?.length ?? 0)
+          : (editor?.editor?.state?.doc?.content?.size ?? 0);
+      if (approxLength > 50_000) {
+        this.inputTimer = setTimeout(() => this.refresh(), 80);
+      } else {
+        this.refresh();
+      }
+    };
 
     bar.onkeydown = event => {
       if (event.isComposing) return;
@@ -499,6 +513,7 @@ export class FindReplaceController {
   }
 
   close() {
+    clearTimeout(this.inputTimer);
     this.setCheatSheetOpen(false, { persist: false });
     this.elements['find-bar'].hidden = true;
     this.elements['find-toggle']?.setAttribute('aria-pressed', 'false');

@@ -182,9 +182,11 @@ button.primary:hover, .primary:hover { background: var(--signature-fill); color:
 #tabs[data-tab-close="hover"] .tab-group.active:focus-within .close-tab { background: var(--surface); box-shadow: -8px 0 8px var(--surface); }
 #tabs[data-tab-close="hover"] .close-tab:hover { background: var(--active-fill); color: var(--text); }
 .tab .material-icon { width: 14px; height: 14px; margin-right: 4px; vertical-align: middle; }
-.tab-group, .folder-tree-row[data-path] { user-select: none; touch-action: none; }
-.reorder-drag-ghost .close-tab, .reorder-dragging .close-tab { position: absolute !important; opacity: 0 !important; pointer-events: none !important; }
-.reorder-dragging .tab-group, .reorder-dragging .folder-tree-row[data-path] { transition: transform 160ms cubic-bezier(.2, .8, .2, 1); will-change: transform; }
+.tab-group, .folder-tree-row[data-path], .folder-switcher-pinned-row[data-pinned-path], .folder-launch-pinned[data-pinned-path] { user-select: none; touch-action: none; }
+.reorder-drag-ghost .close-tab, .reorder-dragging .close-tab,
+.reorder-drag-ghost .folder-unpin-mini, .reorder-dragging .folder-unpin-mini { position: absolute !important; opacity: 0 !important; pointer-events: none !important; }
+.reorder-dragging .tab-group, .reorder-dragging .folder-tree-row[data-path],
+.reorder-dragging .folder-switcher-pinned-row[data-pinned-path], .reorder-dragging .folder-launch-pinned[data-pinned-path] { transition: transform 160ms cubic-bezier(.2, .8, .2, 1); will-change: transform; }
 .reorder-source { opacity: .48 !important; pointer-events: none !important; outline: 1px dashed var(--accent); outline-offset: -1px; background: var(--active-fill) !important; }
 .reorder-source.reorder-source-hidden { opacity: 0 !important; outline: none; background: transparent !important; }
 .reorder-drag-ghost { position: fixed; z-index: 60; pointer-events: none; margin: 0; background: var(--surface); border: 1px solid var(--accent); border-radius: 7px; box-shadow: 0 8px 22px rgba(0, 0, 0, .28); opacity: .94; }
@@ -196,6 +198,7 @@ button.primary:hover, .primary:hover { background: var(--signature-fill); color:
 [data-drop-position="inside"] { outline: 2px solid var(--accent); outline-offset: -2px; }
 @media (prefers-reduced-motion: reduce) {
   .reorder-dragging .tab-group, .reorder-dragging .folder-tree-row[data-path],
+  .reorder-dragging .folder-switcher-pinned-row[data-pinned-path], .reorder-dragging .folder-launch-pinned[data-pinned-path],
   .tiptap .toggle-chevron .material-icon,
   .hybrid-preview details[data-toggle-block] > summary.toggle-summary::before { transition: none; }
 }
@@ -597,6 +600,7 @@ button.table-col-handle.icon-button { width: 22px; height: 14px; padding: 0; cur
 .hybrid-block-controls .material-icon { width: 19px; height: 19px; }
 .hybrid-block-controls select { font-size: 11px; }
 .hybrid-preview.tiptap { padding: 0 8px; min-height: 0; cursor: text; }
+.hybrid-preview[data-lazy-preview="true"] { content-visibility: auto; contain-intrinsic-size: auto 28px; }
 .hybrid-block:not(.blank-block) > .hybrid-preview.tiptap { padding: 4px 10px; }
 .hybrid-preview.tiptap > ul[data-type=taskList] { padding-left: 2px; }
 .hybrid-preview.tiptap > * { margin-top: 0; margin-bottom: 0; }
@@ -808,13 +812,13 @@ button.find-regex-chip-group code { padding: 1px 4px; border-radius: 3px; }
 #editor-host.file-drop-active { outline: 2px dashed var(--accent); outline-offset: -3px; background: var(--control); }
 
 /* ==> Section 9 - Left Folder Browser <== */
-#folder-sidebar { flex: 0 0 auto; width: 236px; min-width: 170px; max-width: 420px; background: var(--surface); border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; font-size: 12px; }
+#folder-sidebar { flex: 0 0 auto; width: 236px; min-width: 210px; max-width: 420px; background: var(--surface); border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; font-size: 12px; }
 .folder-sidebar-header { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
 .folder-sidebar-actions { display: flex; align-items: center; gap: 2px; }
 .folder-sidebar-actions button.icon-button, #folder-up-btn.icon-button, #folder-filter-clear.icon-button { width: 24px; height: 24px; padding: 3px; border-color: transparent; background: transparent; color: var(--muted); }
 .folder-sidebar-actions button.icon-button:hover, #folder-up-btn.icon-button:hover, #folder-filter-clear.icon-button:hover { color: var(--text); background: var(--control); border-color: transparent; }
 .folder-sidebar-actions .material-icon, #folder-up-btn .material-icon, #folder-filter-clear .material-icon { width: 16px; height: 16px; }
-#folder-pin-btn[aria-pressed=true], #folder-show-all[aria-pressed=true] { background: var(--active-fill); border-color: var(--accent); color: var(--text); }
+#folder-pin-btn[aria-pressed=true], #folder-collapse-siblings-btn[aria-pressed=true], #folder-show-all[aria-pressed=true] { background: var(--active-fill); border-color: var(--accent); color: var(--text); }
 .folder-root-row { position: relative; padding: 6px 8px 4px; flex: 0 0 auto; }
 #folder-root-switcher { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 8px; font-size: 12px; font-weight: 600; text-align: left; background: var(--control); color: var(--text); }
 #folder-root-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

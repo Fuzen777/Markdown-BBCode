@@ -6,7 +6,7 @@ import { EditorView, Decoration, ViewPlugin, WidgetType } from '@codemirror/view
 import { localLinkKind, wikiLinkKind } from './file-link-index.js';
 import { getCodeHighlighter, loadCodeHighlighter } from './code-highlight-loader.js';
 import { matchOpeningFence, isClosingFence } from './code-fence.js';
-import { findLigatureMatchesInMarkdown } from './ligatures.js';
+import { findLigatureMatchesInMarkdown, LIGATURE_LARGE_DOC_CEILING } from './ligatures.js';
 import { normalizeFontName } from './fonts.js';
 
 export const refreshLivePreviewEffect = StateEffect.define();
@@ -656,7 +656,7 @@ function buildLiveDecorations(view, isReadOnly, getLigaturesMode = () => 'aesthe
 
   const docText = view.state.doc.toString();
   const searchMatches = getSearchMatches() || [];
-  const docLigatures = getLigaturesMode() === 'aesthetic'
+  const docLigatures = getLigaturesMode() === 'aesthetic' && docText.length <= LIGATURE_LARGE_DOC_CEILING
     ? findLigatureMatchesInMarkdown(docText).filter(m => {
       for (const sel of selections) {
         if (sel.from <= m.to && sel.to >= m.from) return false;
