@@ -1,7 +1,10 @@
 # Markdown BBCode
 
 *A visual Markdown editor that opens before you forget what you wanted to change.*
+
 *Also speaks Nexus and Steam BBCode, so you don’t have to.*
+
+<img width="3840" height="2088" alt="image" src="https://github.com/user-attachments/assets/e644334b-fe9f-43cc-abe9-4c1296780afa" />
 
 Good visual Markdown editors are few and far between : the ones worth using are either paid or missing basics. For heavy projects I reach for OpenKnowledge, but it’s slow to open when I just want to hop in, edit a file, and hop out. On top of that, I couldn’t find a single accurate BBCode editor for Nexus Mods or Steam – Steam gives you zero visual help, Nexus has no clean way to bring in a local doc, and writing BBCode by hand when Markdown exists is a chore.
 
