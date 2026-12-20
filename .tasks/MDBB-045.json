@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-045",
+  "aliases": [],
+  "title": "Rewrite README.md as a user-facing, features-first guide",
+  "description": "Rewrite Markdown BBCode's README.md from a dense technical spec into a user-facing, features-first landing page in Fuzen's voice (putting visual Markdown editing and agent-friendly live sync first, with Nexus/Steam BBCode as optional export).",
+  "type": "docs",
+  "status": "done",
+  "priority": 5,
+  "labels": [],
+  "order": 1000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "87944950-3162-47c9-b2d9-5841a2b865b3",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Rewrote README.md as a user-facing, features-first landing page (Option A tagline, visual Markdown + agent live sync first, Nexus/Steam BBCode as optional export), verified U+202F typography, and pushed to origin/main. Rated XS as a docs-only rewrite.",
+      "created_at": "2026-12-20T06:35:58Z",
+      "updated_at": "2026-12-20T06:35:58Z"
+    }
+  ],
+  "effort": "xs",
+  "template": "docs",
+  "created_at": "2026-12-20T06:35:14Z",
+  "updated_at": "2026-12-20T06:35:58Z",
+  "closed_at": "2026-12-20T06:35:58Z"
+}
