@@ -4,16 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag (defaults to package version tag)
+        description: "Existing release tag to publish (e.g. v0.3.0). Leave empty for a dry-run build from main without publishing."
         required: false
         type: string
       notes:
-        description: Release notes summary
+        description: "Optional release notes override (defaults to the version's section in CHANGELOG.md)."
         required: false
         type: string
-  push:
-    tags:
-      - "release/v*"
 
 permissions:
   contents: write
@@ -24,6 +21,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -39,6 +38,18 @@ jobs:
         with:
           workspaces: src-tauri
 
+      - name: Verify version
+        id: version
+        shell: pwsh
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($env:INPUT_TAG -and $env:INPUT_TAG -ne "v$version") {
+            throw "Tag $env:INPUT_TAG does not match package.json version $version."
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
       - name: Install dependencies
         run: npm ci
 
@@ -49,7 +60,54 @@ jobs:
           npm run build
           cargo test --manifest-path src-tauri/Cargo.toml
 
+      - name: Read release notes from CHANGELOG.md
+        if: ${{ inputs.tag != '' }}
+        id: notes
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          INPUT_NOTES: ${{ inputs.notes }}
+        run: |
+          $notes = $env:INPUT_NOTES
+          if (-not $notes -and (Test-Path CHANGELOG.md)) {
+            $lines = Get-Content CHANGELOG.md -Encoding utf8
+            $start = [Array]::FindIndex([string[]] $lines, [Predicate[string]] { param($line) $line -match "^##\s+$([regex]::Escape($env:VERSION))(\s|$)" })
+            if ($start -ge 0) {
+              $section = foreach ($line in $lines[($start + 1)..($lines.Count - 1)]) {
+                if ($line -match '^## ') { break }
+                $line
+              }
+              $notes = (($section -join "`n").Trim()) -replace '(?m)^###\s', '## '
+            }
+          }
+          if (-not $notes) {
+            $notes = "Markdown BBCode $env:VERSION"
+          }
+          $notesFile = Join-Path $env:RUNNER_TEMP "release-notes.md"
+          [System.IO.File]::WriteAllText($notesFile, $notes + "`n", [System.Text.UTF8Encoding]::new($false))
+          $delimiter = "NOTES_$([guid]::NewGuid().ToString('N'))"
+          Add-Content -Path $env:GITHUB_OUTPUT -Encoding utf8 -Value "notes<<$delimiter", $notes, $delimiter, "file=$notesFile"
+
+      - name: Build portable package (Dry Run)
+        if: ${{ inputs.tag == '' }}
+        shell: pwsh
+        run: |
+          $version = '${{ steps.version.outputs.version }}'
+          New-Item -ItemType Directory -Force release-assets | Out-Null
+          $portableZip = "release-assets/Markdown-BBCode-$version-portable-win-x64.zip"
+          npx tauri build --no-bundle
+          node scripts/package.mjs --zip $portableZip
+
+      - name: Upload portable artifact (Dry Run)
+        if: ${{ inputs.tag == '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Markdown-BBCode-${{ steps.version.outputs.version }}-portable
+          path: release-assets/Markdown-BBCode-*-portable-win-x64.zip
+          if-no-files-found: error
+
       - name: Build NSIS installer and updater signature
+        if: ${{ inputs.tag != '' }}
         shell: pwsh
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -61,17 +119,16 @@ jobs:
           npm run build:installer
 
       - name: Package and sign portable archive + generate manifests
+        if: ${{ inputs.tag != '' }}
         shell: pwsh
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          RELEASE_NOTES: ${{ steps.notes.outputs.notes }}
           INPUT_TAG: ${{ inputs.tag }}
-          INPUT_NOTES: ${{ inputs.notes }}
         run: |
-          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
-          $version = $pkg.version
-          $tag = if ($env:INPUT_TAG) { $env:INPUT_TAG } elseif ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "v$version" }
-          $notes = if ($env:INPUT_NOTES) { $env:INPUT_NOTES } else { "Markdown BBCode $version" }
+          $version = '${{ steps.version.outputs.version }}'
+          $tag = $env:INPUT_TAG
 
           New-Item -ItemType Directory -Force release-assets, nsis-staging | Out-Null
           $portableZip = "release-assets/Markdown-BBCode-$version-portable-win-x64.zip"
@@ -95,20 +152,19 @@ jobs:
             --nsis-dir nsis-staging `
             --portable-zip $portableZip `
             --portable-sig "$portableZip.sig" `
-            --notes $notes `
+            --notes $env:RELEASE_NOTES `
             --out-dir release-assets
 
       - name: Publish GitHub Release
+        if: ${{ inputs.tag != '' }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_TAG: ${{ inputs.tag }}
-          INPUT_NOTES: ${{ inputs.notes }}
+          NOTES_FILE: ${{ steps.notes.outputs.file }}
         run: |
-          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
-          $version = $pkg.version
-          $tag = if ($env:INPUT_TAG) { $env:INPUT_TAG } elseif ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "v$version" }
-          $notes = if ($env:INPUT_NOTES) { $env:INPUT_NOTES } else { "Markdown BBCode $version" }
+          $version = '${{ steps.version.outputs.version }}'
+          $tag = $env:INPUT_TAG
           $assets = Get-ChildItem release-assets | ForEach-Object { $_.FullName }
 
           $exists = $false
@@ -119,6 +175,7 @@ jobs:
 
           if ($exists) {
             gh release upload $tag @assets --clobber
+            gh release edit $tag --notes-file $env:NOTES_FILE
           } else {
-            gh release create $tag @assets --title "Markdown BBCode $version" --notes $notes
+            gh release create $tag @assets --verify-tag --title "Markdown BBCode $version" --notes-file $env:NOTES_FILE
           }

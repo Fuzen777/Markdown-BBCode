@@ -1,0 +1,12 @@
+{
+  "name": "Markdown BBCode",
+  "versionFiles": [
+    { "path": "package.json", "kind": "package-json" },
+    { "path": "package-lock.json", "kind": "package-lock" },
+    { "path": "src-tauri/Cargo.toml", "kind": "cargo-toml" },
+    { "path": "src-tauri/tauri.conf.json", "kind": "tauri-conf" }
+  ],
+  "cargoLock": "src-tauri/Cargo.toml",
+  "build": { "command": "Markdown BBCode - Build-Portable.cmd", "shell": "cmd" },
+  "publish": { "kind": "github-workflow", "workflow": "release.yml" }
+}
