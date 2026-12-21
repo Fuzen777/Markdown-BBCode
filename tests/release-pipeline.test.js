@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import {
   classifyTargetProcesses,
   closeRunningProcessesGracefully,
+  desktopShellLaunchScript,
   elevatedCloseScript,
   isFileLockedForWrite,
   runPackage,
@@ -240,6 +241,14 @@ test('closeRunningProcessesGracefully handles idle, standard hot-swap, and eleva
   assert.equal(elevatedExited, true);
   assert.equal(gracefulCalls, 0);
   assert.deepEqual(closedMainPids, []);
+});
+
+test('the desktop shell launch script escapes single quotes and uses IShellWindows ShellExecute', () => {
+  const script = desktopShellLaunchScript("D:\\Apps\\It's\\Markdown BBCode.exe");
+  assert.match(script, /9BA05972-F6A8-11CF-A442-00A0C90A8F39/);
+  assert.match(script, /\.FindWindowSW\(\[ref\]\$null, \[ref\]\$null, 8, \[ref\]\$hwnd, 1\)/);
+  assert.match(script, /\.ShellExecute\('D:\\Apps\\It''s\\Markdown BBCode\.exe', '', 'D:\\Apps\\It''s', 'open', 1\)/);
+  assert.match(script, /exit 0[\s\S]*exit 1$/);
 });
 
 test('the elevated close script sends --graceful-close, then WM_CLOSE, and reports whether the PIDs exited', () => {

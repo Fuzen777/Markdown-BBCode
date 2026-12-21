@@ -389,8 +389,35 @@ export async function runPackage(argv = process.argv.slice(2)) {
   }
 }
 
-// Started from this (non-elevated) script, so the relaunched app runs non-elevated.
-function launchDetached(exePath) {
+// Builds a PowerShell script that launches exePath through Explorer's desktop shell so it escapes caller Job Objects.
+export function desktopShellLaunchScript(exePath) {
+  const quotedExe = `'${String(exePath).replaceAll("'", "''")}'`;
+  const quotedCwd = `'${dirname(String(exePath)).replaceAll("'", "''")}'`;
+  return [
+    `try {`,
+    `  $shellWindows = [Activator]::CreateInstance([Type]::GetTypeFromCLSID([Guid]'9BA05972-F6A8-11CF-A442-00A0C90A8F39'))`,
+    `  $hwnd = 0`,
+    `  $desktop = $shellWindows.FindWindowSW([ref]$null, [ref]$null, 8, [ref]$hwnd, 1)`,
+    `  if ($desktop -and $desktop.Document -and $desktop.Document.Application) {`,
+    `    $desktop.Document.Application.ShellExecute(${quotedExe}, '', ${quotedCwd}, 'open', 1)`,
+    `    exit 0`,
+    `  }`,
+    `} catch {}`,
+    `exit 1`,
+  ].join('\n');
+}
+
+// Started from this (non-elevated) script via Explorer's desktop shell when available so the relaunched app stays non-elevated and escapes caller Job Objects.
+async function launchDetached(exePath) {
+  if (process.platform === 'win32') {
+    const encoded = Buffer.from(desktopShellLaunchScript(exePath), 'utf16le').toString('base64');
+    try {
+      await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], { timeout: 10_000 });
+      return;
+    } catch {
+      // Fall back to direct detached spawn when Explorer's desktop shell is unavailable.
+    }
+  }
   const child = spawn(exePath, [], { cwd: dirname(exePath), detached: true, stdio: 'ignore', windowsHide: false });
   return new Promise((resolveLaunch, reject) => {
     child.once('error', reject);
