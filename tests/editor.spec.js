@@ -4760,3 +4760,88 @@ test('MDBB-044: Toggle Line Numbers works across Source, Hybrid, and Visual mode
   await expect(page.locator('.source-ln-row, .hybrid-line-number, .cm-lineNumbers, .visual-line-num')).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => window.testDesktop.session?.lineNumbers)).toBe(false);
 });
+
+test('MDBB-042: Properties Sync Output configures targets, syncs on edit/autosave/save, and never blocks on warnings', async ({ page }) => {
+  await setSource(page, '---\nbbcodeFormat: steam\n---\n\n# Mod\n\nUse `code` here\n');
+  await saveDraft(page, 'C:\\Mod\\description.mdbbcode');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  const panel = page.locator('.properties-panel');
+  await expect(panel).toBeVisible();
+
+  // Add sibling .txt (BBCode) target; Steam inline code warning stays non-blocking.
+  await panel.getByRole('button', { name: '+ Add Target', exact: true }).click();
+  await panel.getByRole('textbox', { name: 'New Sync Target Path' }).fill('.txt');
+  await panel.getByRole('textbox', { name: 'New Sync Target Path' }).press('Enter');
+  await expect.poll(() => page.evaluate(() => window.testDesktop.files['C:\\Mod\\description.txt']?.content)).toBe('[h1]Mod[/h1]\nUse code here');
+  await expect(page.locator('#choice-dialog')).not.toHaveAttribute('open');
+  await expect(page.locator('#save-status')).toHaveText('Markdown Saved · Synced (Warnings)');
+
+  // Add plain text and markdown body targets.
+  await panel.getByRole('button', { name: '+ Add Target', exact: true }).click();
+  await panel.getByRole('textbox', { name: 'New Sync Target Path' }).fill('plain.txt');
+  await panel.getByRole('combobox', { name: 'New Sync Output Format' }).selectOption('plain');
+  await panel.getByRole('combobox', { name: 'New Sync Output Format' }).press('Enter');
+  await expect.poll(() => page.evaluate(() => window.testDesktop.files['C:\\Mod\\plain.txt']?.content)).toBe('Mod\nUse code here');
+
+  await panel.getByRole('button', { name: '+ Add Target', exact: true }).click();
+  await panel.getByRole('textbox', { name: 'New Sync Target Path' }).fill('body.md');
+  await panel.getByRole('combobox', { name: 'New Sync Output Format' }).selectOption('markdown');
+  await panel.getByRole('combobox', { name: 'New Sync Output Format' }).press('Enter');
+  await expect.poll(() => page.evaluate(() => window.testDesktop.files['C:\\Mod\\body.md']?.content)).toBe('# Mod\n\nUse `code` here\n');
+
+  // Verify YAML serialization and 750 ms autosave syncing all three targets.
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  const textarea = page.getByRole('textbox', { name: 'Markdown Source' });
+  await expect(textarea).toHaveValue(/syncTo:\n\s+- path: \.txt\n\s+format: bbcode\n\s+- path: plain\.txt\n\s+format: plain\n\s+- path: body\.md\n\s+format: markdown/);
+  const updatedSource = (await textarea.inputValue()).replace('Use `code` here', 'Updated **line**');
+  await textarea.fill(updatedSource);
+  await expect.poll(() => page.evaluate(() => window.testDesktop.files['C:\\Mod\\description.txt']?.content)).toBe('[h1]Mod[/h1]\nUpdated [b]line[/b]');
+  await expect.poll(() => page.evaluate(() => window.testDesktop.files['C:\\Mod\\plain.txt']?.content)).toBe('Mod\nUpdated line');
+  await expect.poll(() => page.evaluate(() => window.testDesktop.files['C:\\Mod\\body.md']?.content)).toBe('# Mod\n\nUpdated **line**\n');
+
+  // One-way overwrite via Sync Now restores an externally modified target.
+  await page.evaluate(() => { window.testDesktop.files['C:\\Mod\\description.txt'].content = 'manual edit'; window.testDesktop.files['C:\\Mod\\description.txt'].revision = 'ext-99'; });
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await panel.getByRole('button', { name: 'Sync Now', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.testDesktop.files['C:\\Mod\\description.txt']?.content)).toBe('[h1]Mod[/h1]\nUpdated [b]line[/b]');
+});
+
+test('MDBB-042: Settings Auto-Sync .mdbbcode To .txt defaults off, persists, and blocks protected targets non-blockingly', async ({ page }) => {
+  await setSource(page, '# Auto');
+  await saveDraft(page, 'C:\\Mod\\default.mdbbcode');
+  await expect(page.locator('#save-status')).toHaveText('Markdown Saved');
+  expect(await page.evaluate(() => window.testDesktop.files['C:\\Mod\\default.txt'])).toBeUndefined();
+
+  await page.keyboard.press('Control+,');
+  const settingsDialog = page.locator('#settings-dialog');
+  const autoSyncGroup = settingsDialog.getByRole('group', { name: 'Auto-Sync .mdbbcode To .txt' });
+  await expect(autoSyncGroup.getByRole('button', { name: 'Off' })).toHaveAttribute('aria-pressed', 'true');
+  await autoSyncGroup.getByRole('button', { name: 'On' }).click();
+  await expect.poll(() => page.evaluate(() => window.testDesktop.session?.autoSyncMdbbcodeTxt)).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect.poll(() => page.evaluate(() => window.testDesktop.files['C:\\Mod\\default.txt']?.content)).toBe('[size=6][b]Auto[/b][/size]');
+
+  // Plain .md files do not trigger the global .mdbbcode -> .txt rule.
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await setSource(page, '# Plain Note');
+  await saveDraft(page, 'C:\\Mod\\notes.md');
+  expect(await page.evaluate(() => window.testDesktop.files['C:\\Mod\\notes.txt'])).toBeUndefined();
+
+  // Open a protected target file in another tab, then try syncing onto source and that open tab.
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await setSource(page, 'Keep Me');
+  await page.evaluate(() => { window.testDesktop.savePath = 'C:\\Mod\\open-target.txt'; });
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => Boolean(window.testDesktop.files['C:\\Mod\\open-target.txt']))).toBe(true);
+  await page.getByRole('tab', { name: 'default.mdbbcode', exact: true }).click();
+  await setSource(page, '---\nsyncTo:\n  - C:\\Mod\\default.mdbbcode\n  - C:\\Mod\\open-target.txt\n---\n\n# Safe Save\n');
+  await page.keyboard.press('Control+s');
+  await expect(page.locator('#save-status')).toHaveText('Markdown Saved · Sync Error');
+  await expect(page.locator('#notice')).toHaveClass(/error/);
+  await expect(page.locator('#notice-text')).toContainText('source file itself');
+  await expect(page.locator('#notice-text')).toContainText('open in another tab');
+  expect(await page.evaluate(() => window.testDesktop.files['C:\\Mod\\open-target.txt']?.content)).toBe('Keep Me');
+  expect(await page.evaluate(() => window.testDesktop.files['C:\\Mod\\default.mdbbcode']?.content)).toContain('# Safe Save');
+  await page.locator('#dismiss-sync').click();
+  await expect(page.locator('#notice')).toBeHidden();
+});

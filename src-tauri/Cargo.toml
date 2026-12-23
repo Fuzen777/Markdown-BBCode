@@ -1,6 +1,6 @@
 [package]
 name = "markdown-bbcode"
-version = "0.2.15"
+version = "0.2.16"
 description = "Markdown editor with optional Nexus BBCode export"
 edition = "2021"
 

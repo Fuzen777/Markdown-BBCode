@@ -5,7 +5,8 @@
 // prefix to the editor; nothing in the Markdown body is touched.
 import { createIcon, setButtonIcon } from '../icons.js';
 import { shortcutKey } from '../shortcuts.js';
-import { FrontMatter, PROPERTY_TYPES, propertyType, canConvert, convertValue, BBCODE_FORMAT_KEY, LINT_DISABLE_KEY } from './properties-model.js';
+import { FrontMatter, PROPERTY_TYPES, propertyType, canConvert, convertValue, BBCODE_FORMAT_KEY, LINT_DISABLE_KEY, SYNC_TO_KEY } from './properties-model.js';
+import { SYNC_OUTPUT_FORMATS, SYNC_FORMAT_LABELS } from '../sync-output.js';
 
 let lintRuleCatalogPromise = null;
 async function loadLintRuleCatalog() {
@@ -64,7 +65,10 @@ export class PropertiesPanel {
     this.menu = null;
     this.drag = null;
     this.bbcodeFormatSlot = null;
+    this.syncToSlot = null;
     this.lintDisableSlot = null;
+    this.syncToDraftVisible = false;
+    this.addingSyncTarget = false;
     this.build();
   }
 
@@ -79,14 +83,24 @@ export class PropertiesPanel {
     this.copyButton.onclick = () => this.copyYaml();
     this.header = element('div', { className: 'properties-header' }, [this.toggle, this.copyButton]);
     this.bbcodeFormatSlot = element('div', { className: 'property-bbcode-slot', hidden: true });
+    this.syncToSlot = element('div', { className: 'property-sync-to-slot', hidden: true });
     this.lintDisableSlot = element('div', { className: 'property-lint-disable-slot', hidden: true });
     this.rows = element('div', { className: 'properties-rows', role: 'list', 'aria-label': 'Properties' });
     this.addButton = this.addPropertyButton([]);
+    this.addSyncFooterButton = element('button', { type: 'button', className: 'properties-add properties-add-sync' }, [createIcon('file_export'), document.createTextNode('Sync Output')]);
+    this.addSyncFooterButton.onclick = () => {
+      if (this.readonly || !this.model) return;
+      if (this.collapsed) this.setCollapsed(false, true);
+      this.syncToDraftVisible = true;
+      this.addingSyncTarget = true;
+      this.render();
+      this.syncToSlot.querySelector('.property-sync-draft .property-sync-path')?.focus();
+    };
     this.status = element('span', { className: 'properties-status', role: 'status' });
     this.undoButton = element('button', { type: 'button', className: 'properties-undo', text: 'Undo', hidden: true });
     this.undoButton.onclick = () => this.undo();
-    this.footer = element('div', { className: 'properties-footer' }, [this.addButton, this.status, this.undoButton]);
-    this.content = element('div', { className: 'properties-body' }, [this.bbcodeFormatSlot, this.lintDisableSlot, this.rows, this.footer]);
+    this.footer = element('div', { className: 'properties-footer' }, [this.addButton, this.addSyncFooterButton, this.status, this.undoButton]);
+    this.content = element('div', { className: 'properties-body' }, [this.bbcodeFormatSlot, this.syncToSlot, this.lintDisableSlot, this.rows, this.footer]);
     this.element = element('section', { className: 'properties-panel', 'aria-label': 'Document Properties' }, [this.header, this.content]);
     this.element.addEventListener('keydown', event => this.keydown(event));
     this.boundOutside = event => { if (this.menu && !this.menu.contains(event.target)) this.closeMenu(); };
@@ -108,6 +122,8 @@ export class PropertiesPanel {
     this.coalesce = null;
     this.collapsedObjects.clear();
     this.emptyTypes.clear();
+    this.syncToDraftVisible = false;
+    this.addingSyncTarget = false;
     this.clearStatus();
     this.model = this.createModel(prefix);
     this.setCollapsed(Boolean(this.callbacks.getCollapsed()), false);
@@ -124,7 +140,7 @@ export class PropertiesPanel {
   readOnly(value) {
     this.readonly = value;
     this.element.classList.toggle('readonly', value);
-    for (const control of this.element.querySelectorAll('input, textarea, button:not(.properties-toggle):not(.properties-copy)')) control.disabled = value || control.dataset.locked === 'true';
+    for (const control of this.element.querySelectorAll('input, textarea, select, button:not(.properties-toggle):not(.properties-copy)')) control.disabled = value || control.dataset.locked === 'true';
   }
   setCollapsed(collapsed, fromUser) {
     this.collapsed = collapsed;
@@ -139,10 +155,247 @@ export class PropertiesPanel {
   isMdbbcodeDoc() { return Boolean(this.callbacks.isMdbbcode?.()); }
   isLintEnabled() { return Boolean(this.callbacks.isLintEnabled?.()); }
   showSpecialBBCodeFormat() { return Boolean(this.model && (this.isMdbbcodeDoc() || this.model.hasKey([BBCODE_FORMAT_KEY]))); }
+  showSpecialSyncTo() { return Boolean(this.model && (this.isMdbbcodeDoc() || this.model.hasKey([SYNC_TO_KEY]) || this.syncToDraftVisible)); }
   showSpecialLintDisable() { return Boolean(this.model && (this.isLintEnabled() || this.model.hasKey([LINT_DISABLE_KEY]))); }
 
   syncGlobalTarget() {
     if (!this.bbcodeFormatSlot.hidden) this.renderBBCodeFormatRow();
+  }
+
+  syncOutputStatus() {
+    if (!this.model || !this.syncToSlot) return;
+    if (this.syncToSlot.hidden && !this.showSpecialSyncTo()) return;
+    if (this.syncToSlot.contains(document.activeElement)) {
+      const hint = this.syncToSlot.querySelector('.property-sync-hint');
+      if (hint) this.updateSyncHint(hint);
+      return;
+    }
+    this.renderSyncToRow();
+  }
+
+  formatSyncHint() {
+    const syncState = this.callbacks.getSyncStatus?.() || {};
+    const errors = syncState.errors || [];
+    const warnings = syncState.warnings || [];
+    const hasPath = Boolean(syncState.hasPath);
+    const globalActive = Boolean(this.isMdbbcodeDoc() && this.callbacks.getAutoSyncMdbbcodeTxt?.());
+    const parts = [];
+    if (errors.length) {
+      return { text: errors[0], tone: 'error', title: errors.join('\n') };
+    }
+    if (!hasPath && (this.model?.syncToTargets().length || globalActive)) {
+      return { text: 'Save Document To Sync', tone: '', title: '' };
+    }
+    if (warnings.length) {
+      parts.push(syncState.totalCount ? `Synced ${plural(syncState.totalCount, 'File')} (${plural(warnings.length, 'Warning')})` : plural(warnings.length, 'Warning'));
+      return { text: parts.join(' · '), tone: 'warning', title: warnings.join('\n') };
+    }
+    if (syncState.totalCount > 0) {
+      parts.push(`Synced ${plural(syncState.totalCount, 'File')}`);
+    }
+    if (globalActive) {
+      parts.push('Global: .txt (BBCode)');
+    }
+    return { text: parts.join(' · '), tone: '', title: '' };
+  }
+
+  updateSyncHint(hint) {
+    const info = this.formatSyncHint();
+    hint.textContent = info.text;
+    hint.classList.toggle('error', info.tone === 'error');
+    hint.classList.toggle('warning', info.tone === 'warning');
+    if (info.title) hint.title = info.title;
+    else hint.removeAttribute('title');
+  }
+
+  renderSyncToRow() {
+    if (!this.model || !this.showSpecialSyncTo()) {
+      this.syncToSlot.hidden = true;
+      this.syncToSlot.replaceChildren();
+      return;
+    }
+    this.syncToSlot.hidden = false;
+    const targets = this.model.syncToTargets();
+    const globalActive = Boolean(this.isMdbbcodeDoc() && this.callbacks.getAutoSyncMdbbcodeTxt?.());
+    const iconWrap = element('span', { className: 'property-bbcode-icon', 'aria-hidden': 'true' }, [createIcon('file_export')]);
+    const label = element('span', { className: 'property-sync-label', text: 'Sync Output', title: `${SYNC_TO_KEY} YAML property` });
+    const list = element('div', { className: 'property-sync-targets', role: 'list', 'aria-label': 'Sync Output Targets' });
+
+    const commitTargets = nextTargets => {
+      const ok = this.apply(model => model.setSyncToTargets(nextTargets), { rebuild: true });
+      if (ok) this.callbacks.onSyncOutputEdited?.();
+      return ok;
+    };
+
+    const buildFormatSelect = (currentFormat, invalidFormat, ariaLabel, onChange) => {
+      const select = element('select', { className: 'property-sync-format', 'aria-label': ariaLabel });
+      if (invalidFormat) {
+        select.append(element('option', { value: '', text: `Unsupported: ${invalidFormat}`, disabled: true, selected: true }));
+      }
+      for (const fmt of SYNC_OUTPUT_FORMATS) {
+        const option = element('option', { value: fmt, text: SYNC_FORMAT_LABELS[fmt] });
+        if (!invalidFormat && fmt === currentFormat) option.selected = true;
+        select.append(option);
+      }
+      select.onchange = () => {
+        if (!select.value) return;
+        onChange(select.value);
+      };
+      return select;
+    };
+
+    targets.forEach((target, index) => {
+      const pathInput = element('input', {
+        type: 'text',
+        className: 'property-input property-sync-path',
+        value: target.path,
+        placeholder: '.txt or path/to/file.txt',
+        'aria-label': 'Sync Target Path',
+        spellcheck: false,
+      });
+      const commitPath = () => {
+        const nextPath = pathInput.value.trim();
+        if (nextPath === target.path) return;
+        if (!nextPath) {
+          commitTargets(targets.filter((_, itemIndex) => itemIndex !== index));
+          return;
+        }
+        commitTargets(targets.map((item, itemIndex) => (itemIndex === index ? { ...item, path: nextPath } : item)));
+      };
+      pathInput.onkeydown = event => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          pathInput.blur();
+        } else if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          pathInput.value = target.path;
+          pathInput.blur();
+        }
+      };
+      pathInput.onchange = commitPath;
+
+      const formatSelect = buildFormatSelect(target.format, target.invalidFormat, 'Sync Output Format', nextFormat => {
+        commitTargets(targets.map((item, itemIndex) => (
+          itemIndex === index ? { path: pathInput.value.trim() || item.path, format: nextFormat, invalidFormat: null } : item
+        )));
+      });
+
+      const remove = iconButton('property-sync-remove', 'close', 'Remove Sync Target');
+      remove.onclick = () => {
+        commitTargets(targets.filter((_, itemIndex) => itemIndex !== index));
+      };
+
+      const itemRow = element('div', { className: 'property-sync-target', role: 'listitem' }, [
+        pathInput,
+        formatSelect,
+        remove,
+      ]);
+      list.append(itemRow);
+    });
+
+    if (this.addingSyncTarget) {
+      const draftPath = element('input', {
+        type: 'text',
+        className: 'property-input property-sync-path',
+        placeholder: '.txt or description.txt',
+        'aria-label': 'New Sync Target Path',
+        spellcheck: false,
+      });
+      let draftFormatValue = 'bbcode';
+      const draftFormat = buildFormatSelect('bbcode', null, 'New Sync Output Format', nextFormat => {
+        draftFormatValue = nextFormat;
+      });
+      let draftDone = false;
+      const finishDraft = keep => {
+        if (draftDone) return;
+        draftDone = true;
+        this.addingSyncTarget = false;
+        const pathValue = draftPath.value.trim();
+        if (keep && pathValue) {
+          commitTargets([...targets, { path: pathValue, format: draftFormatValue, invalidFormat: null }]);
+          return;
+        }
+        if (!targets.length && !this.isMdbbcodeDoc() && !this.model.hasKey([SYNC_TO_KEY])) {
+          this.syncToDraftVisible = false;
+        }
+        this.render();
+      };
+      const cancelDraft = iconButton('property-sync-remove', 'close', 'Cancel Sync Target');
+      cancelDraft.onclick = () => finishDraft(false);
+      draftPath.onkeydown = event => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          finishDraft(true);
+        } else if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          finishDraft(false);
+          this.syncToSlot.querySelector('.property-sync-add')?.focus();
+        }
+      };
+      draftFormat.onkeydown = event => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          finishDraft(false);
+          this.syncToSlot.querySelector('.property-sync-add')?.focus();
+        } else if (event.key === 'Enter') {
+          event.preventDefault();
+          finishDraft(true);
+        }
+      };
+      const draftRow = element('div', { className: 'property-sync-target property-sync-draft', role: 'listitem' }, [
+        draftPath,
+        draftFormat,
+        cancelDraft,
+      ]);
+      draftRow.addEventListener('focusout', event => {
+        if (draftRow.contains(event.relatedTarget)) return;
+        finishDraft(Boolean(draftPath.value.trim()));
+      });
+      list.append(draftRow);
+    }
+
+    const addTargetButton = element('button', {
+      type: 'button',
+      className: 'property-lint-add-rule property-sync-add',
+      text: '+ Add Target',
+    });
+    addTargetButton.onclick = () => {
+      if (this.readonly) return;
+      this.syncToDraftVisible = true;
+      this.addingSyncTarget = true;
+      this.renderSyncToRow();
+      this.syncToSlot.querySelector('.property-sync-draft .property-sync-path')?.focus();
+    };
+
+    const actions = element('div', { className: 'property-sync-actions' }, [addTargetButton]);
+    if (targets.length > 0 || globalActive) {
+      const syncNowButton = element('button', { type: 'button', className: 'property-sync-now' }, [
+        createIcon('refresh'),
+        document.createTextNode('Sync Now'),
+      ]);
+      syncNowButton.onclick = () => { this.callbacks.onSyncNow?.(); };
+      actions.append(syncNowButton);
+    }
+    const hint = element('span', { className: 'property-sync-hint' });
+    this.updateSyncHint(hint);
+    actions.append(hint);
+
+    const valueCell = element('div', { className: 'property-value property-sync-value' }, [
+      targets.length || this.addingSyncTarget ? list : null,
+      actions,
+    ]);
+    const row = element('div', { className: 'property-line property-sync-line' }, [
+      element('span', { className: 'property-bbcode-spacer', 'aria-hidden': 'true' }),
+      iconWrap,
+      label,
+      valueCell,
+      element('span', { className: 'property-bbcode-spacer', 'aria-hidden': 'true' }),
+    ]);
+    this.syncToSlot.replaceChildren(row);
+    this.readOnly(this.readonly);
   }
 
 
@@ -336,7 +589,9 @@ export class PropertiesPanel {
   render(focus = null) {
     this.closeMenu();
     this.renderBBCodeFormatRow();
+    this.renderSyncToRow();
     this.renderLintDisableRow();
+    if (this.addSyncFooterButton) this.addSyncFooterButton.hidden = this.showSpecialSyncTo();
     this.rows.replaceChildren();
     if (this.model) this.renderRows([], this.rows);
     this.updateCount();
@@ -354,9 +609,10 @@ export class PropertiesPanel {
   }
   entries(parentPath) {
     const hideSpecial = !parentPath.length && this.showSpecialBBCodeFormat();
+    const hideSyncTo = !parentPath.length && this.showSpecialSyncTo();
     const hideLintDisable = !parentPath.length && this.showSpecialLintDisable();
     return this.model.entries(parentPath)
-      .filter(entry => !(hideSpecial && entry.key === BBCODE_FORMAT_KEY) && !(hideLintDisable && entry.key === LINT_DISABLE_KEY))
+      .filter(entry => !(hideSpecial && entry.key === BBCODE_FORMAT_KEY) && !(hideSyncTo && entry.key === SYNC_TO_KEY) && !(hideLintDisable && entry.key === LINT_DISABLE_KEY))
       .map(entry => {
         const emptyType = entry.value === null && entry.keyEditable ? this.emptyTypes.get(pathId([...parentPath, entry.key])) : null;
         return emptyType ? { ...entry, type: emptyType } : entry;
@@ -642,6 +898,13 @@ export class PropertiesPanel {
       draft.remove();
       this.updateCount();
       if (keep && name) {
+        if (!parentPath.length && name === SYNC_TO_KEY && !this.model.hasKey([SYNC_TO_KEY])) {
+          this.syncToDraftVisible = true;
+          this.addingSyncTarget = true;
+          this.render();
+          this.syncToSlot.querySelector('.property-sync-draft .property-sync-path')?.focus();
+          return;
+        }
         if (!parentPath.length && name === BBCODE_FORMAT_KEY && !this.model.hasKey([BBCODE_FORMAT_KEY])) {
           const initial = this.callbacks.getGlobalBBCodeTarget?.() === 'steam' ? 'steam' : 'nexus';
           this.apply(model => model.setBBCodeFormat(initial, { isMdbbcode: this.isMdbbcodeDoc() }), { rebuild: true, focus: { path: [BBCODE_FORMAT_KEY], field: 'bbcodeFormat' } });

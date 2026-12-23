@@ -11,6 +11,7 @@ export function normalizeViewportWidth(value) { return value === 'full' ? 'full'
 export function normalizeBBCodeTarget(value) { return value === 'steam' ? 'steam' : 'nexus'; }
 export function normalizeOutlineMode(value) { return value === 'floating' || value === 'docked' ? value : 'off'; }
 export function normalizeLineNumbers(value) { return value === true; }
+export function normalizeAutoSyncMdbbcodeTxt(value) { return value === true; }
 export function normalizeTabCloseButton(value) { return value === 'off' ? 'off' : 'hover'; }
 // How the Properties panel opens: `remember` restores the last collapsed state across documents and launches.
 export const PROPERTIES_PANEL_BEHAVIORS = ['remember', 'expanded', 'collapsed'];
@@ -41,6 +42,7 @@ export class DocumentStore {
     this.bbcodeTarget = 'nexus';
     this.outlineMode = 'off';
     this.lineNumbers = false;
+    this.autoSyncMdbbcodeTxt = false;
     this.rightPanelTab = 'outline';
     this.propertiesPanel = normalizePropertiesPanel();
     this.lint = normalizeLintSettings();
@@ -63,6 +65,7 @@ export class DocumentStore {
     this.bbcodeTarget = normalizeBBCodeTarget(session.bbcodeTarget);
     this.outlineMode = normalizeOutlineMode(session.outlineMode);
     this.lineNumbers = normalizeLineNumbers(session.lineNumbers);
+    this.autoSyncMdbbcodeTxt = normalizeAutoSyncMdbbcodeTxt(session.autoSyncMdbbcodeTxt);
     this.rightPanelTab = normalizeRightPanelTab(session.rightPanelTab);
     this.propertiesPanel = normalizePropertiesPanel(session.propertiesPanel);
     this.lint = normalizeLintSettings(session.lint);
@@ -74,6 +77,7 @@ export class DocumentStore {
       delete restored.outputError;
       delete restored.outputSource;
       delete restored.lastSync;
+      delete restored.outputSync;
       return restored;
     });
     for (const documentRecord of this.documents.filter(documentRecord => documentRecord.path)) {
@@ -112,6 +116,7 @@ export class DocumentStore {
       bbcodeTarget: this.bbcodeTarget,
       outlineMode: this.outlineMode,
       lineNumbers: this.lineNumbers,
+      autoSyncMdbbcodeTxt: this.autoSyncMdbbcodeTxt,
       rightPanelTab: this.rightPanelTab,
       propertiesPanel: { ...this.propertiesPanel },
       lint: structuredClone(this.lint),
@@ -120,7 +125,7 @@ export class DocumentStore {
       pendingImports: structuredClone(this.pendingImports),
       documents: this.documents.map(documentRecord => {
         const copy = { ...documentRecord, error: null };
-        delete copy.lastSync; delete copy.canonicalPath;
+        delete copy.lastSync; delete copy.canonicalPath; delete copy.outputSync;
         return copy;
       }),
     };

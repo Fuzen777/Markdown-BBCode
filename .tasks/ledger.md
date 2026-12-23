@@ -6,6 +6,7 @@
 
 ### Features
 
+- **MDBB-042** - **Auto-Sync Output Files** - Keep linked output files automatically updated on save in Exported BBCode, Plain Text, or Markdown format via the Properties panel or the opt-in Settings toggle for .mdbbcode files.
 - **MDBB-044** - **Line Numbers** - Added an optional Line Numbers toggle in the document bar, Settings, and Command Palette (F1) with 1-based source line numbers across Source, Hybrid, and Visual modes.
 - **MDBB-033** - Added Folder Browser Delete (right-click and Delete key) moving items to the Windows Recycle Bin.
 - **MDBB-004** - Keep per-tab bounded undo and redo history (up to 100 steps) in memory across tab and Visual/Hybrid/Source mode switches.

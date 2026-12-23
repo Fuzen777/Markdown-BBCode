@@ -5,9 +5,10 @@
 // untouched collection styles survive while edited values come out in one clean block style.
 import { parseDocument, isMap, isSeq, isScalar, isAlias } from 'yaml';
 import { LINT_DISABLE_KEY, normalizeLintDisableList } from '../document-format.js';
+import { SYNC_TO_KEY, normalizeSyncTargets, serializeSyncTargets } from '../sync-output.js';
 
 export const BBCODE_FORMAT_KEY = 'bbcodeFormat';
-export { LINT_DISABLE_KEY };
+export { LINT_DISABLE_KEY, SYNC_TO_KEY };
 
 export const PROPERTY_TYPES = [
   { id: 'text', label: 'Text', icon: 'notes' },
@@ -243,6 +244,26 @@ export class FrontMatter {
       this.pair([LINT_DISABLE_KEY]).value = listNode;
     } else {
       this.map([]).items.push(this.doc.createPair(LINT_DISABLE_KEY, listNode));
+    }
+    this.touch();
+  }
+
+  syncToTargets() {
+    const pair = this.pair([SYNC_TO_KEY]);
+    return pair ? normalizeSyncTargets(pair.value?.toJSON?.()) : [];
+  }
+
+  setSyncToTargets(targets) {
+    const serialized = serializeSyncTargets(targets);
+    if (serialized === null) {
+      this.remove([SYNC_TO_KEY]);
+      return;
+    }
+    const node = this.doc.createNode(serialized);
+    if (this.hasKey([SYNC_TO_KEY])) {
+      this.pair([SYNC_TO_KEY]).value = node;
+    } else {
+      this.map([]).items.push(this.doc.createPair(SYNC_TO_KEY, node));
     }
     this.touch();
   }

@@ -2,10 +2,11 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
-import { DocumentStore, documentName, pathKey, outputPath, normalizeViewportWidth, normalizeBBCodeTarget, normalizeOutlineMode, normalizeLineNumbers, normalizePropertiesPanel, normalizeTabCloseButton, normalizeLigaturesMode, propertiesPanelCollapsed } from './documents.js';
+import { DocumentStore, documentName, pathKey, outputPath, normalizeViewportWidth, normalizeBBCodeTarget, normalizeOutlineMode, normalizeLineNumbers, normalizeAutoSyncMdbbcodeTxt, normalizePropertiesPanel, normalizeTabCloseButton, normalizeLigaturesMode, propertiesPanelCollapsed } from './documents.js';
 // Settings dialog, rule browser and project config discovery are dynamically imported on demand.
 import { MarkdownEditor } from './visual-editor.js';
-import { documentToBBCodeWithWarnings, hasDocumentContent, readDocumentSource, readBBCodeLintProperty, withBBCodeLintProperty, readLintDisableProperty, withLintDisableProperty, saveAsDialogFilters } from './document-format.js';
+import { documentToBBCodeWithWarnings, hasDocumentContent, isMdbbcode, readDocumentSource, readBBCodeLintProperty, withBBCodeLintProperty, readLintDisableProperty, withLintDisableProperty, saveAsDialogFilters } from './document-format.js';
+import { syncDocumentOutputs, resolveSyncTargets } from './sync-output.js';
 import { readExplicitBBCodeFormat, isFormatFeatureVisible, syncToolbarDividers } from './format-capabilities.js';
 import { importBBCode } from './bbcode-import.js';
 import { ColorPicker } from './color-picker.js';
@@ -119,6 +120,7 @@ let cachedWordCount = 0;
 const closedTabs = [];
 const tabActivationHistory = [];
 const tabHistoryStore = new TabHistoryStore();
+const syncQueues = new Map();
 let loadedHistoryDocId = null;
 
 function recordTabActivation(documentId) {
@@ -639,7 +641,8 @@ function render() {
   elements.source.setAttribute('aria-pressed', String(sourceMode));
   renderFormatting();
   const error = activeDocument?.error;
-  const lastSync = !error && !globalError && !safetyNotice ? activeDocument?.lastSync : null;
+  const outputSyncErrors = !error && !globalError && !safetyNotice ? (activeDocument?.outputSync?.errors || []) : [];
+  const lastSync = !error && !globalError && !safetyNotice && !outputSyncErrors.length ? activeDocument?.lastSync : null;
   let syncMessage = '';
   if (lastSync) {
     const label = lastSync.kind === 'clean-reload' ? 'Reloaded external changes' : 'Auto-synced external changes';
@@ -647,11 +650,11 @@ function render() {
     const removed = lastSync.stats?.diskRemoved ?? lastSync.stats?.removed ?? 0;
     syncMessage = `${label} (+${added} / -${removed} lines) in ${documentName(activeDocument)}.`;
   }
-  elements['notice-text'].textContent = error ? errorMessage(error) : globalError || safetyNotice || syncMessage;
+  elements['notice-text'].textContent = error ? errorMessage(error) : globalError || safetyNotice || (outputSyncErrors.length ? outputSyncErrors.join(' ') : syncMessage);
   elements.notice.hidden = !elements['notice-text'].textContent;
   // A coded Visual/Hybrid fallback (MBB-…) is an error; saving still works because Source stays authoritative.
   const fallbackError = Boolean(!error && !globalError && safetyNotice && editor.fallbackError);
-  elements.notice.classList.toggle('error', Boolean(error || globalError || fallbackError));
+  elements.notice.classList.toggle('error', Boolean(error || globalError || fallbackError || outputSyncErrors.length));
   if (fallbackError) elements.notice.dataset.errorCode = editor.fallbackError.code; else delete elements.notice.dataset.errorCode;
   elements.notice.classList.toggle('sync-info', Boolean(lastSync));
   const isConflict = error?.kind === 'conflict';
@@ -661,9 +664,31 @@ function render() {
   if (elements['close-missing']) elements['close-missing'].hidden = !isMissing;
   elements.retry.hidden = !error || isConflict || isMissing;
   if (elements['view-sync-diff']) elements['view-sync-diff'].hidden = !lastSync;
-  if (elements['dismiss-sync']) elements['dismiss-sync'].hidden = !lastSync;
+  if (elements['dismiss-sync']) elements['dismiss-sync'].hidden = !lastSync && !outputSyncErrors.length;
   const changed = activeDocument && activeDocument.content !== activeDocument.savedContent;
-  elements['save-status'].textContent = error || globalError ? 'Needs Attention' : !activeDocument?.path ? 'Draft Recovery On' : changed ? 'Saving…' : 'Markdown Saved';
+  const outputSync = activeDocument?.outputSync;
+  if (error || globalError) {
+    elements['save-status'].textContent = 'Needs Attention';
+    elements['save-status'].removeAttribute('title');
+  } else if (!activeDocument?.path) {
+    elements['save-status'].textContent = 'Draft Recovery On';
+    elements['save-status'].removeAttribute('title');
+  } else if (changed) {
+    elements['save-status'].textContent = 'Saving…';
+    elements['save-status'].removeAttribute('title');
+  } else if (outputSync?.errors?.length) {
+    elements['save-status'].textContent = 'Markdown Saved · Sync Error';
+    elements['save-status'].title = outputSync.errors.join('\n');
+  } else if (outputSync?.totalCount > 0 && outputSync.warnings?.length) {
+    elements['save-status'].textContent = 'Markdown Saved · Synced (Warnings)';
+    elements['save-status'].title = outputSync.warnings.join('\n');
+  } else if (outputSync?.totalCount > 0) {
+    elements['save-status'].textContent = 'Markdown Saved · Synced';
+    elements['save-status'].removeAttribute('title');
+  } else {
+    elements['save-status'].textContent = 'Markdown Saved';
+    elements['save-status'].removeAttribute('title');
+  }
   const words = activeDocument ? countWords(activeDocument.content) : 0;
   elements['document-stats'].textContent = activeDocument ? `${words.toLocaleString()} ${words === 1 ? 'Word' : 'Words'} · ${activeDocument.content.length.toLocaleString()} Characters` : '';
   renderBBCodeTarget();
@@ -726,6 +751,56 @@ function capture({ typing = false } = {}) {
   scheduleSave();
 }
 
+function syncDocument(documentRecord) {
+  if (!documentRecord) return Promise.resolve(null);
+  const previous = syncQueues.get(documentRecord.id) || Promise.resolve();
+  const next = previous.catch(() => {}).then(async () => {
+    const result = await syncDocumentOutputs({
+      backend,
+      documentRecord,
+      documents: store.documents,
+      defaultBBCodeTarget: normalizeBBCodeTarget(store.bbcodeTarget),
+      autoSyncMdbbcodeTxt: normalizeAutoSyncMdbbcodeTxt(store.autoSyncMdbbcodeTxt),
+    });
+    if (!result.targets.length) {
+      documentRecord.outputSync = null;
+    } else {
+      documentRecord.outputSync = {
+        syncedCount: result.synced.length,
+        unchangedCount: result.unchanged.length,
+        totalCount: result.targets.length,
+        errors: result.errors.map(item => item.message),
+        warnings: result.warnings,
+        timestamp: Date.now(),
+      };
+    }
+    const created = result.synced.filter(item => item.status === 'created');
+    if (created.length) {
+      fileLinkIndex?.invalidate();
+      const rootPath = store.folderBrowser.rootPath;
+      if (folderBrowser && rootPath && created.some(item => {
+        const parent = parentDirectory(item.path);
+        return parent && isPathInsideRoot(parent, rootPath);
+      })) {
+        void folderBrowser.refresh().catch(() => {});
+      }
+    }
+    render();
+    if (store.activeId === documentRecord.id) editor?.syncPropertiesOutput?.();
+    return result;
+  });
+  syncQueues.set(documentRecord.id, next);
+  return next;
+}
+
+async function flushAndSync(documentRecord, { forceSync = false } = {}) {
+  const wasDirty = documentRecord.content !== documentRecord.savedContent;
+  await store.flush(documentRecord);
+  if (documentRecord.path && !documentRecord.error && (wasDirty || forceSync)) {
+    await syncDocument(documentRecord);
+  }
+}
+
 function scheduleSave() {
   clearTimeout(recoveryTimer);
   clearTimeout(autosaveTimer);
@@ -734,7 +809,7 @@ function scheduleSave() {
   const recoveryDelay = totalChars > 100_000 ? 1000 : 250;
   recoveryTimer = setTimeout(() => { void persist().catch(() => {}); }, recoveryDelay);
   autosaveTimer = setTimeout(() => {
-    void Promise.allSettled(store.documents.filter(documentRecord => documentRecord.path && !documentRecord.error).map(documentRecord => store.flush(documentRecord)))
+    void Promise.allSettled(store.documents.filter(documentRecord => documentRecord.path && !documentRecord.error).map(documentRecord => flushAndSync(documentRecord, { forceSync: false })))
       .then(() => persist()).catch(() => {});
   }, 750);
 }
@@ -1456,6 +1531,7 @@ function settingsHost() {
     getState: () => ({
       theme: themePreference ?? 'auto',
       bbcodeTarget: normalizeBBCodeTarget(store.bbcodeTarget),
+      autoSyncMdbbcodeTxt: normalizeAutoSyncMdbbcodeTxt(store.autoSyncMdbbcodeTxt),
       viewportWidth: normalizeViewportWidth(store.viewportWidth),
       outlineMode: normalizeOutlineMode(store.outlineMode),
       lineNumbers: normalizeLineNumbers(store.lineNumbers),
@@ -1489,6 +1565,7 @@ function settingsHost() {
     }),
     setTheme: theme => runAction(() => changeTheme(theme)),
     setBBCodeTarget: target => runAction(() => setBBCodeTarget(target)),
+    setAutoSyncMdbbcodeTxt: enabled => runAction(() => setAutoSyncMdbbcodeTxt(enabled)),
     setViewportWidth: mode => runAction(() => setViewportWidth(mode)),
     setOutlineMode: mode => runAction(() => setOutlineMode(mode)),
     setLineNumbers: enabled => runAction(() => setLineNumbers(enabled)),
@@ -1644,6 +1721,29 @@ async function setOutlineMode(mode) {
   await persist();
 }
 
+async function setAutoSyncMdbbcodeTxt(enabled) {
+  const next = normalizeAutoSyncMdbbcodeTxt(enabled);
+  if (normalizeAutoSyncMdbbcodeTxt(store.autoSyncMdbbcodeTxt) === next) return;
+  store.autoSyncMdbbcodeTxt = next;
+  settingsDialog?.sync();
+  await persist();
+  const active = store.active;
+  if (next && active?.path && !active.error && isMdbbcode(active.path)) {
+    await flushAndSync(active, { forceSync: true });
+  } else if (active) {
+    if (!next) {
+      const remaining = resolveSyncTargets({
+        sourcePath: active.path,
+        source: active.content,
+        autoSyncMdbbcodeTxt: false,
+      });
+      if (!remaining.length) active.outputSync = null;
+    }
+    editor?.syncPropertiesOutput?.();
+    render();
+  }
+}
+
 async function setBBCodeTarget(target) {
   const next = normalizeBBCodeTarget(target);
   store.bbcodeTarget = next;
@@ -1652,6 +1752,21 @@ async function setBBCodeTarget(target) {
   }
   render();
   await persist();
+  const active = store.active;
+  if (active?.path && !active.error && active.content === active.savedContent) {
+    let explicitTarget = false;
+    try {
+      explicitTarget = readDocumentSource(active.content, isMdbbcode(active.path)).explicitTarget;
+    } catch { return; }
+    if (!explicitTarget) {
+      const targets = resolveSyncTargets({
+        sourcePath: active.path,
+        source: active.content,
+        autoSyncMdbbcodeTxt: normalizeAutoSyncMdbbcodeTxt(store.autoSyncMdbbcodeTxt),
+      });
+      if (targets.some(item => item.format === 'bbcode')) await syncDocument(active);
+    }
+  }
 }
 
 // ==> Section 3 - File Actions And Conflict Resolution <==
@@ -1720,7 +1835,14 @@ async function saveDocument(documentRecord = store.active, saveAs = false) {
       if (choice !== 'replace') return false;
       await store.saveAs(documentRecord, targetPath, snapshot.revision);
     }
-    if (store.activeId === documentRecord.id && documentRecord.content !== previousContent) showDocument();
+    if (store.activeId === documentRecord.id) {
+      if (documentRecord.content !== previousContent) showDocument();
+      else {
+        editor.path = documentRecord.path;
+        if (isMdbbcode(documentRecord.path) && !editor.sourceMode()) editor.showProperties();
+      }
+    }
+    await syncDocument(documentRecord);
     if (folderBrowser) {
       const parent = parentDirectory(documentRecord.path);
       if (parent && store.folderBrowser.rootPath && parent.toLowerCase() === store.folderBrowser.rootPath.toLowerCase()) {
@@ -1733,7 +1855,7 @@ async function saveDocument(documentRecord = store.active, saveAs = false) {
       return (await resolveConflict(documentRecord)) === 'resolved';
     }
     documentRecord.error = null;
-    await store.flush(documentRecord);
+    await flushAndSync(documentRecord, { forceSync: true });
   }
   await persist();
   render();
@@ -1750,6 +1872,7 @@ function removeClosedTab(documentRecord) {
   else {
     store.documents = store.documents.filter(otherDocument => otherDocument.id !== documentRecord.id);
     store.saveQueues.delete(documentRecord.id);
+    syncQueues.delete(documentRecord.id);
     tabHistoryStore.delete(documentRecord.id);
     if (loadedHistoryDocId === documentRecord.id) loadedHistoryDocId = null;
   }
@@ -1802,7 +1925,7 @@ async function deleteDrafts(ids) {
   const { documents, removed } = removeDocuments(store.documents, ids);
   if (!removed.length) return;
   store.documents = documents;
-  for (const { record } of removed) store.saveQueues.delete(record.id);
+  for (const { record } of removed) { store.saveQueues.delete(record.id); syncQueues.delete(record.id); }
   const placeholder = removed.some(({ record }) => record.id === store.activeId) ? activateFallbackTab() : null;
   await persist();
   render();
@@ -1915,7 +2038,7 @@ async function resolveConflict(documentRecord = store.active) {
     documentRecord.error = null;
     documentRecord.lastSync = null;
     try {
-      await store.flush(documentRecord);
+      await flushAndSync(documentRecord, { forceSync: false });
     } catch (flushError) {
       documentRecord.content = prevContent;
       documentRecord.revision = prevRevision;
@@ -1941,7 +2064,7 @@ async function resolveConflict(documentRecord = store.active) {
     // Force a comparison/write even when only the disk version changed.
     documentRecord.savedContent = snapshot.content;
     try {
-      await store.flush(documentRecord);
+      await flushAndSync(documentRecord, { forceSync: false });
     } catch (flushError) {
       documentRecord.revision = prevRevision;
       documentRecord.savedContent = prevSavedContent;
@@ -2113,12 +2236,12 @@ async function closeTab(documentRecord) {
       } else throw documentRecord.error;
     }
     try {
-      await store.flush(documentRecord);
+      await flushAndSync(documentRecord, { forceSync: false });
     } catch (error) {
       if (error?.kind !== 'conflict' && error?.kind !== 'missing') throw error;
       const outcome = await resolveConflict(documentRecord);
       if (outcome !== 'resolved') return;
-      await store.flush(documentRecord);
+      await flushAndSync(documentRecord, { forceSync: false });
     }
   }
   const earlierClose = closedTabs.findIndex(entry => entry.id === documentRecord.id || (entry.path && pathKey(entry.path) === pathKey(documentRecord.path)));
@@ -2176,7 +2299,7 @@ async function flushDocumentsForShutdown() {
       throw documentRecord.error;
     }
     try {
-      await store.flush(documentRecord);
+      await flushAndSync(documentRecord, { forceSync: false });
     } catch (error) {
       store.activeId = documentRecord.id;
       documentRecord.open = true;
@@ -2627,6 +2750,19 @@ async function initialize() {
         if (store.propertiesPanel.behavior === 'remember') void runAction(() => updatePropertiesPanel({ collapsed }));
       },
       getGlobalBBCodeTarget: () => normalizeBBCodeTarget(store.bbcodeTarget),
+      getAutoSyncMdbbcodeTxt: () => normalizeAutoSyncMdbbcodeTxt(store.autoSyncMdbbcodeTxt),
+      getSyncStatus: () => ({ ...(store.active?.outputSync || {}), hasPath: Boolean(store.active?.path) }),
+      onSyncOutputEdited: () => runAction(async () => {
+        capture();
+        if (store.active?.path && !store.active.error) await flushAndSync(store.active, { forceSync: true });
+        else editor?.syncPropertiesOutput?.();
+      }),
+      onSyncNow: () => runAction(async () => {
+        capture();
+        if (!store.active) return;
+        if (store.active.path) await flushAndSync(store.active, { forceSync: true });
+        else await syncDocument(store.active);
+      }),
       getFormatFilter: () => syncFormatFilterState().effectiveFormat,
       isLintEnabled: () => Boolean(store.lint.enabled),
       onError: error => { globalError = errorMessage(error); render(); },
@@ -3016,7 +3152,12 @@ async function initialize() {
   if (elements['close-missing']) elements['close-missing'].onclick = () => runAction(() => closeTab(store.active));
   elements.retry.onclick = () => runAction(() => saveDocument());
   if (elements['view-sync-diff']) elements['view-sync-diff'].onclick = () => runAction(() => openSyncDiff());
-  if (elements['dismiss-sync']) elements['dismiss-sync'].onclick = () => { if (store.active) { store.active.lastSync = null; render(); } };
+  if (elements['dismiss-sync']) elements['dismiss-sync'].onclick = () => {
+    if (!store.active) return;
+    store.active.lastSync = null;
+    if (store.active.outputSync?.errors?.length) store.active.outputSync = { ...store.active.outputSync, errors: [] };
+    render();
+  };
   elements.drafts.onclick = () => runAction(async () => {
     if (!draftsPanel) {
       const { DraftsPanel } = await import('./drafts-panel.js');

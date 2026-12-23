@@ -2,18 +2,39 @@
   "schema_version": 1,
   "id": "MDBB-042",
   "aliases": [],
-  "title": "\"Automatically sync as/with\"",
+  "title": "Auto-Sync Document Output To Linked Files",
   "description": "## Goal\n\nUsecase : for my Terraria mods, the descriptions use a .mdbbcode file, but the folder needs a .txt version to display ingame. Saving a copy as .txt after each edit is a hassle.\n\n## Behavior\n\nSetting to keep it in sync with specific files, or files in the same folder that shares the name (but not the extension).\n\n## Out of Scope\n",
   "type": "feature",
-  "status": "pending",
+  "status": "done",
   "priority": 5,
-  "labels": [],
+  "labels": [
+    "agent-ready"
+  ],
   "order": 21000.0,
   "parent": null,
   "blocked_by": [],
-  "comments": [],
+  "comments": [
+    {
+      "id": "ef5c0c02-e902-47ef-b325-ae11340abaae",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-20)\n\n1. **Per-Target Output Format**: Each sync target selects its output format: **Exported BBCode** (default — uses the document's `bbcodeFormat` or active global dialect via `documentToBBCodeWithWarnings`), **Plain Text** (formatting stripped via `stripMarkdownFormatting` on body), or **Markdown Body** (front matter stripped, raw Markdown preserved).\n2. **Direction & Trigger**: Strictly **one-way** (source document overwrites synced target files; never re-imports target edits back into the source). Runs automatically on **every save** — both 750 ms autosave (`DocumentStore.flush`) and explicit `Ctrl+S` save (plus manual sync/re-sync when adding or editing a target).\n3. **Configuration Surfaces (Both Per-Document & Optional Global Rule)**:\n   - **Per-document (`Properties` panel + app-reserved YAML key `syncTo`)**: Dedicated `Sync Output` control in `src/properties/properties-panel.js` / `src/properties/properties-model.js` (and `src/document-format.js`) supporting one or more targets: either a sibling extension shorthand (e.g. `.txt` resolving to `<same-basename>.txt` in the source folder) or specific relative/absolute file paths, each with an optional format (`bbcode` default, `plain`, or `markdown` — e.g. `syncTo: description_workshop.txt` or `syncTo: [{ path: description.txt, format: plain }]`).\n   - **Optional global Settings toggle**: Add an opt-in setting in `Settings > General` (persisted in `session.json`, **Off by default** so unconfigured files keep `DESIGN.md`'s no-implicit-companion guarantee) to automatically sync `.mdbbcode` files with their same-name `.txt` sibling (using Exported BBCode by default).\n4. **Target File Creation**: **Always create** the target file on disk if it does not exist yet — both for explicit per-file `syncTo` targets and when the opt-in global `.mdbbcode` → `.txt` setting is enabled.\n\n**Current state**: `DocumentStore.flush` (`src/documents.js:172-220`) writes only the authoritative Markdown source; `exportBBCode` (`src/main.js:2381-2404`) handles one-off BBCode export with open-tab / `importedFrom` protection; `src/properties/properties-panel.js:141-240` hosts dedicated per-document YAML controls (`bbcodeFormat`, `lintDisable`) above visual/hybrid documents and auto-opens for `.mdbbcode` files.\n\n**Assumed, not discussed**:\n- Saving the authoritative Markdown source is never blocked if a sync write or BBCode conversion fails; sync errors surface non-blockingly in the status/notice bar, and non-fatal BBCode export warnings never pop blocking dialogs during sync (shown subtly in status/Lint).\n- Refuse syncing onto the source file itself, onto any file open in another tab, or onto `importedFrom`; relative target paths resolve against the source document's folder.\n- Update `DESIGN.md` / `FEATURES.md` to clarify that implicit companions stay forbidden while explicit opt-in `syncTo` / Settings auto-sync is supported.\n\n**Effort (`l`)**: New reserved YAML schema + Properties UI + Settings toggle, post-flush multi-target sync pipeline with format converters and safety guards, and unit + Playwright tests.",
+      "created_at": "2026-12-20T21:37:25Z",
+      "updated_at": "2026-12-20T21:37:25Z"
+    },
+    {
+      "id": "8e117ba7-c81e-45ab-a84c-030c20e97ccd",
+      "author": "agent",
+      "author_type": "agent",
+      "body": "Implemented MDBB-042 in v0.2.16.\n\n- Added pure Node-safe `src/sync-output.js` (`SYNC_TO_KEY = 'syncTo'`, `normalizeSyncTargets`, `serializeSyncTargets`, `resolveSyncTargetPath`, `resolveSyncTargets`, `renderSyncContent`, `syncDocumentOutputs`) supporting sibling extension shorthands (e.g. `.txt`), relative/absolute/UNC paths, deduplication, and `bbcode | plain | markdown` formats.\n- Added top-level `autoSyncMdbbcodeTxt` (default `false`) in `src/documents.js` (`session.json`), `Settings > General > Auto-Sync .mdbbcode To .txt`, and `FrontMatter.syncToTargets`/`setSyncToTargets` plus the dedicated `Sync Output` row in the lazy Properties panel.\n- Wired one-way sync into `flushAndSync`/`syncDocument` across 750 ms autosave, explicit `Ctrl+S`, `Save As`, conflict resolution, tab close/shutdown, `setBBCodeTarget`, `setAutoSyncMdbbcodeTxt`, target edits, and `Sync Now`. Creates missing targets, skips unchanged writes, retries once on concurrent write conflicts, refuses to overwrite source/open-tab/`importedFrom`/folder targets, never blocks Markdown saves, and keeps non-fatal BBCode warnings non-blocking.\n- Added `tests/sync-output.test.js`, Properties model tests, and two `MDBB-042` Playwright UI tests; updated `DESIGN.md`, `FEATURES.md`, and `AGENTS.md`; bumped patch version to `0.2.16`.\n\nVerification:\n- `cargo test --manifest-path src-tauri/Cargo.toml`: 28/28 passed (synced `Cargo.lock`).\n- `npm test`: 293/294 passed in parallel run (`tests/performance.test.js` hit 2558-2677 ms vs 2500 ms ceiling under parallel contention); `tests/performance.test.js` passed solo (3544 ms total) and `tests/sync-output.test.js` passed 7/7 after replacing the control-char regex with `hasControlChar`.\n- `npm run lint`: 0 errors, 0 warnings.\n- `npm run build`: clean; `properties-panel` (37.95 kB) and `settings-dialog` (20.61 kB) remain separate lazy chunks.\n- `npm run test:ui`: 207/208 passed, fixed `open-target.txt` save polling in the new `MDBB-042` test, re-ran `-g MDBB-042` 2/2 passed.",
+      "created_at": "2026-12-23T23:55:32Z",
+      "updated_at": "2026-12-23T23:55:32Z"
+    }
+  ],
+  "effort": "l",
   "template": "feature",
+  "changelog_entry": "**Auto-Sync Output Files** - Keep linked output files automatically updated on save in Exported BBCode, Plain Text, or Markdown format via the Properties panel or the opt-in Settings toggle for .mdbbcode files.",
   "created_at": "2026-12-11T17:40:12Z",
-  "updated_at": "2026-12-11T17:40:32Z",
-  "closed_at": null
+  "updated_at": "2026-12-23T23:55:32Z",
+  "closed_at": "2026-12-23T23:55:32Z"
 }

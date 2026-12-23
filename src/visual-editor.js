@@ -491,6 +491,10 @@ export class MarkdownEditor {
         copyText: text => this.overlayCallbacks.onCopyText?.(text),
         isMdbbcode: () => isMdbbcode(this.path),
         getGlobalBBCodeTarget: () => this.overlayCallbacks.getGlobalBBCodeTarget?.() ?? 'nexus',
+        getAutoSyncMdbbcodeTxt: () => Boolean(this.overlayCallbacks.getAutoSyncMdbbcodeTxt?.()),
+        getSyncStatus: () => this.overlayCallbacks.getSyncStatus?.() || {},
+        onSyncOutputEdited: () => this.overlayCallbacks.onSyncOutputEdited?.(),
+        onSyncNow: () => this.overlayCallbacks.onSyncNow?.(),
         isLintEnabled: () => Boolean(this.overlayCallbacks.isLintEnabled?.()),
       });
       if (this.properties.element.parentElement !== host) {
@@ -507,6 +511,7 @@ export class MarkdownEditor {
   }
   propertiesFocused() { return Boolean(this.properties?.element.isConnected && this.properties.element.contains(document.activeElement)); }
   undoProperties(redo = false) { return Boolean(this.properties?.undo(redo)); }
+  syncPropertiesOutput() { this.properties?.syncOutputStatus?.(); }
   currentBody() { return this.val().slice(this.documentSource.prefix.length); }
 
   // Replaces the front matter while Visual or Hybrid is open, leaving the editor body, its undo

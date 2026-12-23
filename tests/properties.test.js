@@ -173,3 +173,32 @@ test('lintDisable property helpers and FrontMatter add, deduplicate, and remove 
   assert.match(frontMatter.toPrefix(), /title: Test/);
 });
 
+test('FrontMatter syncToTargets and setSyncToTargets round-trip string, list, objects, and removal', () => {
+  const fresh = new FrontMatter('', { body: '# Mod\n' });
+  assert.deepEqual(fresh.syncToTargets(), []);
+  fresh.setSyncToTargets([{ path: '.txt', format: 'bbcode' }]);
+  assert.equal(fresh.toPrefix(), '---\nsyncTo: .txt\n---\n');
+  assert.deepEqual(fresh.syncToTargets(), [{ path: '.txt', format: 'bbcode', invalidFormat: null }]);
+
+  fresh.setSyncToTargets([
+    { path: '.txt', format: 'bbcode' },
+    { path: 'other.bbcode', format: 'bbcode' },
+  ]);
+  assert.equal(fresh.toPrefix(), '---\nsyncTo:\n  - .txt\n  - other.bbcode\n---\n');
+
+  fresh.setSyncToTargets([
+    { path: '.txt', format: 'bbcode' },
+    { path: 'plain.txt', format: 'plain' },
+  ]);
+  assert.deepEqual(fresh.syncToTargets(), [
+    { path: '.txt', format: 'bbcode', invalidFormat: null },
+    { path: 'plain.txt', format: 'plain', invalidFormat: null },
+  ]);
+
+  const { frontMatter } = model('---\n# Keep comment\ntitle: Guide\nsyncTo: .txt\n---\n\nBody\n');
+  frontMatter.setSyncToTargets([]);
+  assert.match(frontMatter.toPrefix(), /# Keep comment/);
+  assert.match(frontMatter.toPrefix(), /title: Guide/);
+  assert.doesNotMatch(frontMatter.toPrefix(), /syncTo/);
+});
+
