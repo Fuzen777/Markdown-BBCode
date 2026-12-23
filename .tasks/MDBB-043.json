@@ -5,16 +5,37 @@
   "title": "Align Steam BBCode export spacing and parser rules",
   "description": "Port the Steam BBCode spacing and parser alignment rules established in Steam BBCode (`v0.2.6`):\n\n1. **Uniform single-newline block spacing (`src/steam-bbcode.js`)**: Emit `\\n` before and after every block (`blockquote`, `heading`, `bulletList`/`orderedList`/`taskList`, `table`, `horizontalRule`, `codeBlock`), keeping `\\n\\n` only between consecutive paragraphs (replaces the current `\\n\\n` around `blockquote`/`table`/`horizontalRule`, `\\n\\n` before `heading`/`codeBlock`, and `0` newlines after `codeBlock`).\n2. **Compact lists and tables**: Keep existing zero-newline `[list][*]...[/list]`, `[olist][*]...[/olist]`, and `[table][tr][th]...[/table]` output.\n3. **Space-separated `[table ...]` attributes (`src/bbcode-import.js`)**: Preserve Steam's `[table noborder=1 equalcells=1]` flags safely instead of stripping them, while keeping normal prose like `[i think so]` literal.\n4. **Block-only Steam `[code]`**: Steam has no native inline code tag (`[code]` renders as a block `bb_code` box); audit inline backtick export/whitespace behavior (`dropWhitespaceAfterCode`) and consider warning or documenting when exporting inline code to Steam.\n5. **Tests**: Update Steam export assertions in `tests/markdown.test.js` to match the unified rules.",
   "type": "improvement",
-  "status": "pending",
+  "status": "done",
   "priority": 6,
-  "labels": [],
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
   "order": 22000.0,
   "parent": null,
   "blocked_by": [],
-  "comments": [],
+  "comments": [
+    {
+      "id": "4a60d5b0-2317-4541-b07c-e327a3a711ff",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-20)\n\n1. **Inline Backticks In Steam Export**: Export Markdown inline `` `code` `` as plain text (not `[code]...[/code]`, since Steam renders `[code]` as a block `bb_code` box that breaks sentences mid-line), remove `dropWhitespaceAfterCode` (`src/steam-bbcode.js:178-245`), emit a Steam export warning (e.g. `INLINE_CODE_WARNING`: `'Inline code has no Steam BBCode tag; it was exported as plain text.'`), map that warning to a `BB-STEAM-INLINE-CODE` lint problem in `src/lint/bbcode-lint.js` when the effective flavor is `steam`, and add `'inlineCode'` to `HIDDEN_FEATURES_BY_FORMAT.steam` in `src/format-capabilities.js` so Bubble Bar and `Ctrl+/` hide Inline Code under Steam. Fenced code blocks (`codeBlock`) continue exporting as `[code]...[/code]`.\n2. **Steam `[table noborder=1 equalcells=1]` Import**: Parse space-separated `key=val` attributes on `[table ...]` cleanly into a normal GFM Markdown table in `src/bbcode-import.js` and emit a clear import warning noting that Steam table style flags (`noborder`, `equalcells`, etc.) are not representable in Markdown. Restrict space-separated attributes in `tokenizeBBCode` strictly to `[table ...]` using `Steam BBCode`'s `SPACE_ATTR_PATTERN` (`^\\s*(?:[a-z][a-z\\d_-]*=[^\\s\\]<>]+(?:\\s+|$))+$`) so bracketed prose like `[i think so]` stays literal text.\n\n**Current state**: `steamSeparatorNewlines` (`src/steam-bbcode.js:270-282`) currently returns `0` after `codeBlock`/`[/code]`, `1` after headings/lists, and `2` around `blockquote`/`table`/`horizontalRule` and before `heading`/`codeBlock`; compact lists/tables are already zero-newline (`src/steam-bbcode.js:406-411`). `tokenizeBBCode` (`src/bbcode-import.js:62-88`) matches space-separated attributes on all tags, misparsing `[i think so]`. `src/lint/bbcode-lint.js:8-26` maps Steam export warnings to `BB-STEAM-*` lint codes. `src/format-capabilities.js:17-20` drives per-format UI filtering. Reference behavior is in sibling `..\\Steam BBCode\\src\\steam-bbcode-codec.js` (`v0.2.6`).\n\n**Assumed, not discussed**:\n- Emit uniform `\\n` before and after every non-paragraph block (`heading`, `blockquote`, `bulletList`/`orderedList`/`taskList`, `table`, `horizontalRule`, `codeBlock`, `toggleBlock`, `spoilerBlock`, `callout`), keeping `\\n\\n` only between consecutive paragraphs; for stripped `centerBlock`/`rightBlock` wrappers, inspect their unwrapped inner edge block so consecutive unwrapped paragraphs still get `\\n\\n` while wrapped blocks get `\\n`.\n- Keep existing compact zero-newline `[list]`, `[olist]`, and `[table]` serialization unchanged.\n- Update Steam assertions in `tests/markdown.test.js` (plus lint/format-capabilities/import tests) and update the Steam spacing note in `DESIGN.md` / `FEATURES.md`.\n\n**Effort (`s`)**: Self-contained converter, tokenizer, lint-code, format-filter, and unit-test updates across 4 focused JS modules.",
+      "created_at": "2026-12-20T21:37:25Z",
+      "updated_at": "2026-12-20T21:37:25Z"
+    },
+    {
+      "id": "5d69abbe-2f5d-433d-a9c1-3313e5d99f83",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Implementation Summary (2026-12-24)\n\n- **Changes**:\n  - Updated `src/steam-bbcode.js`: exported `INLINE_CODE_WARNING`, stripped inline `code` marks to plain text (keeping fenced `codeBlock` as `[code]...[/code]`, preserving `[` escaping and sibling marks, avoiding false footnote/math warnings on inline code), removed `dropWhitespaceAfterCode` and the list-item `endsWith('[/code]')` glue check, and unified block spacing via `STEAM_SINGLE_NEWLINE_BLOCKS` and `unwrapSteamEdgeBlock` (`\\n` around non-paragraph blocks, `\\n\\n` only between consecutive paragraphs).\n  - Updated `src/bbcode-import.js`: restricted space-separated attributes strictly to opening `[table ...]` matching `SPACE_ATTR_PATTERN`, emitting `STEAM_TABLE_FLAGS_WARNING` while keeping bracketed prose like `[i think so]` literal.\n  - Updated `src/lint/bbcode-lint.js`: mapped `INLINE_CODE_WARNING` to `BB-STEAM-INLINE-CODE`.\n  - Updated `src/format-capabilities.js` and `src/inline-commands.js`: added `'inlineCode'` to `HIDDEN_FEATURES_BY_FORMAT.steam` and gated `Inline Code` in `Ctrl+/` selection formatting (Bubble Bar filters automatically; fenced `Code` stays visible).\n  - Updated `tests/markdown.test.js`, `tests/editor-errors.test.js`, `tests/format-capabilities.test.js`, `tests/colors.test.js`, `tests/lint-audit.test.js`, and `tests/editor.spec.js`.\n  - Updated `DESIGN.md`, `FEATURES.md`, and `AGENTS.md`. Bumped patch version `0.2.13` → `0.2.14` in `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.lock`.\n- **Verification**:\n  - `npm test`: 283/283 passed.\n  - `npm run lint`: passed (0 errors/warnings).\n  - `npm run build`: succeeded cleanly (lazy chunks remain separate).\n  - `cargo test --manifest-path src-tauri/Cargo.toml`: 28/28 passed.\n  - `npm run test:ui`: 205/205 passed.\n- **Decided autonomously**:\n  - Updated `tests/editor-errors.test.js` (`*`x`*` and `||`x`||` in Steam) and escaped `]` in the `importBBCode` literal-prose assertion to match the new plain-text inline code export and existing `escapeMarkdown` behavior.",
+      "created_at": "2026-12-23T23:21:13Z",
+      "updated_at": "2026-12-23T23:21:13Z"
+    }
+  ],
   "effort": "s",
-  "template": "feature",
+  "template": "improvement",
+  "changelog_entry": "**Steam BBCode Export & Import** - Standardized Steam export spacing to single newlines around non-paragraph blocks, exported inline code as plain text with a lint warning and Steam UI filtering, and added safe import handling for Steam table flags without misparsing bracketed prose.",
   "created_at": "2026-12-11T18:50:25Z",
-  "updated_at": "2026-12-11T18:50:25Z",
-  "closed_at": null
+  "updated_at": "2026-12-23T23:21:13Z",
+  "closed_at": "2026-12-23T23:21:13Z"
 }

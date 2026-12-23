@@ -15,7 +15,7 @@ const FEATURE_ALIASES = {
 };
 
 export const HIDDEN_FEATURES_BY_FORMAT = Object.freeze({
-  steam: new Set(['heading4', 'heading5', 'heading6', 'color', 'font', 'center', 'right', 'task', 'callout']),
+  steam: new Set(['heading4', 'heading5', 'heading6', 'color', 'font', 'center', 'right', 'task', 'callout', 'inlineCode']),
   nexus: new Set(['task', 'callout']),
 });
 

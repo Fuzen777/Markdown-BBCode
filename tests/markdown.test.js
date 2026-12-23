@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { getSchema } from '@tiptap/core';
 import { parseMarkdown, serializeMarkdown, parsePastedMarkdown, stripMarkdownFormatting, markdownToBBCode, markdownToBBCodeWithWarnings, bbcodeNode, segmentMarkdown, isHttpUrl, isImageUrl, editorExtensions } from '../src/markdown.js';
 import { bbcodeProblems } from '../src/lint/bbcode-lint.js';
-import { WIKI_LINK_WARNING } from '../src/steam-bbcode.js';
+import { INLINE_CODE_WARNING, WIKI_LINK_WARNING } from '../src/steam-bbcode.js';
 import { importBBCode } from '../src/bbcode-import.js';
 import { documentToBBCode } from '../src/document-format.js';
 
@@ -54,7 +54,7 @@ test('HTML comments are dropped from exports and HTML blocks export as text with
     const exported = markdownToBBCodeWithWarnings(source, target);
     assert.doesNotMatch(exported.bbcode, /<!--|koma|inline|nested/);
     assert.deepEqual([...exported.warnings], []);
-    assert.match(exported.bbcode, /^Intro\n\n/);
+    assert.match(exported.bbcode, target === 'steam' ? /^Intro\n\[h2\]Issue\[\/h2\]/ : /^Intro\n\n/);
     assert.match(exported.bbcode, /\nOutro$/);
     assert.equal(exported.blockOffsets.length, parseMarkdown(source).content.length);
     const html = markdownToBBCodeWithWarnings('<div>\nRaw\n</div>\n\nText', target);
@@ -477,15 +477,18 @@ test('Steam BBCode maps headings, inline styles, code glue, embeds, flattened li
   assert.equal(inline, '[b]bold[/b] [i]italic[/i] [strike]gone[/strike] [spoiler]hidden [b]name[/b][/spoiler] [url=https://store.steampowered.com/app/323190/]Steam[/url]');
 
   const codeResult = markdownToBBCodeWithWarnings('Use `hp` here.\n\n```\n||not a spoiler||\n```\n\nNext line.', 'steam');
-  assert.equal(codeResult.bbcode, 'Use [code]hp[/code]here.\n\n[code]||not a spoiler||[/code]Next line.');
+  assert.equal(codeResult.bbcode, 'Use hp here.\n[code]||not a spoiler||[/code]\nNext line.');
+  assert.deepEqual(codeResult.warnings, [INLINE_CODE_WARNING]);
   assert.deepEqual(codeResult.blockOffsets, [
     { startLine: 0, endLine: 1 },
-    { startLine: 2, endLine: 3 },
+    { startLine: 1, endLine: 2 },
     { startLine: 2, endLine: 3 },
   ]);
   assert.equal(codeResult.totalLines, 3);
 
-  assert.equal(markdownToBBCode('`path`\n\nNext', 'steam'), '[code]path[/code]Next');
+  const inlineOnly = markdownToBBCodeWithWarnings('`path`\n\nNext', 'steam');
+  assert.equal(inlineOnly.bbcode, 'path\n\nNext');
+  assert.deepEqual(inlineOnly.warnings, [INLINE_CODE_WARNING]);
 
   assert.equal(markdownToBBCode('https://www.youtube.com/watch?v=tax4e4hBBZc', 'steam'), 'https://www.youtube.com/watch?v=tax4e4hBBZc');
   assert.equal(markdownToBBCode('https://store.steampowered.com/app/323190/', 'steam'), 'https://store.steampowered.com/app/323190/');
@@ -500,7 +503,7 @@ test('Steam BBCode maps headings, inline styles, code glue, embeds, flattened li
   assert.equal(ordered, 'Before\n[olist][*]First[*]› Inner[/olist]\nAfter');
 
   const blocks = markdownToBBCodeWithWarnings('> Quoted line\n\n| Name | Age |\n| --- | --- |\n| John | 65 |\n\n---', 'steam');
-  assert.equal(blocks.bbcode, '[quote]Quoted line[/quote]\n\n[table][tr][th]Name[/th][th]Age[/th][/tr][tr][td]John[/td][td]65[/td][/tr][/table]\n\n[hr][/hr]');
+  assert.equal(blocks.bbcode, '[quote]Quoted line[/quote]\n[table][tr][th]Name[/th][th]Age[/th][/tr][tr][td]John[/td][td]65[/td][/tr][/table]\n[hr][/hr]');
   assert.deepEqual(blocks.warnings, []);
 });
 
@@ -516,7 +519,7 @@ test('Steam BBCode handles escaping, warnings, callouts, tasks, spoilers and int
   );
   assert.equal(
     extended.bbcode,
-    'Colored\n[list][*][x] Done[/list]\n[quote][spoiler][b]Caution[/b]\nBackup first[/spoiler][/quote]\n\n[spoiler]Spoiler A\n\nSpoiler B[/spoiler]',
+    'Colored\n[list][*][x] Done[/list]\n[quote][spoiler][b]Caution[/b]\nBackup first[/spoiler][/quote]\n[spoiler]Spoiler A\n\nSpoiler B[/spoiler]',
   );
   assert.ok(extended.warnings.includes('Centered alignment has no Steam BBCode tag; alignment was removed.'));
   assert.ok(extended.warnings.includes('Text color has no Steam BBCode tag; color formatting was removed.'));
@@ -526,6 +529,99 @@ test('Steam BBCode handles escaping, warnings, callouts, tasks, spoilers and int
   const extra = markdownToBBCodeWithWarnings('# Title\n\n\nIntro\n\n\n- Item', 'steam');
   assert.equal(extra.bbcode, '[h1]Title[/h1]\n\nIntro\n\n[list][*]Item[/list]');
   assert.equal(extra.totalLines, 5);
+});
+
+test('Steam BBCode uses uniform single newlines around non-paragraph blocks, unwraps alignment edges, and exports inline code as plain text', () => {
+  const mixed = [
+    'Para A',
+    '',
+    'Para B',
+    '',
+    '# H1',
+    '',
+    '> Quote',
+    '',
+    '- Bullet',
+    '',
+    '1. Ordered',
+    '',
+    '- [ ] Task',
+    '',
+    '| K | V |',
+    '| - | - |',
+    '| a | b |',
+    '',
+    '---',
+    '',
+    '```',
+    'code',
+    '```',
+    '',
+    '<details>',
+    '<summary>Toggle</summary>',
+    '',
+    'Inside',
+    '',
+    '</details>',
+    '',
+    '||',
+    '',
+    'Spoiler',
+    '',
+    '||',
+    '',
+    '> [!note] Note',
+    '> Body',
+    '',
+    'Para C',
+  ].join('\n');
+  assert.equal(
+    markdownToBBCode(mixed, 'steam'),
+    [
+      'Para A',
+      '',
+      'Para B',
+      '[h1]H1[/h1]',
+      '[quote]Quote[/quote]',
+      '[list][*]Bullet[/list]',
+      '[olist][*]Ordered[/olist]',
+      '[list][*][ ] Task[/list]',
+      '[table][tr][th]K[/th][th]V[/th][/tr][tr][td]a[/td][td]b[/td][/tr][/table]',
+      '[hr][/hr]',
+      '[code]code[/code]',
+      '[spoiler][b]Toggle[/b]\nInside[/spoiler]',
+      '[spoiler]Spoiler[/spoiler]',
+      '[quote][b]Note[/b]\nBody[/quote]',
+      'Para C',
+    ].join('\n'),
+  );
+
+  // Stripped center/right wrappers inspect their unwrapped inner edge block.
+  const wrappedParas = 'Before\n\n<div style="text-align: center">\n\nCentered\n\n</div>\n\nAfter';
+  assert.equal(markdownToBBCode(wrappedParas, 'steam'), 'Before\n\nCentered\n\nAfter');
+  const wrappedHeadingThenPara = 'Before\n\n<div style="text-align: right">\n\n## Title\n\nBody\n\n</div>\n\nAfter';
+  assert.equal(markdownToBBCode(wrappedHeadingThenPara, 'steam'), 'Before\n[h2]Title[/h2]\nBody\n\nAfter');
+  const wrappedQuote = 'Before\n\n<div style="text-align: center">\n\n> Quoted\n\n</div>\n\nAfter';
+  assert.equal(markdownToBBCode(wrappedQuote, 'steam'), 'Before\n[quote]Quoted[/quote]\nAfter');
+
+  // Inline code exports as plain text, escapes [, keeps sibling marks, and avoids false math/footnote warnings.
+  const inlineCode = markdownToBBCodeWithWarnings('Keep **`[x]`** and `$PATH` and `[^1]` spaced.', 'steam');
+  assert.equal(inlineCode.bbcode, 'Keep [b][noparse][[/noparse]x][/b] and $PATH and [noparse][[/noparse]^1] spaced.');
+  assert.deepEqual(inlineCode.warnings, [INLINE_CODE_WARNING]);
+
+  // Fenced code inside a list item is followed by a newline rather than glued with zero newlines.
+  const listWithCode = '- Item\n\n  ```\n  x\n  ```\n\n  After code';
+  assert.equal(markdownToBBCode(listWithCode, 'steam'), '[list][*]Item\n[code]x[/code]\nAfter code[/list]');
+});
+
+test('importBBCode parses Steam [table ...] flags safely while keeping bracketed prose literal', () => {
+  const withFlags = importBBCode('[table noborder=1 equalcells=1][tr][th]A[/th][th]B[/th][/tr][tr][td]1[/td][td]2[/td][/tr][/table]');
+  assert.match(withFlags.markdown, /\| A\s*\| B\s*\|\n\| -+\s*\| -+\s*\|\n\| 1\s*\| 2\s*\|/);
+  assert.deepEqual(withFlags.warnings, ['Steam table style flags (noborder, equalcells, etc.) are not representable in Markdown and were removed.']);
+
+  const prose = importBBCode('Well [i think so] and [b hello] and [/b extra] and [table not-a-flag] stay literal.');
+  assert.deepEqual(prose.warnings, []);
+  assert.equal(prose.markdown, 'Well \\[i think so\\] and \\[b hello\\] and \\[/b extra\\] and \\[table not-a-flag\\] stay literal.');
 });
 
 test('importBBCode imports Steam BBCode headings, strike, tables, olist, hr, noparse and glued inline code', () => {

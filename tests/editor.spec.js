@@ -3919,6 +3919,7 @@ test('format filtering hides unsupported controls for Steam and Nexus, keeps Sho
   await expect(page.locator('#apply-color')).toBeHidden();
   await expect(page.locator('#font-menu')).toBeHidden();
   await expect(page.locator('#format-toolbar [data-format="image"]')).toBeVisible();
+  await expect(page.locator('#format-toolbar [data-format="code"]')).toBeVisible();
   await expect(page.locator('#format-toolbar [data-format="spoiler"]')).toBeVisible();
 
   // Existing H4 remains readable in #heading while focused, then hides when moving to a paragraph.
@@ -3942,6 +3943,7 @@ test('format filtering hides unsupported controls for Steam and Nexus, keeps Sho
   const bubble = page.locator('.bubble-menu');
   await expect(bubble).toBeVisible();
   await expect(bubble.locator('[aria-label="Apply Color To Selection"]')).toBeHidden();
+  await expect(bubble.locator('[aria-label="Inline Code"]')).toBeHidden();
   await expect(bubble.locator('.bubble-color-more')).toBeHidden();
   await bubble.locator('.bubble-turn-button').click();
   await expect(bubble.locator('.bubble-turn-menu')).toBeVisible();
@@ -4252,6 +4254,7 @@ test('MDBB-012: Ctrl+/ opens searchable inline commands for Visual text selectio
   await page.keyboard.press('Control+/');
   await expect(menu).toHaveAttribute('aria-label', 'Format Selection');
   await expect(menu.getByRole('menuitem', { name: 'Bold', exact: true })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Inline Code', exact: true })).toHaveCount(0);
   await expect(menu.getByRole('menuitem', { name: 'Blue', exact: true })).toHaveCount(0);
   await expect(menu.getByRole('menuitem', { name: 'Georgia', exact: true })).toHaveCount(0);
 });

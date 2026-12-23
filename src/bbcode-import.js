@@ -7,6 +7,8 @@ const INLINE_BLOCK_CONTAINER_TAGS = new Set(['root', 'quote', 'center', 'right',
 const BLOCK_ELEMENT_TAGS = new Set(['h1', 'h2', 'h3', 'list', 'olist', 'ul', 'ol', 'quote', 'table', 'hr', 'line']);
 const TABLE_ALIGN_TAGS = new Set(['center', 'right', 'left']);
 const TABLE_ALIGN_DIVIDERS = { center: ':---:', right: '---:', left: ':---' };
+const SPACE_ATTR_PATTERN = /^\s*(?:[a-z][a-z\d_-]*=[^\s\]<>]+(?:\s+|$))+$/i;
+const STEAM_TABLE_FLAGS_WARNING = 'Steam table style flags (noborder, equalcells, etc.) are not representable in Markdown and were removed.';
 
 function analyzeTableCell(cell) {
   const meaningful = cell.children.filter(child => typeof child !== 'string' || child.trim());
@@ -64,10 +66,18 @@ function tokenizeBBCode(source, warnings) {
   let match;
   while ((match = pattern.exec(source))) {
     if (match.index > cursor) stack.at(-1).children.push(source.slice(cursor, match.index));
+    const rawToken = match[0];
     const closing = Boolean(match[1]);
     const tag = match[2].toLowerCase();
-    const attributes = (match[3] || '').replace(/^(['"])(.*)\1$/, '$2');
+    const eqAttrs = match[3];
+    const spaceAttrs = match[4];
     cursor = pattern.lastIndex;
+    if (spaceAttrs !== undefined && (closing || tag !== 'table' || !SPACE_ATTR_PATTERN.test(spaceAttrs))) {
+      stack.at(-1).children.push(rawToken);
+      continue;
+    }
+    const attributes = (eqAttrs || '').replace(/^(['"])(.*)\1$/, '$2');
+    const tableAttributes = spaceAttrs !== undefined ? spaceAttrs.trim().replace(/\s+/g, ' ') : '';
     if (closing) {
       if (tag === 'hr' || tag === 'line') continue;
       if (['list', 'ul', 'ol', 'olist'].includes(tag) && ['*', 'li'].includes(stack.at(-1).tag)) stack.pop();
@@ -85,7 +95,7 @@ function tokenizeBBCode(source, warnings) {
     }
     const node = { tag, attributes, children: [] };
     stack.at(-1).children.push(node);
-    if (match[4]) warnings.add(`Extra attributes on [${tag}] were removed.`);
+    if (tableAttributes) warnings.add(STEAM_TABLE_FLAGS_WARNING);
     if (tag === 'code' || tag === 'noparse') {
       const remaining = source.slice(cursor);
       const endPattern = tag === 'code' ? /\[\/code\]/i : /\[\/noparse\]/i;

@@ -17,6 +17,7 @@ const ORDERED_START_WARNING = 'Steam ordered lists always start at 1.';
 // Shared with the Nexus exporter in src/markdown.js.
 export const RAW_HTML_WARNING = 'Raw HTML is exported as plain text.';
 export const WIKI_LINK_WARNING = 'Wiki backlinks have no BBCode target; their display text was exported as plain text.';
+export const INLINE_CODE_WARNING = 'Inline code has no Steam BBCode tag; it was exported as plain text.';
 
 // An inline HTML tag (src/markdown.js RawInlineHtml mark) exports as its literal text.
 export function isRawInlineHtml(node) {
@@ -132,6 +133,10 @@ function filterSteamMarks(marks, warnings) {
       warnings.add(FONT_WARNING);
       continue;
     }
+    if (mark.type === 'code') {
+      warnings.add(INLINE_CODE_WARNING);
+      continue;
+    }
     if (mark.type === 'link' && isInternalAnchorHref(mark.attrs?.href)) {
       warnings.add(INTERNAL_LINK_WARNING);
       continue;
@@ -153,7 +158,6 @@ function openSteamMark(mark) {
     case 'underline': return '[u]';
     case 'strike': return '[strike]';
     case 'spoiler': return '[spoiler]';
-    case 'code': return '[code]';
     case 'link': return `[url=${safeSteamUrl(mark.attrs?.href)}]`;
     default: throw new Error(`Unsupported text formatting: ${mark.type}`);
   }
@@ -166,7 +170,6 @@ function closeSteamMark(mark) {
     case 'underline': return '[/u]';
     case 'strike': return '[/strike]';
     case 'spoiler': return '[/spoiler]';
-    case 'code': return '[/code]';
     case 'link': return '[/url]';
     default: throw new Error(`Unsupported text formatting: ${mark.type}`);
   }
@@ -175,7 +178,6 @@ function closeSteamMark(mark) {
 function renderSteamInline(children, warnings) {
   let output = '';
   let activeMarks = [];
-  let dropWhitespaceAfterCode = false;
   let plainBuffer = '';
 
   const inspectPlainBuffer = () => {
@@ -197,7 +199,6 @@ function renderSteamInline(children, warnings) {
     while (activeMarks.length > common) {
       const closed = activeMarks.pop();
       output += closeSteamMark(closed);
-      if (closed.type === 'code' || output.endsWith('[/code]')) dropWhitespaceAfterCode = true;
     }
     while (activeMarks.length < targetMarks.length) {
       const next = targetMarks[activeMarks.length];
@@ -211,18 +212,13 @@ function renderSteamInline(children, warnings) {
     if (isWikiLink(inlineChild)) warnings.add(WIKI_LINK_WARNING);
     const child = withoutWikiLink(withoutRawInlineHtml(inlineChild));
     if (child.type === 'text') {
+      const isCode = (child.marks || []).some(mark => mark.type === 'code');
       const targetMarks = filterSteamMarks(child.marks, warnings);
-      const isCode = targetMarks.some(mark => mark.type === 'code');
       syncMarks(targetMarks);
-      let rawText = String(child.text || '');
+      const rawText = String(child.text || '');
       if (isCode) {
         inspectPlainBuffer();
-        dropWhitespaceAfterCode = false;
       } else {
-        if (dropWhitespaceAfterCode) {
-          rawText = rawText.replace(/^\s+/, '');
-          dropWhitespaceAfterCode = false;
-        }
         plainBuffer += rawText;
       }
       output += escapeSteamBbcode(rawText);
@@ -232,8 +228,7 @@ function renderSteamInline(children, warnings) {
     if (child.type === 'hardBreak') {
       syncMarks([]);
       inspectPlainBuffer();
-      if (dropWhitespaceAfterCode) dropWhitespaceAfterCode = false;
-      else output += '\n';
+      output += '\n';
       continue;
     }
 
@@ -242,7 +237,6 @@ function renderSteamInline(children, warnings) {
       const filtered = filterSteamMarks(child.marks, warnings);
       const linkMark = filtered.find(mark => mark.type === 'link');
       syncMarks(filtered.filter(mark => mark.type !== 'link'));
-      dropWhitespaceAfterCode = false;
       const src = child.attrs?.src || '';
       const targetHref = linkMark ? linkMark.attrs?.href : src;
       const alt = child.attrs?.alt || '';
@@ -259,25 +253,35 @@ function renderSteamInline(children, warnings) {
   return output;
 }
 
-function isTightCenteredHeading(node) {
+const STEAM_SINGLE_NEWLINE_BLOCKS = new Set([
+  'heading',
+  'blockquote',
+  'bulletList',
+  'orderedList',
+  'taskList',
+  'table',
+  'horizontalRule',
+  'codeBlock',
+  'toggleBlock',
+  'spoilerBlock',
+  'callout',
+]);
+
+function unwrapSteamEdgeBlock(node, edge) {
   let current = node;
-  if (current?.type !== 'centerBlock' && current?.type !== 'rightBlock') return false;
-  while (current?.type === 'centerBlock' || current?.type === 'rightBlock') current = current.content?.at(-1);
-  return current?.type === 'heading' && Boolean(current?.attrs?.tightAfter);
+  while (current && (current.type === 'centerBlock' || current.type === 'rightBlock')) {
+    current = edge === 'first' ? current.content?.[0] : current.content?.at(-1);
+  }
+  return current;
 }
 
 // ==> Section 3 - Steam Block Conversion And Spacing <==
-export function steamSeparatorNewlines(previousNode, previousText, nextNode) {
-  if (
-    previousNode?.type === 'codeBlock'
-    || ((previousNode?.type === 'paragraph' || previousNode?.type === 'centerBlock' || previousNode?.type === 'rightBlock') && String(previousText || '').endsWith('[/code]'))
-  ) {
-    return 0;
-  }
-  if (previousNode?.type === 'heading' || isTightCenteredHeading(previousNode) || isListBlock(previousNode) || isListBlock(nextNode)) {
+export function steamSeparatorNewlines(previousNode, nextNode) {
+  const prev = unwrapSteamEdgeBlock(previousNode, 'last');
+  const next = unwrapSteamEdgeBlock(nextNode, 'first');
+  if (STEAM_SINGLE_NEWLINE_BLOCKS.has(prev?.type) || STEAM_SINGLE_NEWLINE_BLOCKS.has(next?.type)) {
     return 1;
   }
-  void nextNode;
   return 2;
 }
 
@@ -287,7 +291,7 @@ function joinSteamBlocks(nodes, warnings, allowEmbed = true) {
   for (let index = 0; index < list.length; index++) {
     const rendered = steamBlockNode(list[index], warnings, allowEmbed);
     if (index > 0) {
-      const sep = steamSeparatorNewlines(list[index - 1], result, list[index]);
+      const sep = steamSeparatorNewlines(list[index - 1], list[index]);
       result += '\n'.repeat(sep);
     }
     result += rendered;
@@ -320,11 +324,7 @@ function collectSteamListItems(listNode, depth, items, warnings) {
         continue;
       }
       const rendered = steamBlockNode(child, warnings, false);
-      if (itemBbcode) {
-        itemBbcode += itemBbcode.endsWith('[/code]') ? rendered : `\n${rendered}`;
-      } else {
-        itemBbcode += rendered;
-      }
+      itemBbcode = itemBbcode ? `${itemBbcode}\n${rendered}` : rendered;
     }
     flushItem();
   }
@@ -420,6 +420,6 @@ export function steamDocumentToBBCodeParts(documentModel) {
   return {
     chunks,
     warnings,
-    separatorNewlines: (prevIdx, nextIdx) => steamSeparatorNewlines(content[prevIdx], chunks[prevIdx], content[nextIdx]),
+    separatorNewlines: (prevIdx, nextIdx) => steamSeparatorNewlines(content[prevIdx], content[nextIdx]),
   };
 }

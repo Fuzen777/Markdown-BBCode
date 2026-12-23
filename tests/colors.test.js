@@ -135,8 +135,10 @@ test('MDBB-012: buildInlineCommands includes formatting, swatches, saved colors,
   assert.ok(colorItems.some(item => item.label === 'Ocean' && item.value === '#2a6f97'));
   assert.ok(nexusGroups[2].items.some(item => item.label === 'Georgia' && item.command === 'font'));
   assert.ok(nexusGroups[0].items.some(item => item.command === 'underline'));
+  assert.ok(nexusGroups[0].items.some(item => item.command === 'inlineCode'));
 
   const steamGroups = buildInlineCommands({ format: 'steam', savedColors: [{ hex: '#2a6f97', name: 'Ocean' }] });
   assert.deepEqual(steamGroups.map(g => g.section), ['Formatting']);
   assert.ok(steamGroups[0].items.some(item => item.command === 'underline'));
+  assert.equal(steamGroups[0].items.some(item => item.command === 'inlineCode'), false);
 });

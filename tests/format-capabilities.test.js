@@ -20,21 +20,21 @@ test('readExplicitBBCodeFormat reads only explicit bbcodeFormat or legacy target
 });
 
 test('isFormatFeatureVisible enforces Steam, Nexus, Off, and showAll matrix', () => {
-  const steamHidden = ['heading4', 'heading5', 'heading6', '4', '5', '6', 'color', 'setColor', 'chooseColor', 'clearColor', 'font', 'clearFont', 'center', 'centerBlock', 'right', 'rightBlock', 'task', 'taskList', 'callout', 'callout:warning'];
+  const steamHidden = ['heading4', 'heading5', 'heading6', '4', '5', '6', 'color', 'setColor', 'chooseColor', 'clearColor', 'font', 'clearFont', 'center', 'centerBlock', 'right', 'rightBlock', 'task', 'taskList', 'callout', 'callout:warning', 'inlineCode'];
   for (const key of steamHidden) {
     assert.equal(isFormatFeatureVisible('steam', key), false, `expected steam to hide ${key}`);
     assert.equal(isFormatFeatureVisible('steam', key, { showAll: true }), true, `expected showAll to reveal ${key}`);
     assert.equal(isFormatFeatureVisible(null, key), true, `expected null format to show ${key}`);
   }
 
-  for (const steamKept of ['heading1', 'heading2', 'heading3', 'bold', 'italic', 'underline', 'strike', 'inlineCode', 'bullet', 'numbered', 'table', 'quote', 'code', 'link', 'image', 'spoiler', 'spoilerBlock', 'toggle', 'toggleBlock', 'divider', 'properties']) {
+  for (const steamKept of ['heading1', 'heading2', 'heading3', 'bold', 'italic', 'underline', 'strike', 'bullet', 'numbered', 'table', 'quote', 'code', 'codeBlock', 'link', 'image', 'spoiler', 'spoilerBlock', 'toggle', 'toggleBlock', 'divider', 'properties']) {
     assert.equal(isFormatFeatureVisible('steam', steamKept), true, `expected steam to keep ${steamKept}`);
   }
 
   for (const nexusHidden of ['task', 'taskList', 'callout', 'callout:tip']) {
     assert.equal(isFormatFeatureVisible('nexus', nexusHidden), false, `expected nexus to hide ${nexusHidden}`);
   }
-  for (const nexusKept of ['heading4', 'heading5', 'heading6', 'color', 'font', 'center', 'centerBlock', 'right', 'rightBlock', 'image', 'toggle', 'table', 'spoiler', 'quote', 'code']) {
+  for (const nexusKept of ['heading4', 'heading5', 'heading6', 'color', 'font', 'center', 'centerBlock', 'right', 'rightBlock', 'image', 'toggle', 'table', 'spoiler', 'quote', 'code', 'inlineCode']) {
     assert.equal(isFormatFeatureVisible('nexus', nexusKept), true, `expected nexus to keep ${nexusKept}`);
   }
   assert.equal(normalizeFeatureKey('callout:danger'), 'callout');

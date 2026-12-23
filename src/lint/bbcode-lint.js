@@ -16,6 +16,7 @@ const WARNING_CODES = [
   [/^Right alignment has no Steam BBCode tag/, 'RIGHT'],
   [/^Steam ordered lists always start at 1/, 'OL-START'],
   [/^Wiki backlinks have no BBCode target/, 'WIKILINK'],
+  [/^Inline code has no Steam BBCode tag/, 'INLINE-CODE'],
 ];
 
 export function bbcodeWarningCode(target, message, isError = false) {

@@ -18,6 +18,8 @@ test('BBCode warnings map to the source lines of the blocks that produce them, p
   ]);
   assert.deepEqual(summary(bbcodeProblems(doc, null, 'nexus').problems), [[7, 'BB-NEXUS-TASK', 'warning']]);
   assert.deepEqual(bbcodeProblems('# Clean\n', null, 'steam').problems, []);
+  assert.deepEqual(summary(bbcodeProblems('Use `hp` here.\n', null, 'steam').problems), [[1, 'BB-STEAM-INLINE-CODE', 'warning']]);
+  assert.deepEqual(bbcodeProblems('Use `hp` here.\n', null, 'nexus').problems, []);
   // Each reported message is exactly a converter warning; export output itself is untouched.
   const exported = documentToBBCodeWithWarnings(doc, null, 'steam').warnings;
   assert.deepEqual(new Set(bbcodeProblems(doc, null, 'steam').problems.map(problem => problem.description)), new Set(exported));
