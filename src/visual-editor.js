@@ -20,6 +20,8 @@ import { describeEditorFallback } from './editor-errors.js';
 import { planVisualPatch } from './doc-patch.js';
 import { buildSearchHighlightSegments } from './find-replace.js';
 import { ligaturesPluginKey, normalizeLigaturesMode, matchLigatureAtEnd, isMarkdownLigatureExcludedAt } from './ligatures.js';
+import { firstLineCenter } from './first-line.js';
+import { countPrefixLines, computeVisualBlockStartLines, gutterDigits } from './line-numbers.js';
 
 let propertiesModule = null;
 let propertiesLoading = null;
@@ -29,7 +31,9 @@ export class MarkdownEditor {
     this.visualElement = visualElement;
     this.sourceElement = sourceElement;
     this.sourceWrap = document.getElementById('source-editor-wrap');
+    this.sourceLineGutter = document.getElementById('source-line-gutter');
     this.sourceBackdrop = document.getElementById('source-search-backdrop');
+    this.editorPrimary = document.getElementById('editor-primary');
     this.hybridElement = document.getElementById('hybrid-editor');
     this.hybridBlocks = document.getElementById('hybrid-blocks');
     this.properties = null;
@@ -37,6 +41,13 @@ export class MarkdownEditor {
     this.loadToken = 0;
     this.sourceSearchState = { matches: [], activeIndex: -1 };
     this.ligaturesMode = 'aesthetic';
+    this.lineNumbersEnabled = false;
+    this.sourceLineCache = [];
+    this.sourceLineTimer = null;
+    this.visualLineGutter = null;
+    this.visualLineNumbersCache = null;
+    this.visualLineTimer = null;
+    this.visualLineResizeObserver = null;
     this.sourceLigatureUndo = null;
     this.applyingSourceLigature = false;
     this.tabHistory = null;
@@ -52,9 +63,15 @@ export class MarkdownEditor {
     this.overlayCallbacks = overlayCallbacks;
     this.mode = 'source';
     this.readonly = false;
-    sourceElement.addEventListener('scroll', () => this.syncSourceBackdropScroll());
-    if (typeof ResizeObserver === 'function' && this.sourceBackdrop) {
-      this.sourceResizeObserver = new ResizeObserver(() => this.syncSourceBackdropLayout());
+    sourceElement.addEventListener('scroll', () => {
+      this.syncSourceBackdropScroll();
+      this.syncSourceLineScroll();
+    });
+    if (typeof ResizeObserver === 'function' && (this.sourceBackdrop || this.sourceLineGutter)) {
+      this.sourceResizeObserver = new ResizeObserver(() => {
+        this.syncSourceBackdropLayout();
+        this.syncSourceLineLayout();
+      });
       this.sourceResizeObserver.observe(sourceElement);
     }
     sourceElement.addEventListener('beforeinput', () => this.syncSnapshotSelection());
@@ -65,6 +82,7 @@ export class MarkdownEditor {
         this.sourceLigatureUndo = null;
       }
       this.recordHistoryChange({ force: false });
+      this.scheduleSourceLineNumbers();
       onChange();
       this.updateSourceLinkPicker();
     });
@@ -186,6 +204,8 @@ export class MarkdownEditor {
     this.visualHistoryTimer = null;
     this.cachedVisualDoc = null;
     this.cachedVisualBody = null;
+    this.clearVisualLineNumbers();
+    this.clearSourceLineNumbers();
     this.linkPicker?.close();
     this.properties?.detach();
     this.path = path;
@@ -227,6 +247,8 @@ export class MarkdownEditor {
           onInlineCommand: (command, value) => this.onBubbleCommand(command, value),
           onHideBubbleMenu: () => this.bubbleMenu?.hide(),
           getLigaturesMode: () => this.ligaturesMode,
+          lineNumbers: this.lineNumbersEnabled,
+          prefixLines: countPrefixLines(this.documentSource.prefix),
         });
         if (this.tabHistory?.hybrid?.body === this.documentSource.body) {
           this.hybridView.restoreHistoryState(this.tabHistory.hybrid);
@@ -301,6 +323,7 @@ export class MarkdownEditor {
               this.recordHistoryChange({ force: false });
               this.onChange();
             }
+            if (this.lineNumbersEnabled) this.syncVisualLineNumbers({ immediate: false });
             this.updateVisualLinkPicker();
           },
           onSelectionUpdate: () => this.updateVisualLinkPicker(),
@@ -333,6 +356,10 @@ export class MarkdownEditor {
     if (this.sourceWrap) this.sourceWrap.hidden = this.mode !== 'source';
     this.sourceElement.hidden = this.mode !== 'source';
     if (this.mode !== 'source') this.clearSourceSearchHighlights();
+    if (this.lineNumbersEnabled) {
+      if (this.mode === 'source') this.syncSourceLineNumbers({ immediate: true });
+      else if (this.mode === 'visual') this.syncVisualLineNumbers({ immediate: true });
+    }
     this.sourceElement.readOnly = this.readonly;
     if (this.documentSource && (this.documentSource.prefix || isMdbbcode(path))) this.showProperties();
     const savedScroll = this.tabHistory?.scrollByMode?.[this.mode];
@@ -518,6 +545,8 @@ export class MarkdownEditor {
     });
     if (!fromPanel && this.properties?.element.isConnected) this.properties.load(parsed.prefix, body);
     else if (!fromPanel && parsed.prefix) this.showProperties();
+    this.hybridView?.setPrefixLines?.(countPrefixLines(parsed.prefix));
+    if (this.mode === 'visual' && this.lineNumbersEnabled) this.syncVisualLineNumbers({ immediate: true });
     this.recordHistoryChange({ force: true });
     this.onChange();
     return true;
@@ -598,6 +627,7 @@ export class MarkdownEditor {
         field.setSelectionRange(start, end);
         if (typeof snapshot.scrollTop === 'number') field.scrollTop = snapshot.scrollTop;
         field.focus();
+        if (this.lineNumbersEnabled) this.syncSourceLineNumbers({ immediate: true });
       } else if (this.mode === 'hybrid' && this.hybridView && this.documentSource) {
         const parsed = readDocumentSource(snapshot.content, isMdbbcode(this.path));
         if (parsed.prefix !== this.documentSource.prefix) {
@@ -611,6 +641,7 @@ export class MarkdownEditor {
           });
           if (this.properties?.element.isConnected) this.properties.load(parsed.prefix, parsed.body);
           else if (parsed.prefix) this.showProperties();
+          this.hybridView.setPrefixLines?.(countPrefixLines(parsed.prefix));
         }
         this.hybridView.applyHistoryBody(parsed.body, { scrollTop: snapshot.scrollTop });
       } else if (this.mode === 'visual' && this.editor && !this.editor.isDestroyed && this.documentSource) {
@@ -649,6 +680,7 @@ export class MarkdownEditor {
           }
         }
         if (typeof snapshot.scrollTop === 'number') this.visualElement.scrollTop = snapshot.scrollTop;
+        if (this.lineNumbersEnabled) this.syncVisualLineNumbers({ immediate: true });
       }
       this.lastRecordedSnapshot = this.captureSnapshot();
     } finally {
@@ -1184,6 +1216,219 @@ export class MarkdownEditor {
       this.editor.view.dispatch(this.editor.state.tr.setMeta(ligaturesPluginKey, { mode: this.ligaturesMode }));
     }
     this.hybridView?.setLigaturesMode?.(this.ligaturesMode);
+  }
+
+  setLineNumbers(enabled) {
+    const next = Boolean(enabled);
+    if (this.lineNumbersEnabled === next) return;
+    this.lineNumbersEnabled = next;
+    if (!next) {
+      this.clearSourceLineNumbers();
+      this.clearVisualLineNumbers();
+      this.hybridView?.setLineNumbers?.(false);
+      return;
+    }
+    if (this.sourceMode()) this.syncSourceLineNumbers({ immediate: true });
+    else if (this.mode === 'visual') this.syncVisualLineNumbers({ immediate: true });
+    else if (this.mode === 'hybrid') this.hybridView?.setLineNumbers?.(true);
+  }
+
+  refreshLineNumbers() {
+    if (!this.lineNumbersEnabled) return;
+    if (this.sourceMode()) this.syncSourceLineNumbers({ immediate: true });
+    else if (this.mode === 'visual') this.positionVisualLineNumbers();
+  }
+
+  refreshSourceLineNumbers() {
+    if (!this.lineNumbersEnabled || !this.sourceMode()) return;
+    this.syncSourceLineNumbers({ immediate: true });
+  }
+
+  clearSourceLineNumbers() {
+    clearTimeout(this.sourceLineTimer);
+    this.sourceLineTimer = null;
+    this.sourceLineCache = [];
+    if (this.sourceLineGutter) {
+      this.sourceLineGutter.replaceChildren();
+      this.sourceLineGutter.style.width = '';
+    }
+  }
+
+  scheduleSourceLineNumbers() {
+    if (!this.lineNumbersEnabled || !this.sourceMode()) return;
+    if (this.sourceElement.value.length >= 60_000) {
+      clearTimeout(this.sourceLineTimer);
+      this.sourceLineTimer = setTimeout(() => {
+        this.sourceLineTimer = null;
+        this.syncSourceLineNumbers({ immediate: true });
+      }, 80);
+      return;
+    }
+    this.syncSourceLineNumbers({ immediate: true });
+  }
+
+  syncSourceLineScroll() {
+    if (!this.lineNumbersEnabled || !this.sourceMode() || !this.sourceLineGutter) return;
+    this.sourceLineGutter.scrollTop = this.sourceElement.scrollTop;
+    this.sourceLineGutter.scrollLeft = this.sourceElement.scrollLeft;
+  }
+
+  syncSourceLineLayout() {
+    if (!this.lineNumbersEnabled || !this.sourceMode() || !this.sourceLineGutter) return;
+    this.sourceLineGutter.style.width = `${this.sourceElement.clientWidth}px`;
+    this.syncSourceLineScroll();
+  }
+
+  buildSourceLineRow(lineText, lineNumber) {
+    const row = document.createElement('div');
+    row.className = 'source-ln-row';
+    row.dataset.line = String(lineNumber);
+    const num = document.createElement('span');
+    num.className = 'source-ln-num';
+    num.textContent = String(lineNumber);
+    row.append(document.createTextNode(lineText || '\u200B'), num);
+    return row;
+  }
+
+  syncSourceLineNumbers({ immediate = false } = {}) {
+    if (!this.lineNumbersEnabled || !this.sourceMode() || !this.sourceLineGutter) return;
+    if (!immediate && this.sourceElement.value.length >= 60_000) {
+      this.scheduleSourceLineNumbers();
+      return;
+    }
+    clearTimeout(this.sourceLineTimer);
+    this.sourceLineTimer = null;
+    const lines = this.sourceElement.value.replace(/\r\n/g, '\n').split('\n');
+    if (this.editorPrimary) {
+      this.editorPrimary.style.setProperty('--ln-digits', String(gutterDigits(lines.length)));
+    }
+    const prev = this.sourceLineCache;
+    const gutter = this.sourceLineGutter;
+    let start = 0;
+    const minLen = Math.min(prev.length, lines.length);
+    while (start < minLen && prev[start] === lines[start]) start++;
+    let suffix = 0;
+    while (suffix < (minLen - start) && prev[prev.length - 1 - suffix] === lines[lines.length - 1 - suffix]) {
+      suffix++;
+    }
+    if (prev.length === lines.length && gutter.children.length === lines.length) {
+      const end = lines.length - suffix;
+      for (let i = start; i < end; i++) {
+        const row = gutter.children[i];
+        if (row?.firstChild) row.firstChild.nodeValue = lines[i] || '\u200B';
+      }
+    } else if (gutter.children.length !== prev.length) {
+      const fragment = document.createDocumentFragment();
+      for (let i = 0; i < lines.length; i++) {
+        fragment.append(this.buildSourceLineRow(lines[i], i + 1));
+      }
+      gutter.replaceChildren(fragment);
+    } else {
+      const prevEnd = prev.length - suffix;
+      const nextEnd = lines.length - suffix;
+      const anchor = gutter.children[prevEnd] || null;
+      for (let i = prevEnd - 1; i >= start; i--) gutter.children[i]?.remove();
+      const fragment = document.createDocumentFragment();
+      for (let i = start; i < nextEnd; i++) {
+        fragment.append(this.buildSourceLineRow(lines[i], i + 1));
+      }
+      gutter.insertBefore(fragment, anchor);
+      if (prev.length !== lines.length) {
+        for (let i = nextEnd; i < lines.length; i++) {
+          const row = gutter.children[i];
+          if (!row) break;
+          row.dataset.line = String(i + 1);
+          if (row.lastChild) row.lastChild.textContent = String(i + 1);
+        }
+      }
+    }
+    this.sourceLineCache = lines;
+    this.syncSourceLineLayout();
+  }
+
+  clearVisualLineNumbers() {
+    clearTimeout(this.visualLineTimer);
+    this.visualLineTimer = null;
+    this.visualLineResizeObserver?.disconnect();
+    this.visualLineResizeObserver = null;
+    this.visualLineGutter?.remove();
+    this.visualLineGutter = null;
+    this.visualLineNumbersCache = null;
+  }
+
+  syncVisualLineNumbers({ immediate = false } = {}) {
+    if (!this.lineNumbersEnabled || this.mode !== 'visual' || !this.editor || this.editor.isDestroyed) {
+      this.clearVisualLineNumbers();
+      return;
+    }
+    if (!immediate) {
+      clearTimeout(this.visualLineTimer);
+      this.visualLineTimer = setTimeout(() => {
+        this.visualLineTimer = null;
+        this.syncVisualLineNumbers({ immediate: true });
+      }, this.isLargeDocument() ? 250 : 80);
+      return;
+    }
+    clearTimeout(this.visualLineTimer);
+    this.visualLineTimer = null;
+    const prefixLines = countPrefixLines(this.documentSource?.prefix || '');
+    const starts = computeVisualBlockStartLines(this.visualBody(), prefixLines);
+    this.visualLineNumbersCache = starts;
+    if (this.editorPrimary) {
+      this.editorPrimary.style.setProperty('--ln-digits', String(gutterDigits(starts.at(-1) || prefixLines + 1)));
+    }
+    if (!this.visualLineGutter || !this.visualLineGutter.isConnected) {
+      this.visualLineGutter = document.createElement('div');
+      this.visualLineGutter.className = 'visual-line-gutter';
+      this.visualLineGutter.setAttribute('aria-hidden', 'true');
+      this.visualElement.append(this.visualLineGutter);
+    }
+    if (typeof ResizeObserver === 'function' && !this.visualLineResizeObserver) {
+      this.visualLineResizeObserver = new ResizeObserver(() => this.positionVisualLineNumbers());
+      this.visualLineResizeObserver.observe(this.editor.view.dom);
+      this.visualLineResizeObserver.observe(this.visualElement);
+    }
+    const count = Math.min(this.editor.state.doc.childCount, starts.length);
+    const gutter = this.visualLineGutter;
+    while (gutter.children.length > count) gutter.lastChild.remove();
+    for (let i = 0; i < count; i++) {
+      const label = String(starts[i]);
+      let item = gutter.children[i];
+      if (!item) {
+        item = document.createElement('span');
+        item.className = 'visual-line-num';
+        gutter.append(item);
+      }
+      if (item.dataset.line !== label) item.dataset.line = label;
+      if (item.textContent !== label) item.textContent = label;
+    }
+    this.positionVisualLineNumbers();
+  }
+
+  positionVisualLineNumbers() {
+    if (!this.lineNumbersEnabled || this.mode !== 'visual' || !this.editor || this.editor.isDestroyed || !this.visualLineGutter) return;
+    const hostRect = this.visualElement.getBoundingClientRect();
+    const tiptapDom = this.editor.view.dom;
+    const tiptapRect = tiptapDom.getBoundingClientRect();
+    const tiptapPadLeft = parseFloat(getComputedStyle(tiptapDom).paddingLeft) || 72;
+    const gutterWidth = this.visualLineGutter.offsetWidth || 36;
+    const left = Math.max(4, Math.round((tiptapRect.left - hostRect.left) + this.visualElement.scrollLeft + tiptapPadLeft - 74 - gutterWidth));
+    this.visualLineGutter.style.left = `${left}px`;
+    const { doc } = this.editor.state;
+    const count = Math.min(doc.childCount, this.visualLineGutter.children.length);
+    let pos = 0;
+    for (let i = 0; i < count; i++) {
+      const node = doc.child(i);
+      const dom = this.editor.view.nodeDOM(pos);
+      const item = this.visualLineGutter.children[i];
+      if (dom instanceof Element && item) {
+        const rect = dom.getBoundingClientRect();
+        const center = firstLineCenter(dom) ?? (rect.top + Math.min(rect.height, 25.5) / 2);
+        const top = Math.round(center - hostRect.top + this.visualElement.scrollTop - 10);
+        item.style.top = `${top}px`;
+      }
+      pos += node.nodeSize;
+    }
   }
 
   replaceSourceSpan(from, to, text) {

@@ -61,6 +61,7 @@
           <button id="outline-floating" type="button" aria-pressed="false" title="Floating Right-Edge Outline">Float</button>
           <button id="outline-docked" type="button" aria-pressed="false" title="Docked Right Outline Sidebar">Dock</button>
         </div>
+        <button id="line-numbers-toggle" class="document-bar-toggle" type="button" aria-pressed="false" aria-label="Line Numbers" data-tooltip="Show Line Numbers">Lines</button>
         <div class="mode-switch" aria-label="Editor Mode"><button id="visual" aria-pressed="true">Visual</button><button id="hybrid" aria-pressed="false">Hybrid</button><button id="source" aria-pressed="false">Source</button></div>
       </div>
       <div id="notice" role="status" hidden><span id="notice-text"></span><button id="view-sync-diff" hidden>View Diff</button><button id="dismiss-sync" hidden>Dismiss</button><button id="resolve" hidden>Resolve Conflict</button><button id="close-missing" hidden>Close Tab</button><button id="retry" hidden>Retry Save</button></div>
@@ -131,7 +132,7 @@
             <div id="folder-tree" class="folder-tree" role="tree" tabindex="0" aria-label="Workspace Files"></div>
           </aside>
           <div id="folder-resizer" role="separator" aria-orientation="vertical" aria-label="Resize Folder Browser" tabindex="0"></div>
-          <div id="editor-primary" data-viewport="page">
+          <div id="editor-primary" data-viewport="page" data-line-numbers="off">
             <div id="find-bar" role="search" aria-label="Find And Replace" hidden>
               <div class="find-row">
                 <input id="find-input" type="text" placeholder="Find…" aria-label="Find Text" spellcheck="false">
@@ -154,7 +155,7 @@
             </div>
             <div id="visual-editor"></div>
             <div id="hybrid-editor" hidden><div id="hybrid-blocks"></div></div>
-            <div id="source-editor-wrap" hidden><div id="source-search-backdrop" class="source-search-backdrop" aria-hidden="true"></div><textarea id="markdown-source" aria-label="Markdown Source" spellcheck="false" hidden></textarea></div>
+            <div id="source-editor-wrap" hidden><div id="source-line-gutter" class="source-line-gutter" aria-hidden="true"></div><div id="source-search-backdrop" class="source-search-backdrop" aria-hidden="true"></div><textarea id="markdown-source" aria-label="Markdown Source" spellcheck="false" hidden></textarea></div>
             <div id="outline-floating-rail" class="outline-floating-rail" aria-label="Floating Document Outline" hidden>
               <div id="outline-floating-ticks" class="outline-ticks" aria-hidden="true"></div>
               <div id="outline-floating-popover" class="outline-popover" hidden>

@@ -2,7 +2,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
-import { DocumentStore, documentName, pathKey, outputPath, normalizeViewportWidth, normalizeBBCodeTarget, normalizeOutlineMode, normalizePropertiesPanel, normalizeTabCloseButton, normalizeLigaturesMode, propertiesPanelCollapsed } from './documents.js';
+import { DocumentStore, documentName, pathKey, outputPath, normalizeViewportWidth, normalizeBBCodeTarget, normalizeOutlineMode, normalizeLineNumbers, normalizePropertiesPanel, normalizeTabCloseButton, normalizeLigaturesMode, propertiesPanelCollapsed } from './documents.js';
 // Settings dialog, rule browser and project config discovery are dynamically imported on demand.
 import { MarkdownEditor } from './visual-editor.js';
 import { documentToBBCodeWithWarnings, hasDocumentContent, readDocumentSource, readBBCodeLintProperty, withBBCodeLintProperty, readLintDisableProperty, withLintDisableProperty, saveAsDialogFilters } from './document-format.js';
@@ -543,6 +543,16 @@ function renderViewportWidth() {
   elements['viewport-full']?.setAttribute('aria-pressed', String(mode === 'full'));
 }
 
+function renderLineNumbers() {
+  const enabled = normalizeLineNumbers(store.lineNumbers);
+  if (elements['editor-primary']) elements['editor-primary'].dataset.lineNumbers = enabled ? 'on' : 'off';
+  const toggle = elements['line-numbers-toggle'];
+  if (toggle) {
+    toggle.setAttribute('aria-pressed', String(enabled));
+    toggle.dataset.tooltip = enabled ? 'Hide Line Numbers' : 'Show Line Numbers';
+  }
+}
+
 function visibleTabs() {
   return store.documents.filter(record => record.open).sort((left, right) => Number(Boolean(right.pinned)) - Number(Boolean(left.pinned)));
 }
@@ -662,6 +672,7 @@ function render() {
   updateLint();
   folderBrowser?.syncOpenDocuments();
   renderViewportWidth();
+  renderLineNumbers();
   renderUpdater();
   settingsDialog?.sync();
 }
@@ -708,6 +719,7 @@ function capture({ typing = false } = {}) {
   if (currentValue === baselineValue) return;
   store.active.content = currentValue;
   baselineValue = currentValue;
+  editor.refreshSourceLineNumbers?.();
   queueEditingBlockUpdate();
   render();
   findReplace?.syncOnEdit();
@@ -813,7 +825,24 @@ async function setViewportWidth(mode) {
   store.viewportWidth = next;
   renderViewportWidth();
   settingsDialog?.sync();
-  requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+  requestAnimationFrame(() => {
+    editor?.refreshLineNumbers?.();
+    window.dispatchEvent(new Event('resize'));
+  });
+  await persist();
+}
+
+async function setLineNumbers(enabled) {
+  const next = normalizeLineNumbers(enabled);
+  if (normalizeLineNumbers(store.lineNumbers) === next) return;
+  store.lineNumbers = next;
+  renderLineNumbers();
+  editor?.setLineNumbers?.(next);
+  settingsDialog?.sync();
+  requestAnimationFrame(() => {
+    editor?.refreshLineNumbers?.();
+    window.dispatchEvent(new Event('resize'));
+  });
   await persist();
 }
 
@@ -1429,6 +1458,7 @@ function settingsHost() {
       bbcodeTarget: normalizeBBCodeTarget(store.bbcodeTarget),
       viewportWidth: normalizeViewportWidth(store.viewportWidth),
       outlineMode: normalizeOutlineMode(store.outlineMode),
+      lineNumbers: normalizeLineNumbers(store.lineNumbers),
       propertiesPanel: store.propertiesPanel.behavior,
       tabCloseButton: normalizeTabCloseButton(store.preferences.tabCloseButton),
       ligatures: normalizeLigaturesMode(store.preferences.ligatures),
@@ -1461,6 +1491,7 @@ function settingsHost() {
     setBBCodeTarget: target => runAction(() => setBBCodeTarget(target)),
     setViewportWidth: mode => runAction(() => setViewportWidth(mode)),
     setOutlineMode: mode => runAction(() => setOutlineMode(mode)),
+    setLineNumbers: enabled => runAction(() => setLineNumbers(enabled)),
     setPropertiesPanel: behavior => runAction(() => updatePropertiesPanel({ behavior })),
     setTabCloseButton: mode => runAction(async () => {
       store.preferences.tabCloseButton = normalizeTabCloseButton(mode);
@@ -1565,6 +1596,7 @@ async function openCommandPalette() {
     activeTabId: store.activeId,
     mode: editor.mode,
     previewOpen,
+    lineNumbers: normalizeLineNumbers(store.lineNumbers),
     bbcodeTarget: activeBBCodeTarget(),
   }, {
     onExecute: item => runAction(async () => {
@@ -1577,6 +1609,7 @@ async function openCommandPalette() {
       } else if (item.kind === 'command') {
         if (item.action === 'mode') await changeMode(item.value);
         else if (item.action === 'preview') { toggleBBCodePreview(); editor.focus(); }
+        else if (item.action === 'line-numbers') { await setLineNumbers(!store.lineNumbers); editor.focus(); }
         else if (item.action === 'copy') { await copySource(); editor.focus(); }
         else if (item.action === 'export') { await exportBBCode(); editor.focus(); }
         else if (item.action === 'shortcuts') await openShortcutsHelp();
@@ -2978,6 +3011,7 @@ async function initialize() {
   if (elements['target-steam']) elements['target-steam'].onclick = () => runAction(() => setBBCodeTarget('steam'));
   if (elements['viewport-page']) elements['viewport-page'].onclick = () => runAction(() => setViewportWidth('page'));
   if (elements['viewport-full']) elements['viewport-full'].onclick = () => runAction(() => setViewportWidth('full'));
+  if (elements['line-numbers-toggle']) elements['line-numbers-toggle'].onclick = () => runAction(() => setLineNumbers(!store.lineNumbers));
   elements.resolve.onclick = () => runAction(() => resolveConflict());
   if (elements['close-missing']) elements['close-missing'].onclick = () => runAction(() => closeTab(store.active));
   elements.retry.onclick = () => runAction(() => saveDocument());
@@ -3015,6 +3049,8 @@ async function initialize() {
   }
   runtimeInfo = await backend.runtimeInfo().catch(() => runtimeInfo);
   await store.restore();
+  renderLineNumbers();
+  editor.setLineNumbers(normalizeLineNumbers(store.lineNumbers));
   editor.setLigaturesMode(normalizeLigaturesMode(store.preferences.ligatures));
   findReplace.setSavedCheatSheetOpen(Boolean(store.preferences.findRegexSheet));
   documentOutline.setMode(store.outlineMode, false);

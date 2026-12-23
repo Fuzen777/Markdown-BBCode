@@ -6,7 +6,7 @@ function parentFolderLabel(filePath) {
   return index > 0 ? clean.slice(0, index) : clean;
 }
 
-export function buildPaletteItems({ headings = [], tabs = [], activeTabId = null, mode = 'visual', previewOpen = false, bbcodeTarget = 'nexus' } = {}) {
+export function buildPaletteItems({ headings = [], tabs = [], activeTabId = null, mode = 'visual', previewOpen = false, lineNumbers = false, bbcodeTarget = 'nexus' } = {}) {
   const targetLabel = bbcodeTarget === 'steam' ? 'Steam' : 'Nexus';
   const commands = [
     {
@@ -59,6 +59,18 @@ export function buildPaletteItems({ headings = [], tabs = [], activeTabId = null
       shortcut: 'Ctrl+Shift+P',
       icon: 'preview',
       keywords: ['preview', 'bbcode', 'split', 'pane', 'toggle'],
+    },
+    {
+      id: 'command:toggle-line-numbers',
+      group: 'Commands',
+      kind: 'command',
+      action: 'line-numbers',
+      label: 'Toggle Line Numbers',
+      detail: lineNumbers ? 'On' : 'Off',
+      badge: '',
+      shortcut: '',
+      icon: 'format_list_numbered',
+      keywords: ['line', 'numbers', 'gutter', 'lines', 'toggle', 'ln'],
     },
     {
       id: 'command:copy-bbcode',

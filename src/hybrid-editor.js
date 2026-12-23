@@ -1,7 +1,7 @@
 // ==> Section 1 - Hybrid Markdown Editing And Live Preview <==
 import { firstLineCenter } from './first-line.js';
 import { EditorState, Compartment, StateEffect, StateField } from '@codemirror/state';
-import { EditorView, keymap, drawSelection, Decoration } from '@codemirror/view';
+import { EditorView, keymap, drawSelection, Decoration, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, selectAll, cursorLineDown, cursorLineUp } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
 import { generateHTML } from '@tiptap/core';
@@ -26,6 +26,7 @@ import { findDetailedMatches, splitMatchRanges, searchSliceClasses } from './fin
 import { getCodeHighlighter, loadCodeHighlighter } from './code-highlight-loader.js';
 import { replaceMarkdownImageAt, loadImageViaProxy, reloadImageSafely } from './image-loader.js';
 import { MAX_HISTORY_STEPS } from './tab-history.js';
+import { computeBlockStartLines, gutterDigits } from './line-numbers.js';
 import { STANDARD_CALLOUT_TYPES } from './callout.js';
 import { isFormatFeatureVisible } from './format-capabilities.js';
 import { buildInlineCommands } from './inline-commands.js';
@@ -322,6 +323,10 @@ export class HybridEditor {
     this.imageHideTimer = null;
     this.calloutSubmenu = null;
     this.ligaturesMode = normalizeLigaturesMode(callbacks.getLigaturesMode?.());
+    this.lineNumbersEnabled = Boolean(callbacks.lineNumbers);
+    this.prefixLines = Math.max(0, Number(callbacks.prefixLines) || 0);
+    this.lineNumbersCompartment = new Compartment();
+    this.blockStartLines = [];
     this.codeLigatureUndo = null;
     this.applyingCodeLigature = false;
     this.previewObserver = null;
@@ -1322,6 +1327,8 @@ export class HybridEditor {
     // the others (leading, trailing, repeated) take no height until activated. Source still shows them all.
     const lastContentIndex = this.blocks.findLastIndex(block => block.type !== 'space');
     const fragment = document.createDocumentFragment();
+    if (this.lineNumbersEnabled) this.computeLineNumberOffsets();
+    else this.blockStartLines = [];
     this.blocks.forEach((block, index) => {
       const shell = document.createElement('section');
       shell.className = 'hybrid-block';
@@ -1335,6 +1342,7 @@ export class HybridEditor {
       shell.dataset.block = index;
       const lazy = useLazy && block.type !== 'space' && Math.abs(index - initialActiveIdx) > HYBRID_LAZY_WINDOW;
       shell.append(this.controls(index), this.buildPreviewElement(block, index, { lazy }));
+      if (this.lineNumbersEnabled) this.ensureShellLineNumber(shell, index);
       shell.addEventListener('pointermove', () => this.scheduleAlignControls(shell));
       shell.addEventListener('focusin', () => this.scheduleAlignControls(shell));
       fragment.append(shell);
@@ -1381,6 +1389,7 @@ export class HybridEditor {
       shell.classList.remove('active');
       shell.querySelector('.hybrid-source')?.remove();
       shell.append(this.buildPreviewElement(this.blocks[oldIndex], oldIndex));
+      this.ensureShellLineNumber(shell, oldIndex);
       if (this.searchState.matches.length) this.applyPreviewSearchHighlightsForBlock(oldIndex);
     }
     this.buildUnits();
@@ -1467,6 +1476,7 @@ export class HybridEditor {
             },
           }),
           hybridSearchField,
+          this.lineNumbersCompartment.of(this.buildLineNumbersExtension(index)),
           EditorView.inputHandler.of((view, from, to, text) => this.handleCodeInputLigature(view, from, to, text)),
           drawSelection(),
           EditorView.lineWrapping,
@@ -1534,14 +1544,26 @@ export class HybridEditor {
               this.activeDirty = true;
               this.remember();
               const block = this.blocks[this.activeIndex];
+              const prevRaw = block.raw;
               const raw = update.state.doc.toString() + ending;
-              const delta = raw.length - block.raw.length;
+              const delta = raw.length - prevRaw.length;
               this.body = this.body.slice(0, block.start) + raw + this.body.slice(block.end);
               block.raw = raw;
               block.end += delta;
               for (let next = this.activeIndex + 1; next < this.blocks.length; next++) {
                 this.blocks[next].start += delta;
                 this.blocks[next].end += delta;
+              }
+              if (this.lineNumbersEnabled) {
+                const lineDelta = (raw.match(/\n/g) || []).length - (prevRaw.match(/\n/g) || []).length;
+                if (lineDelta !== 0) {
+                  for (let next = this.activeIndex + 1; next < this.blocks.length; next++) {
+                    this.blockStartLines[next] = (this.blockStartLines[next] ?? (this.prefixLines + 1)) + lineDelta;
+                    const label = this.host.children[next]?.querySelector(':scope > .hybrid-line-number');
+                    if (label) label.textContent = String(this.blockStartLines[next]);
+                  }
+                  this.updateLineNumberDigits();
+                }
               }
               shell.classList.toggle('list-block', (block.type === 'list' || block.type === 'taskList' || isListBlockMarkdown(raw)));
               this.updateUnitsForActiveBlock(this.activeIndex, delta);
@@ -1584,6 +1606,71 @@ export class HybridEditor {
     if (this.searchState.matches.length) this.applyCodeSearchDecorations();
     this.callbacks.onRendered?.();
     if (focus) this.code.focus();
+  }
+
+  updateLineNumberDigits() {
+    const primary = this.scroller?.closest?.('#editor-primary');
+    if (!primary) return;
+    const totalLines = this.prefixLines + (this.body.match(/\n/g) || []).length + 1;
+    primary.style.setProperty('--ln-digits', String(gutterDigits(totalLines)));
+  }
+
+  computeLineNumberOffsets() {
+    this.blockStartLines = computeBlockStartLines(this.blocks, this.prefixLines);
+    this.updateLineNumberDigits();
+  }
+
+  buildLineNumbersExtension(index) {
+    if (!this.lineNumbersEnabled) return [];
+    return lineNumbers({
+      formatNumber: lineNo => String((this.blockStartLines[index] ?? (this.prefixLines + 1)) + lineNo - 1),
+    });
+  }
+
+  ensureShellLineNumber(shell, index) {
+    if (!shell) return;
+    const existing = shell.querySelector(':scope > .hybrid-line-number');
+    if (!this.lineNumbersEnabled || !this.blocks[index] || this.blocks[index].type === 'space') {
+      existing?.remove();
+      return;
+    }
+    const lineNo = String(this.blockStartLines[index] ?? (this.prefixLines + 1));
+    if (existing) {
+      if (existing.textContent !== lineNo) existing.textContent = lineNo;
+      return;
+    }
+    const label = document.createElement('span');
+    label.className = 'hybrid-line-number';
+    label.setAttribute('aria-hidden', 'true');
+    label.textContent = lineNo;
+    shell.append(label);
+  }
+
+  syncLineNumbersUI() {
+    if (this.lineNumbersEnabled) this.computeLineNumberOffsets();
+    else this.blockStartLines = [];
+    for (let i = 0; i < this.blocks.length; i++) {
+      this.ensureShellLineNumber(this.host.children[i], i);
+    }
+    if (this.code && this.activeIndex !== null) {
+      this.code.dispatch({
+        effects: this.lineNumbersCompartment.reconfigure(this.buildLineNumbersExtension(this.activeIndex)),
+      });
+    }
+  }
+
+  setLineNumbers(enabled) {
+    const next = Boolean(enabled);
+    if (next === this.lineNumbersEnabled) return;
+    this.lineNumbersEnabled = next;
+    this.syncLineNumbersUI();
+  }
+
+  setPrefixLines(prefixLines) {
+    const next = Math.max(0, Number(prefixLines) || 0);
+    if (next === this.prefixLines) return;
+    this.prefixLines = next;
+    if (this.lineNumbersEnabled) this.syncLineNumbersUI();
   }
 
   syncLinkPicker(view) {
@@ -2003,7 +2090,7 @@ export class HybridEditor {
     const activeItemLine = shell.classList.contains('active') && shell.classList.contains('list-block')
       ? shell.querySelector('.cm-line.hybrid-active-item')
       : null;
-    const content = activeItemLine || [...shell.children].find(child => child !== controls);
+    const content = activeItemLine || shell.querySelector(':scope > .hybrid-preview, :scope > .hybrid-source');
     const lineCenter = firstLineCenter(content);
     const container = controls?.offsetParent;
     if (!controls || lineCenter === null || !container) return;

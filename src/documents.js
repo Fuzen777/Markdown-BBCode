@@ -10,6 +10,7 @@ export { normalizeLigaturesMode };
 export function normalizeViewportWidth(value) { return value === 'full' ? 'full' : 'page'; }
 export function normalizeBBCodeTarget(value) { return value === 'steam' ? 'steam' : 'nexus'; }
 export function normalizeOutlineMode(value) { return value === 'floating' || value === 'docked' ? value : 'off'; }
+export function normalizeLineNumbers(value) { return value === true; }
 export function normalizeTabCloseButton(value) { return value === 'off' ? 'off' : 'hover'; }
 // How the Properties panel opens: `remember` restores the last collapsed state across documents and launches.
 export const PROPERTIES_PANEL_BEHAVIORS = ['remember', 'expanded', 'collapsed'];
@@ -39,6 +40,7 @@ export class DocumentStore {
     this.viewportWidth = 'page';
     this.bbcodeTarget = 'nexus';
     this.outlineMode = 'off';
+    this.lineNumbers = false;
     this.rightPanelTab = 'outline';
     this.propertiesPanel = normalizePropertiesPanel();
     this.lint = normalizeLintSettings();
@@ -60,6 +62,7 @@ export class DocumentStore {
     this.viewportWidth = normalizeViewportWidth(session.viewportWidth);
     this.bbcodeTarget = normalizeBBCodeTarget(session.bbcodeTarget);
     this.outlineMode = normalizeOutlineMode(session.outlineMode);
+    this.lineNumbers = normalizeLineNumbers(session.lineNumbers);
     this.rightPanelTab = normalizeRightPanelTab(session.rightPanelTab);
     this.propertiesPanel = normalizePropertiesPanel(session.propertiesPanel);
     this.lint = normalizeLintSettings(session.lint);
@@ -108,6 +111,7 @@ export class DocumentStore {
       viewportWidth: this.viewportWidth,
       bbcodeTarget: this.bbcodeTarget,
       outlineMode: this.outlineMode,
+      lineNumbers: this.lineNumbers,
       rightPanelTab: this.rightPanelTab,
       propertiesPanel: { ...this.propertiesPanel },
       lint: structuredClone(this.lint),

@@ -2,18 +2,39 @@
   "schema_version": 1,
   "id": "MDBB-044",
   "aliases": [],
-  "title": "Enable lines numbering",
+  "title": "Toggle Line Numbers",
   "description": "## Goal\n\n## Behavior\n\nNeeds a quick toggle, since it’s a text-first app, so lines numbering has limited uses.\n\n## Out of Scope\n",
   "type": "feature",
-  "status": "pending",
+  "status": "done",
   "priority": 5,
-  "labels": [],
+  "labels": [
+    "agent-ready"
+  ],
   "order": 23000.0,
   "parent": null,
   "blocked_by": [],
-  "comments": [],
+  "comments": [
+    {
+      "id": "ae5b413a-1100-4850-af3d-32f94b2d478c",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-20)\n\n1. **Modes Covered (All Three Modes)**:\n   - **Source** (`#source-editor-wrap` / `#markdown-source`): Exact 1-based physical line numbers aligned with soft-wrapped lines and scroll position (including YAML front matter lines).\n   - **Hybrid** (`#hybrid-editor`): Exact 1-based physical line numbers inside the active CodeMirror 6 block (using `@codemirror/view` `lineNumbers()` offset by the block's starting source line + front-matter line count), plus starting source line numbers beside inactive `.hybrid-preview` blocks.\n   - **Visual** (`#visual-editor` / `.tiptap`): Approximate 1-based block-start source line numbers mapped via `segmentMarkdown(body)` + front-matter `prefixLines` offset (matching `src/lint/lint-markers.js` block mapping), updated lazily/debounced on large docs so typing stays responsive.\n2. **Quick Toggle Placement**: Add a compact toggle button in `.document-bar` (`index.html:51-65`, beside `Width` and `Outline`, with `aria-pressed` and custom `data-tooltip`), and mirror it in `Settings > General` (`src/settings/settings-dialog.js`) and the `F1` Quick Command Palette (`src/command-palette-model.js`).\n3. **Persistence & Default**: Defaults to **Off** (`lineNumbers: false`) and persists globally across launches in `session.json` (matching `viewportWidth` and `outlineMode` in `src/documents.js`).\n\n**Current state**: Source uses `<textarea id=\"markdown-source\">` stacked over `#source-search-backdrop` (`src/style.css:277-282`); Hybrid renders `.hybrid-block` previews with 1 active CodeMirror 6 block (`src/hybrid-editor.js`); Visual uses ProseMirror with `.tiptap` left gutter padding (`72px` in Visual, `108px` in Hybrid) that already houses `+`/`⋮⋮` block drag handles and 2 px `.lint-block` bars (`::after` used on `.is-empty-placeholder`). `.document-bar` already houses `Width` and `Outline` switches.\n\n**Assumed, not discussed**:\n- All three modes count 1-based physical source lines (including YAML front matter offset in Hybrid and Visual) so line numbers match Lint (`Ln N`) and Error Codes consistently; soft-wrapped visual continuations do not receive extra numbers.\n- Styling uses muted `tabular-nums` (`--muted`, non-selectable) positioned cleanly outside drag handles and lint bars in both `Page` (`800px`) and `Full` viewport widths (avoiding `::after` collision with `.lint-block`).\n- Zero DOM/measurement cost while disabled (default Off) so large-file performance stays unaffected.\n\n**Effort (`m`)**: Three-mode gutter integration (Source soft-wrap sync, Hybrid CM6 + block starts, Visual block-start decorations) plus document-bar / Settings / `F1` toggle, persistence, and Playwright tests.",
+      "created_at": "2026-12-20T21:37:26Z",
+      "updated_at": "2026-12-20T21:37:26Z"
+    },
+    {
+      "id": "6a62ceb8-0b6e-43f2-bd8e-8f54053500f5",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Implementation Summary (2026-12-24)\n\n- **Changes**:\n  - Created Node-safe `src/line-numbers.js` (`countPrefixLines`, `computeBlockStartLines`, `computeVisualBlockStartLines`, `gutterDigits`).\n  - Added top-level `lineNumbers` (`normalizeLineNumbers`, default `false`) to `DocumentStore` in `src/documents.js`.\n  - Added `.document-bar` `Lines` toggle (`#line-numbers-toggle` with `aria-pressed` and `data-tooltip`), `Settings > General > Line Numbers` (`src/settings/settings-dialog.js`), and `F1` Command Palette `Toggle Line Numbers` (`src/command-palette-model.js`), wired through `setLineNumbers` / `renderLineNumbers` in `src/main.js`.\n  - Implemented zero-cost-when-off line numbers across all three modes:\n    - **Source** (`src/visual-editor.js`, `#source-line-gutter`): mirror-row soft-wrap alignment with incremental diff, scroll/resize sync, and text-node-first rows to preserve column-0 tab stops.\n    - **Hybrid** (`src/hybrid-editor.js`): offset CodeMirror 6 `lineNumbers()` compartment on the active block, `.hybrid-line-number` start lines on inactive blocks with live newline-delta updates, and fixed `alignControls` to query `:scope > .hybrid-preview, :scope > .hybrid-source`.\n    - **Visual** (`src/visual-editor.js`): sibling `.visual-line-gutter` overlay (avoiding `::before`/`::after` collisions with lint bars and placeholders) with front-matter-offset block start lines and `ResizeObserver` repositioning across `Page`/`Full` widths.\n  - Added `src/style.css` rules, unit tests in `tests/line-numbers.test.js` and `tests/command-palette.test.js`, and Playwright UI coverage in `tests/editor.spec.js`.\n  - Updated `DESIGN.md`, `FEATURES.md`, and `AGENTS.md`. Bumped patch version `0.2.14` → `0.2.15` in `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.lock`.\n- **Verification**:\n  - `npm test`: 286/286 passed.\n  - `npm run lint`: passed (0 errors/warnings).\n  - `npm run build`: succeeded cleanly (lazy chunks separate).\n  - `cargo test --manifest-path src-tauri/Cargo.toml`: 28/28 passed.\n  - `npm run test:ui`: 205/206 passed; updated `MDBB-044` test selectors for the auto-activated first Hybrid block and CM6's hidden sizing spacer element, then re-ran `MDBB-044` (1/1 passed in 1.5s).\n- **Decided autonomously**:\n  - Used a `ResizeObserver` on `.tiptap` and `#visual-editor` so Visual line numbers stay aligned when toggles/callouts/Properties expand or collapse or when switching `Page`/`Full` width.",
+      "created_at": "2026-12-23T23:38:21Z",
+      "updated_at": "2026-12-23T23:38:21Z"
+    }
+  ],
+  "effort": "m",
   "template": "feature",
+  "changelog_entry": "**Line Numbers** - Added an optional Line Numbers toggle in the document bar, Settings, and Command Palette (F1) with 1-based source line numbers across Source, Hybrid, and Visual modes.",
   "created_at": "2026-12-12T01:20:02Z",
-  "updated_at": "2026-12-12T01:20:02Z",
-  "closed_at": null
+  "updated_at": "2026-12-23T23:38:21Z",
+  "closed_at": "2026-12-23T23:38:21Z"
 }

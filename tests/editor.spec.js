@@ -4655,3 +4655,108 @@ test('MDBB-001: 270 KB Markdown file loads and edits cleanly across Source, Visu
   await page.locator('#hybrid-editor').evaluate(el => { el.scrollTop = Math.round(el.scrollHeight * 0.5); });
   await expect.poll(async () => page.locator('#hybrid-blocks .hybrid-preview[data-lazy-preview="true"]').count()).toBeLessThan(initialLazyCount);
 });
+
+test('MDBB-044: Toggle Line Numbers works across Source, Hybrid, and Visual modes with front-matter offsets, soft-wrap sync, and persistence', async ({ page }) => {
+  const longLine = 'Wrapped line content '.repeat(14).trim();
+  const doc = [
+    '---',
+    'title: Line Demo',
+    '---',
+    '',
+    '# Title',
+    '',
+    longLine,
+    '',
+    'Line A',
+    'Line B',
+    '',
+    '- Bullet 1',
+    '- [ ] Task 1',
+  ].join('\n');
+
+  const toggle = page.locator('#line-numbers-toggle');
+  await expect(toggle).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(toggle).toHaveAttribute('data-tooltip', 'Show Line Numbers');
+  await expect(page.locator('#editor-primary')).toHaveAttribute('data-line-numbers', 'off');
+  await expect(page.locator('.source-ln-row, .hybrid-line-number, .cm-lineNumbers, .visual-line-num')).toHaveCount(0);
+
+  await setSource(page, doc);
+
+  // Turn on via document bar toggle.
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(toggle).toHaveAttribute('data-tooltip', 'Hide Line Numbers');
+  await expect(page.locator('#editor-primary')).toHaveAttribute('data-line-numbers', 'on');
+  await expect.poll(() => page.evaluate(() => window.testDesktop.session?.lineNumbers)).toBe(true);
+
+  // Source mode: exact 1-based physical lines, soft wrap does not add extra numbers.
+  const rows = page.locator('#source-line-gutter .source-ln-row');
+  await expect(rows).toHaveCount(13);
+  await expect(rows.nth(0).locator('.source-ln-num')).toHaveText('1');
+  await expect(rows.nth(4).locator('.source-ln-num')).toHaveText('5');
+  await expect(rows.nth(12).locator('.source-ln-num')).toHaveText('13');
+  const wrappedBox = await rows.nth(6).boundingBox();
+  const afterWrappedBox = await rows.nth(7).boundingBox();
+  expect(wrappedBox.height).toBeGreaterThan(30);
+  expect(afterWrappedBox.y).toBeGreaterThanOrEqual(wrappedBox.y + wrappedBox.height - 1);
+
+  // Verify Page and Full widths keep source numbers visible without clipping.
+  const sourceNumPage = await rows.nth(4).locator('.source-ln-num').boundingBox();
+  expect(sourceNumPage.x).toBeGreaterThanOrEqual(0);
+  await page.locator('#viewport-full').click();
+  await expect(page.locator('#editor-primary')).toHaveAttribute('data-viewport', 'full');
+  const sourceNumFull = await rows.nth(4).locator('.source-ln-num').boundingBox();
+  expect(sourceNumFull.x).toBeGreaterThanOrEqual(0);
+  await page.locator('#viewport-page').click();
+
+  // Settings > General reflects the toggle cleanly.
+  await page.keyboard.press('Control+,');
+  const settingsDialog = page.locator('#settings-dialog');
+  const lineNumbersGroup = settingsDialog.getByRole('group', { name: 'Line Numbers' });
+  await expect(lineNumbersGroup.getByRole('button', { name: 'On' })).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Escape');
+
+  // Hybrid mode: inactive previews show front-matter-offset block start lines; active block uses CM6 offset lineNumbers().
+  await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  const hybridNumbers = page.locator('#hybrid-blocks .hybrid-line-number');
+  await expect.poll(() => hybridNumbers.allTextContents()).toEqual(['5', '7', '9', '12']);
+  const firstInactiveBlock = page.locator('#hybrid-blocks .hybrid-block:not(.blank-block):not(.active)').first();
+  const firstInactiveNum = await firstInactiveBlock.locator('.hybrid-line-number').boundingBox();
+  const firstInactiveRect = await firstInactiveBlock.boundingBox();
+  expect(firstInactiveNum.x + firstInactiveNum.width).toBeLessThan(firstInactiveRect.x);
+
+  // Activating the multi-line paragraph (lines 9-10) shows CM6 gutter numbers 9 and 10; adding a newline shifts line 12 -> 13 live.
+  await page.locator('#hybrid-blocks .hybrid-preview', { hasText: 'Line A' }).click();
+  const cmNumbers = page.locator('.hybrid-source .cm-lineNumbers .cm-gutterElement');
+  await expect.poll(() => cmNumbers.evaluateAll(els => els.filter(el => el.getBoundingClientRect().height > 0).map(el => el.textContent.trim()).filter(Boolean))).toEqual(['9', '10']);
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await page.locator('#hybrid-blocks .hybrid-block:not(.blank-block):not(.active) .hybrid-line-number').allTextContents())).toEqual(['5', '7', '13']);
+
+  // Visual mode: block-start line numbers offset past front matter, clear of .tiptap text and drag controls, in Page and Full widths.
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  const visualNums = page.locator('#visual-editor .visual-line-num');
+  await expect.poll(() => visualNums.allTextContents()).toEqual(['5', '7', '9', '13', '14']);
+  const visualPageNum = await visualNums.first().boundingBox();
+  const h1Rect = await page.locator('.tiptap h1').boundingBox();
+  expect(visualPageNum.x + visualPageNum.width).toBeLessThan(h1Rect.x - 40);
+  await page.locator('#viewport-full').click();
+  await expect.poll(async () => {
+    const n = await visualNums.first().boundingBox();
+    const h = await page.locator('.tiptap h1').boundingBox();
+    return Boolean(n && h && n.x + n.width < h.x - 40);
+  }).toBe(true);
+  await page.locator('#viewport-page').click();
+
+  // Command Palette (F1) toggles Line Numbers off and removes all line-number DOM nodes.
+  await page.keyboard.press('F1');
+  const paletteInput = page.locator('#command-palette-input');
+  await expect(paletteInput).toBeVisible();
+  await paletteInput.fill('>Toggle Line Numbers');
+  await page.keyboard.press('Enter');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('#editor-primary')).toHaveAttribute('data-line-numbers', 'off');
+  await expect(page.locator('.source-ln-row, .hybrid-line-number, .cm-lineNumbers, .visual-line-num')).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.testDesktop.session?.lineNumbers)).toBe(false);
+});

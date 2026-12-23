@@ -29,6 +29,8 @@ test('buildPaletteItems emits Commands, Open Tabs, and Headings with active badg
   assert.equal(visualCmd.badge, 'Active');
   assert.equal(items.find(item => item.id === 'command:mode-hybrid').badge, '');
   assert.equal(items.find(item => item.id === 'command:toggle-preview').shortcut, 'Ctrl+Shift+P');
+  assert.equal(items.find(item => item.id === 'command:toggle-line-numbers').detail, 'Off');
+  assert.equal(buildPaletteItems({ ...sampleState, lineNumbers: true }).find(item => item.id === 'command:toggle-line-numbers').detail, 'On');
   assert.equal(items.find(item => item.id === 'command:copy-bbcode').detail, 'Nexus');
 
   const dirtyTab = items.find(item => item.id === 'tab:doc-2');
@@ -61,9 +63,10 @@ test('filterPaletteItems supports # heading scope, > command scope, ranking and 
   assert.deepEqual(headingMatch.map(item => item.label), ['Installation Steps']);
 
   const onlyCommands = filterPaletteItems(items, '>');
-  assert.equal(onlyCommands.length, 8);
+  assert.equal(onlyCommands.length, 9);
   assert.ok(onlyCommands.every(item => item.group === 'Commands'));
   assert.ok(onlyCommands.some(item => item.id === 'command:shortcuts'));
+  assert.ok(onlyCommands.some(item => item.id === 'command:toggle-line-numbers'));
 
   const copyMatches = filterPaletteItems(items, 'Copy BBCode');
   assert.equal(copyMatches[0].id, 'command:copy-bbcode');
