@@ -26,6 +26,7 @@
 
 ### Improved
 
+- **MDBB-047** - **Narrow Windows** - The title bar now stays on one row however narrow the window is, with the buttons used least moving into a More menu.
 - **MDBB-046** - **Snap Layouts** - Hovering Maximize now shows Windows 11's Snap Layouts, and the theme button has new sun and moon icons.
 - **MDBB-043** - **Steam BBCode Export & Import** - Standardized Steam export spacing to single newlines around non-paragraph blocks, exported inline code as plain text with a lint warning and Steam UI filtering, and added safe import handling for Steam table flags without misparsing bracketed prose.
 - **MDBB-001** - Optimized large-document editing, scrolling, and persistence across Visual, Hybrid, and Source.

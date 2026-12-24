@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-047",
+  "aliases": [],
+  "title": "Title Bar: Keep One Row in Narrow Windows With a More Menu",
+  "description": "## Current\n\nBelow about 1100 px wide, the title bar's file buttons wrap into a column and the bar grows from 65 px to 107-281 px tall. At the default 1120 px it also wraps as soon as Drafts or Update Available shows.\n\n## Proposed\n\nThe bar always stays one row. As the window narrows, it gives up space in this order, and only when needed:\n\n1. The subtitle, then some spacing.\n2. Update Available becomes an icon with a tooltip.\n3. The app name (the # mark stays).\n4. Keyboard Shortcuts, Import, Save As, Export, Recovered and Drafts move into a … menu beside Settings, in that order.\n\nA window wide enough for today's bar looks the same as now.\n\n## Notes\n\nFuzen picked this over two rows (109 px tall) and smaller buttons (overflows at 720 px when Drafts and Update both show).\n",
+  "type": "improvement",
+  "status": "done",
+  "priority": 5,
+  "labels": [],
+  "order": 1000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "MDBB-046"
+  ],
+  "comments": [
+    {
+      "id": "bac54f76-e64b-4c92-b18b-fca89a6f89db",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "## Implemented (0.2.18, commit 19874c2)\n\n- The bar stays one 65 px row from 1400 down to 720 px, also with Drafts, Recovered BBCode and Update showing. It gives up space in the agreed order; a window wide enough for the old bar looks the same.\n- `keepOneRow` in `src/title-bar.js` does it, measuring only when the window's width or one of the buttons that come and go changes. A new header button must fit at 720 px or join its lists (noted in `AGENTS.md`).\n- The Drafts list opens under More when its button is in the menu.\n- **Update tooltip**: the Update button now uses the app's own tooltip (its name, then the release notes, cut after 14 lines) instead of Windows'.\n\n**Checks**: 294 unit, 209 browser (one new) and 28 Rust tests pass; Clippy and lint clean. Checked in a test copy's real window at 150% scaling, in both themes, with dragging and the Snap Layouts hit area.",
+      "created_at": "2026-12-24T15:12:41Z",
+      "updated_at": "2026-12-24T15:12:41Z"
+    }
+  ],
+  "effort": "s",
+  "template": "improvement",
+  "changelog_entry": "**Narrow Windows** - The title bar now stays on one row however narrow the window is, with the buttons used least moving into a More menu.",
+  "created_at": "2026-12-24T14:57:19Z",
+  "updated_at": "2026-12-24T15:12:41Z",
+  "closed_at": "2026-12-24T15:12:41Z"
+}
