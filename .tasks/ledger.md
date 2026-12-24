@@ -40,6 +40,7 @@
 
 ### Fixed
 
+- **MDBB-050** - **Blank Lines Around Tables** - Editing in Visual no longer doubles the blank lines around tables, and lines doubled earlier shrink back on the next edit.
 - **MDBB-002** - Added Collapse Sibling Folders toggle in the Folder Browser header and Settings > General, plus 210px sidebar min-width.
 - **MDBB-003** - Added drag-to-reorder for pinned folders in the Folder Browser switcher dropdown and empty launch view.
 - **MDBB-009** - Allow overriding individual Markdown lint rules in Settings even when a read-only project config is active, with Reset reverting to the project value and a Use Project Config toggle.

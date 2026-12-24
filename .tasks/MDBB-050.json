@@ -5,7 +5,7 @@
   "title": "Extra Blank Lines Around Tables After Editing in Visual Mode",
   "description": "## Steps to Reproduce\n\nSee Multiple Consecutive Blank Lines.md in --test docs. Editing a table in visual mode will add two blank lines instead of once.\n\n## Expected\n\n## Actual\n",
   "type": "bug",
-  "status": "review",
+  "status": "done",
   "priority": 5,
   "labels": [
     "agent-ready",
@@ -30,6 +30,14 @@
       "body": "## Implementation (2026-12-24, v0.2.21)\n\n- `EditorTable` in `src/markdown.js` extends Tiptap's `Table` and trims the newlines its serializer adds around the table.\n- New unit test covers a table alone, at the start, middle and end, adjacent tables, beside headings, a divider and an HTML comment, and in a quote, each over two passes, plus an already doubled gap shrinking. New UI test edits a cell, then a paragraph outside the table, in Visual.\n- The tight-heading assertion in `tests/markdown.test.js` no longer expects a newline after the table.\n\n**Checks**: unit tests 295 of 295 (the MDBB-001 270 KB performance test run alone), `npm run lint` and `npm run build` clean. UI tests 210 of 211 in the full run: `MDBB-033: Navigator Delete` timed out waiting for the `dirty.md !` tab, then passed 6 of 6 when repeated. Rust and native tests not run: no Rust code changed and the app was not packaged.\n\nCommitted on `claude/project-thread-ozjeuk`, not yet on `main`. v0.2.20 is taken by MDBB-049.",
       "created_at": "2026-12-24T19:58:56Z",
       "updated_at": "2026-12-24T19:58:56Z"
+    },
+    {
+      "id": "3caeddae-9cfb-4f6d-a5c7-419557d3077c",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Merged into `main` at `f21f17a` (v0.2.21), together with MDBB-049. On the merged result: 295 unit tests (performance test run alone) and 212 UI tests passed, `npm run lint` and `npm run build` clean. All checks were automated and passed, so the task is Done.",
+      "created_at": "2026-12-24T20:03:18Z",
+      "updated_at": "2026-12-24T20:03:18Z"
     }
   ],
   "effort": "xs",
@@ -37,6 +45,6 @@
   "review_since": "2026-12-24T19:58:56Z",
   "changelog_entry": "**Blank Lines Around Tables** - Editing in Visual no longer doubles the blank lines around tables, and lines doubled earlier shrink back on the next edit.",
   "created_at": "2026-12-24T19:46:43Z",
-  "updated_at": "2026-12-24T19:58:56Z",
-  "closed_at": null
+  "updated_at": "2026-12-24T20:03:18Z",
+  "closed_at": "2026-12-24T20:03:18Z"
 }
