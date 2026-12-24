@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-046",
+  "aliases": [],
+  "title": "Title Bar: Adopt Shared @fuzen/ui Bar and Add Snap Layouts",
+  "description": "## Current\n\nMarkdown BBCode has its own title bar code in `src/title-bar.js`, `index.html` and `src/style.css`: dragging, window buttons and theme button. Hovering Maximize doesn't show Windows' Snap Layouts. The theme button uses its own icon, which morphs between a sun, a crescent and a half-filled circle.\n\n## Proposed\n\nUse the shared title bar from @APPS-013 through its plain JavaScript entry point, which adds Snap Layouts.\n\n- Add `@fuzen/ui` if it isn't installed yet (it needs an `.npmrc` with `allow-remote=root`, as in Koma), map its `--fui-*` colors to the app's tokens, and pin the Fuzen-UI Tauri plugin that @APPS-013 ships.\n- `#title-bar` keeps its content (brand, file buttons, dialect switch, export and copy, settings) and its current height, including when the buttons wrap onto a second line. The window buttons still fill the full height.\n- The window buttons, dragging and theme button come from the package. Remove the matching parts of the three files above. The window's crossfade on a theme change stays in the app.\n- **Replace the morphing theme icon with the package's default Lucide icons** (Sun, Moon, Sun-Moon), so it matches the other apps. Remove the old icon's markup, styles and animation, and record the exception to Material Symbols in `DESIGN.md`.\n- Close still goes through the unsaved-changes check.\n- Verify in a test copy: dragging, double-click, Maximize and Restore, Snap Layouts, wrapped bar, inactive window look, 150% scaling, both themes.\n- Update `DESIGN.md` and the feature docs where they describe the title bar.\n\n## Notes\n\nOut of scope: changes to the bar's content or layout, and the What's New rollout (@APPS-009).\n",
+  "type": "improvement",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 1000.0,
+  "parent": null,
+  "blocked_by": [
+    "APPS-013"
+  ],
+  "comments": [
+    {
+      "id": "18ab48bf-1ff5-4af8-ae0c-fbc43326711f",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "## Implemented (0.2.17, commit 10aafb0)\n\n- The title bar's window buttons, dragging and theme button come from `@fuzen/ui` 0.3.1 (plain JavaScript entry point), and Snap Layouts from `tauri-plugin-fuzen-title-bar` 0.3.1. The bar keeps its content, height and wrapping.\n- The theme button shows Lucide's Sun, Moon and Sun-Moon instead of the morphing icon, at the same size as Settings beside it, with the shared wording (\"Switch to Light Theme\", \"Right-Click to Follow Windows\"). The crossfade stays in the app. Lucide's license is in `licenses/`.\n- Close still goes through the unsaved-changes check.\n- `DESIGN.md`, `FEATURES.md`, `AGENTS.md`, `README.md` and `VALIDATION.md` are updated.\n\n**Checks**: 294 unit, 208 browser and 28 Rust tests pass; Clippy, lint and build clean. In a test copy at 150% scaling: dragging, double-click, Maximize and Restore, the Snap Layouts hit area (also with the bar wrapped), inactive look, both themes, tooltip, Close. The layout matches the 0.2.12 build to the pixel at six widths from 720 to 1120.\n\n**Noticed, left alone**:\n- Below about 850 px wide, the file buttons stack in a column and the bar grows to 213-259 px tall. 0.2.12 does the same.\n- `cargo fmt --check` reports a few older lines in `main.rs` (remote images).",
+      "created_at": "2026-12-24T14:52:21Z",
+      "updated_at": "2026-12-24T14:52:21Z"
+    }
+  ],
+  "effort": "m",
+  "template": "improvement",
+  "changelog_entry": "**Snap Layouts** - Hovering Maximize now shows Windows 11's Snap Layouts, and the theme button has new sun and moon icons.",
+  "created_at": "2026-12-24T05:12:37Z",
+  "updated_at": "2026-12-24T14:52:21Z",
+  "closed_at": "2026-12-24T14:52:21Z"
+}
