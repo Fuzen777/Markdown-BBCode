@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-048",
+  "aliases": [],
+  "title": "Tables: Ctrl+Enter Adds a Row Below",
+  "description": "In Visual mode, the keyboard could only add a table row by pressing `Tab` in the last cell.\n\n- `Ctrl+Enter` in any cell inserts a row below the current one and moves the caret into it.\n- Inside a table it takes priority over toggling a callout or collapsible block around it; elsewhere the toggle is unchanged.\n- List it in the Row Below button's tooltip (Add Row Below) and in the Keyboard Shortcuts dialog.",
+  "type": "improvement",
+  "status": "done",
+  "priority": 5,
+  "labels": [],
+  "order": 1000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "813000f7-5bf6-478c-bd9a-71f416bef685",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "## Implemented (0.2.19, commit 24102b9)\n\n- `insertRowBelow` in `src/table-controls.js`, called from `toggleCurrentBlock` in `src/visual-editor.js` before the callout and collapsible block toggle. The caret keeps its column and the row is its own undo step.\n- The Row Below button's tooltip shows the shortcut. The + rail's doesn't: it adds at the end of the table, not below the caret's row.\n\n**Checks**: 210 browser (one new) and 28 Rust tests pass; lint and build clean. 293 of 294 unit tests pass: the 270 KB `segmentMarkdown` time budget is narrowly missed in full runs, also on the previous commit, and passes alone.",
+      "created_at": "2026-12-24T19:47:15Z",
+      "updated_at": "2026-12-24T19:47:15Z"
+    }
+  ],
+  "effort": "xs",
+  "template": "improvement",
+  "changelog_entry": "**Table Row Shortcut** - Ctrl+Enter in a table cell now adds a row below the current one in Visual mode and moves you into it.",
+  "created_at": "2026-12-24T19:41:32Z",
+  "updated_at": "2026-12-24T19:47:15Z",
+  "closed_at": "2026-12-24T19:47:15Z"
+}
