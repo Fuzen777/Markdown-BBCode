@@ -15,7 +15,9 @@ test.beforeEach(async ({ page }) => {
       emit(name, payload = null) { callbacks[eventHandlers[name]]?.({ event: name, payload }); },
     };
     const desktop = window.testDesktop;
+    window.isTauri = true;
     window.__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: 'main' }, currentWebview: { windowLabel: 'main', label: 'main' } },
       transformCallback(callback) { callbacks[++callbackId] = callback; return callbackId; },
       unregisterCallback(id) { delete callbacks[id]; },
       async invoke(command, argumentsObject = {}) {
@@ -34,10 +36,12 @@ test.beforeEach(async ({ page }) => {
           (desktop.windowCalls ??= []).push(windowAction);
           if (windowAction === 'toggle_maximize') desktop.maximized = !desktop.maximized;
           if (windowAction === 'is_maximized') return Boolean(desktop.maximized);
+          if (windowAction === 'is_focused') return true;
           // Like main.rs: closing asks the page first through `request-close`.
           if (windowAction === 'close') setTimeout(() => desktop.emit('request-close'));
           return;
         }
+        if (command === 'plugin:fuzen-title-bar|place_maximize_button') { desktop.maximizePlace = argumentsObject.place; return; }
         if (command === 'get_theme_preference') return desktop.theme ?? 'auto';
         if (command === 'set_theme_preference') { desktop.theme = ['light', 'dark'].includes(argumentsObject.theme) ? argumentsObject.theme : 'auto'; return desktop.theme; }
         if (command === 'check_for_update') {
@@ -1156,14 +1160,14 @@ test('Settings Theme choice reads and saves the native preference', async ({ pag
   expect(await page.evaluate(() => window.testDesktop.session?.theme)).toBeUndefined();
 });
 
-test('title bar drags, maximizes, minimizes and closes through the close guard, and its theme switch cycles', async ({ page }) => {
+test('title bar maximizes, minimizes and closes through the close guard, and its theme button cycles', async ({ page }) => {
   const windowCalls = () => page.evaluate(() => window.testDesktop.windowCalls || []);
   const titleBar = page.locator('#title-bar');
-  await expect(titleBar.locator('.window-controls')).toBeVisible();
+  await expect(titleBar.locator('.fui-window-controls')).toBeVisible();
 
-  // Caption buttons fill the title bar's height; the theme switch shares the Settings button's box and centre line.
+  // Caption buttons fill the title bar's height; the theme button shares the Settings button's box and centre line.
   const box = selector => page.locator(selector).evaluate(element => element.getBoundingClientRect().toJSON());
-  const [barBox, closeBox, settingsBox, themeBox] = await Promise.all(['#title-bar', '#window-close', '#settings-open', '#theme-switch'].map(box));
+  const [barBox, closeBox, settingsBox, themeBox] = await Promise.all(['#title-bar', '.fui-caption-close', '#settings-open', '.fui-theme-button'].map(box));
   expect(Math.abs(closeBox.top - barBox.top)).toBeLessThanOrEqual(1);
   expect(Math.abs(closeBox.bottom - (barBox.bottom - 1))).toBeLessThanOrEqual(1);
   expect(Math.abs(closeBox.right - barBox.right)).toBeLessThanOrEqual(1);
@@ -1172,39 +1176,42 @@ test('title bar drags, maximizes, minimizes and closes through the close guard, 
   expect(Math.abs((themeBox.top + themeBox.bottom) / 2 - (settingsBox.top + settingsBox.bottom) / 2)).toBeLessThanOrEqual(1);
   expect(themeBox.left).toBeGreaterThan(settingsBox.right);
 
-  // Empty title bar space drags; a double-click toggles maximize; buttons in the bar do neither.
-  await page.locator('.brand').dispatchEvent('mousedown', { button: 0, detail: 1 });
-  await page.getByRole('button', { name: 'Save', exact: true }).dispatchEvent('mousedown', { button: 0, detail: 1 });
-  await page.locator('.brand').dispatchEvent('mousedown', { button: 0, detail: 2 });
-  expect(await windowCalls()).toEqual(expect.arrayContaining(['start_dragging', 'toggle_maximize']));
-  expect((await windowCalls()).filter(call => call === 'start_dragging')).toHaveLength(1);
-  await page.evaluate(() => window.testDesktop.emit('tauri://resize'));
-  await expect(page.locator('#window-maximize')).toHaveAttribute('aria-label', 'Restore Down');
-  await page.locator('#window-maximize').click();
-  await page.evaluate(() => window.testDesktop.emit('tauri://resize'));
-  await expect(page.locator('#window-maximize')).toHaveAttribute('aria-label', 'Maximize');
+  // Tauri's own script drags the window and toggles maximize from this attribute, sparing buttons and fields.
+  await expect(titleBar).toHaveAttribute('data-tauri-drag-region', 'deep');
+  // The plugin lays its Snap Layouts window over Maximize, wherever the page says the button is.
+  const maximizeButton = titleBar.locator('.fui-caption-button').nth(1);
+  const maximizeBox = await maximizeButton.evaluate(element => element.getBoundingClientRect().toJSON());
+  await expect.poll(() => page.evaluate(() => window.testDesktop.maximizePlace)).toEqual({ right: 46, top: maximizeBox.top, width: 46, height: maximizeBox.height });
+  await maximizeButton.click();
+  expect(await windowCalls()).toContain('toggle_maximize');
+  await page.evaluate(() => window.testDesktop.emit('tauri://resize', { width: 1120, height: 800 }));
+  await expect(maximizeButton).toHaveAttribute('aria-label', 'Restore Down');
+  await maximizeButton.click();
+  await page.evaluate(() => window.testDesktop.emit('tauri://resize', { width: 1120, height: 800 }));
+  await expect(maximizeButton).toHaveAttribute('aria-label', 'Maximize');
   await page.getByRole('button', { name: 'Minimize', exact: true }).click();
   expect(await windowCalls()).toContain('minimize');
 
-  // Theme switch: left click alternates from the on-screen scheme, right click returns to Auto.
-  const themeSwitch = page.locator('#theme-switch');
-  await expect(themeSwitch).toHaveAttribute('data-theme-choice', 'auto');
+  // Theme button: left click alternates from the on-screen scheme, right click goes back to following Windows.
+  const themeButton = page.locator('.fui-theme-button');
+  await expect(themeButton).toHaveAttribute('data-theme-choice', 'auto');
   await page.emulateMedia({ colorScheme: 'light' });
-  await themeSwitch.click();
-  await expect(themeSwitch).toHaveAttribute('data-theme-choice', 'dark');
-  await expect(themeSwitch).toHaveAttribute('aria-label', 'Dark Theme (Right-Click for Auto)');
-  expect(await page.evaluate(() => window.testDesktop.theme)).toBe('dark');
+  await themeButton.click();
+  // The button shows a theme as soon as it is picked; the app saves it just after.
+  await expect(themeButton).toHaveAttribute('data-theme-choice', 'dark');
+  await expect(themeButton).toHaveAttribute('aria-label', 'Switch to Light Theme\nRight-Click to Follow Windows');
+  await expect.poll(() => page.evaluate(() => window.testDesktop.theme)).toBe('dark');
   await page.emulateMedia({ colorScheme: 'dark' });
-  await themeSwitch.click();
-  await expect(themeSwitch).toHaveAttribute('data-theme-choice', 'light');
-  expect(await page.evaluate(() => window.testDesktop.theme)).toBe('light');
-  await themeSwitch.click({ button: 'right' });
-  await expect(themeSwitch).toHaveAttribute('data-theme-choice', 'auto');
-  expect(await page.evaluate(() => window.testDesktop.theme)).toBe('auto');
+  await themeButton.click();
+  await expect(themeButton).toHaveAttribute('data-theme-choice', 'light');
+  await expect.poll(() => page.evaluate(() => window.testDesktop.theme)).toBe('light');
+  await themeButton.click({ button: 'right' });
+  await expect(themeButton).toHaveAttribute('data-theme-choice', 'auto');
+  await expect.poll(() => page.evaluate(() => window.testDesktop.theme)).toBe('auto');
   await page.keyboard.press('Control+,');
   await expect(page.locator('#settings-dialog').getByRole('group', { name: 'Theme' }).getByRole('button', { name: 'Auto' })).toHaveAttribute('aria-pressed', 'true');
   await page.locator('#settings-dialog').getByRole('group', { name: 'Theme' }).getByRole('button', { name: 'Dark' }).click();
-  await expect(themeSwitch).toHaveAttribute('data-theme-choice', 'dark');
+  await expect(themeButton).toHaveAttribute('data-theme-choice', 'dark');
   await page.getByRole('button', { name: 'Close Settings' }).click();
 
   // Close goes through the app's close path: the unsaved draft is kept for recovery, then the window closes.

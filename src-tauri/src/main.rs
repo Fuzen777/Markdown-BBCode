@@ -2560,6 +2560,8 @@ fn main() {
             },
         ))
         .plugin(tauri_plugin_dialog::init())
+        // Windows' Snap Layouts over the title bar's Maximize, which `@fuzen/ui` draws.
+        .plugin(tauri_plugin_fuzen_title_bar::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             if gracefulCloseRequested {

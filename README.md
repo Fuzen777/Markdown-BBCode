@@ -77,4 +77,4 @@ npm run tauri dev
 
 ### Credits
 
-Built with [Tauri](https://tauri.app/), [Tiptap](https://tiptap.dev/), [CodeMirror](https://codemirror.net/), [markdownlint](https://github.com/DavidAnson/markdownlint), and Google’s Material Symbols Rounded icons (Apache 2.0, see [licenses/Material-Symbols-LICENSE.txt](licenses/Material-Symbols-LICENSE.txt)).
+Built with [Tauri](https://tauri.app/), [Tiptap](https://tiptap.dev/), [CodeMirror](https://codemirror.net/), [markdownlint](https://github.com/DavidAnson/markdownlint), and Google’s Material Symbols Rounded icons (Apache 2.0, see [licenses/Material-Symbols-LICENSE.txt](licenses/Material-Symbols-LICENSE.txt)). The theme button’s icons are from [Lucide](https://lucide.dev/) (ISC, see [licenses/Lucide-LICENSE.txt](licenses/Lucide-LICENSE.txt)).

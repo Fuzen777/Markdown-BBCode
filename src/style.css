@@ -740,7 +740,7 @@ button.icon-button { display: inline-flex; align-items: center; justify-content:
 #format-toolbar button.icon-button { width: 32px; height: 32px; padding: 5px; }
 #apply-color { position: relative; }
 #last-color-swatch { position: absolute; bottom: 2px; left: 6px; width: 18px; height: 3px; margin: 0; border: 0; border-radius: 2px; }
-#button-tooltip { position: fixed; z-index: 100; max-width: calc(100vw - 16px); padding: 6px 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); box-shadow: var(--shadow-float); font-size: 12px; pointer-events: none; }
+#button-tooltip { position: fixed; z-index: 100; max-width: calc(100vw - 16px); padding: 6px 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); box-shadow: var(--shadow-float); font-size: 12px; white-space: pre-line; pointer-events: none; }
 .block-type-item { display: flex; align-items: center; gap: 9px; white-space: nowrap; }
 .block-type-item .material-icon { width: 20px; height: 20px; }
 #editor-panes { flex: 1; min-height: 0; display: flex; min-width: 0; }
@@ -1223,33 +1223,32 @@ button.toast-dismiss.icon-button:hover { background: var(--control); color: var(
 .font-menu .block-type-item[aria-checked=true] { background: var(--active-fill); color: var(--text); }
 
 /* ==> Custom Title Bar <== */
-/* The header is the title bar: its empty space drags the window (title-bar.js); caption buttons fill its height, flush top-right. The theme switch is an ordinary header icon button after Settings. */
-:root { --caption-close-fill: #c42b1c; --caption-close-pressed: #b22417; --caption-close-text: #ffffff; }
-.window-controls { flex: 0 0 auto; display: flex; align-items: stretch; }
-.caption-button { display: flex; align-items: center; justify-content: center; width: 46px; height: auto; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--text); font: 10px "Segoe Fluent Icons", "Segoe MDL2 Assets"; }
-.caption-button:hover { background: var(--control); border-color: transparent; }
-.caption-button:active { background: var(--active-fill); }
-.caption-close:hover { background: var(--caption-close-fill); color: var(--caption-close-text); }
-.caption-close:active { background: var(--caption-close-pressed); color: var(--caption-close-text); }
-#title-bar.window-inactive .caption-button:not(:hover) { color: var(--muted); }
+/* The header is the title bar (title-bar.js), with @fuzen/ui's window buttons filling its height, flush top-right. Its theme button looks like the header's other icon buttons. */
+:root {
+  --fui-font-sans: var(--font-ui);
+  --fui-font-mono: var(--font-mono);
+  --fui-page: var(--page);
+  --fui-surface: var(--surface);
+  --fui-control: var(--control);
+  --fui-control-hover: var(--active-fill);
+  --fui-active: var(--active-fill);
+  --fui-border: var(--border);
+  --fui-border-soft: var(--border);
+  --fui-accent: var(--accent);
+  --fui-fg: var(--text);
+  --fui-fg-secondary: var(--text-secondary);
+  --fui-fg-muted: var(--muted);
+  --fui-sig-fill: var(--signature-fill);
+  --fui-sig-text: var(--signature-text);
+  --fui-on-sig: var(--signature-on-fill);
+}
+#title-bar .fui-theme-button { margin: 0; border: 1px solid var(--border); border-radius: 6px; background: var(--control); }
+#title-bar .fui-theme-button:hover { border-color: var(--accent); }
+#title-bar .fui-theme-button:focus-visible { outline-offset: 2px; }
+.fui-theme-button svg { width: 22px; height: 22px; flex-shrink: 0; }
 
-/* Theme icon morph: sun (Light), crescent (Dark), half-filled ring (Auto). */
-.theme-icon { width: 22px; height: 22px; flex-shrink: 0; pointer-events: none; overflow: visible; fill: currentColor; stroke: currentColor; }
-.theme-icon circle, .theme-icon path, .theme-rays { transform-box: view-box; transform-origin: 12px 12px; }
-.theme-switch[data-animate] :is(.theme-icon circle, .theme-icon path, .theme-rays) { transition: r 300ms ease, cx 300ms ease, cy 300ms ease, opacity 220ms ease, transform 300ms ease; }
-.theme-core, .theme-auto-half { stroke: none; }
-.theme-rays line { stroke-width: 2; stroke-linecap: round; }
-.theme-ring { fill: none; stroke-width: 2; }
-.theme-rays, .theme-ring, .theme-auto-half { opacity: 0; }
-.theme-rays { transform: rotate(-60deg) scale(.4); }
-.theme-ring, .theme-auto-half { transform: rotate(-90deg) scale(.6); }
-[data-theme-choice=light] .theme-core { r: 4.5px; }
-[data-theme-choice=light] .theme-rays { opacity: 1; transform: none; }
-[data-theme-choice=dark] .theme-core { r: 8px; }
-[data-theme-choice=dark] .theme-moon-cut { cx: 17px; cy: 7px; }
-[data-theme-choice=auto] .theme-ring, [data-theme-choice=auto] .theme-auto-half { opacity: 1; transform: none; }
+/* The window crossfades when the theme changes. */
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: 240ms; }
 @media (prefers-reduced-motion: reduce) {
-  .theme-switch[data-animate] :is(.theme-icon circle, .theme-icon path, .theme-rays) { transition: none; }
   ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
 }

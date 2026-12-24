@@ -29,12 +29,13 @@ import { shortcutKey, isTurnIntoShortcut, isSettingsShortcut, isAddPropertyShort
 import { installContextMenuGuard } from './context-menu.js';
 import { openPopupMenu } from './popup-menu.js';
 import { NEXUS_FONTS } from './fonts.js';
-import { installTitleBar, installThemeSwitch, renderThemeSwitch, switchTheme } from './title-bar.js';
+import { installTitleBar, switchTheme } from './title-bar.js';
 import { installReorderDrag } from './reorder-drag.js';
 import { showToast } from './toasts.js';
 import { hiddenDrafts, removeDocuments, restoreDocuments } from './drafts.js';
 import { FileLinkIndex, normalizeLinkSearchSettings, linkTitleFromFile, resolveLocalLinkPath, resolveWikiLinkTarget } from './file-link-index.js';
 import { TabHistoryStore } from './tab-history.js';
+import '@fuzen/ui/styles.css';
 import './style.css';
 import { initializeIcons, setButtonIcon, createIcon } from './icons.js';
 
@@ -78,6 +79,7 @@ let commandPalette = null;
 let stylePresetsModule = null;
 // Applied natively before the window shows (appearance.json); only read once Settings opens.
 let themePreference = null;
+let themeButton = null;
 let projectConfigFinder = null;
 let projectLintState = null;
 let activeBaseLintConfig = presetConfigSync('app');
@@ -1592,10 +1594,14 @@ function settingsHost() {
   };
 }
 
-// One path for the title bar switch and Settings: persists appearance.json, sets the native window theme, crossfades.
+// One path for the title bar's button and Settings: persists appearance.json, sets the native window theme, crossfades.
+// The button shows a theme as soon as it is picked, so it goes back to the current one when the change fails.
 async function changeTheme(theme) {
-  themePreference = await switchTheme(theme, backend.setThemePreference);
-  renderThemeSwitch(elements['theme-switch'], themePreference);
+  try {
+    themePreference = await switchTheme(theme, backend.setThemePreference);
+  } finally {
+    themeButton?.setTheme(themePreference ?? 'auto');
+  }
   settingsDialog?.sync();
 }
 
@@ -3171,15 +3177,11 @@ async function initialize() {
   });
   if (elements['app-version']) elements['app-version'].onclick = () => runAction(() => checkForUpdates(false));
   if (elements['update-app']) elements['update-app'].onclick = () => runAction(() => applyAppUpdate());
-  installTitleBar(elements);
-  installThemeSwitch(elements['theme-switch'], {
-    getPreference: () => themePreference ?? 'auto',
-    setPreference: theme => runAction(() => changeTheme(theme)),
-  });
+  themeButton = installTitleBar(elements['title-bar'], { onThemeChange: theme => void runAction(() => changeTheme(theme)) });
   void backend.getThemePreference().then(theme => {
     themePreference ??= theme;
-    renderThemeSwitch(elements['theme-switch'], themePreference);
-  }).catch(() => renderThemeSwitch(elements['theme-switch'], themePreference ?? 'auto'));
+    themeButton.setTheme(themePreference);
+  }).catch(() => {});
   await listen('request-close', () => runAction(closeWindow));
   await listen('file-drag', event => { elements['editor-host'].classList.toggle('file-drop-active', Boolean(event.payload)); });
   await listen('open-files', () => { void drainPendingPaths(); });
