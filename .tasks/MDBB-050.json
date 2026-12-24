@@ -5,7 +5,7 @@
   "title": "Extra Blank Lines Around Tables After Editing in Visual Mode",
   "description": "## Steps to Reproduce\n\nSee Multiple Consecutive Blank Lines.md in --test docs. Editing a table in visual mode will add two blank lines instead of once.\n\n## Expected\n\n## Actual\n",
   "type": "bug",
-  "status": "pending",
+  "status": "review",
   "priority": 5,
   "labels": [
     "agent-ready",
@@ -22,11 +22,21 @@
       "body": "## Design Decisions (2026-12-24)\n\n1. **Files that already have doubled blank lines**: They clean up on their next Visual edit. Untouched files keep their bytes, and lint keeps flagging them until they are edited in Visual or fixed with the quick fix. Nothing is cleaned on open or save.\n\n**Current state**: Any Visual edit in a document containing a table doubles the blank lines around it, even when only a paragraph is edited.\n\n- **Cause**: `renderTableToMarkdown` in `node_modules/@tiptap/extension-table/src/table/utilities/markdown.ts` (v3.35.0) starts its output with `\\n` (line 190) and ends every row with `\\n`. The document serializer then joins blocks with `\\n\\n`. `src/markdown.js:1288` registers the stock `Table` with no override.\n- **Why only after an edit**: `visualBody()` (`src/visual-editor.js:705-722`) returns the original source until something changes, then serializes the whole document. Hybrid only rewrites the active block and is not affected.\n- **Repro** (Visual, type `x` in the first body cell):\n  - In: `\"Before\\n\\n| A   | B   |\\n| --- | --- |\\n| 1   | 2   |\\n\\nAfter\\n\"`\n  - Out: `\"Before\\n\\n\\n| A   | B   |\\n| --- | --- |\\n| 1x  | 2   |\\n\\n\\nAfter\\n\"`\n- **Same cause**: A document starting with a table gains a leading blank line. The gap between two adjacent tables grows over repeated round trips and ends up holding a literal `&nbsp;`. Tables in blockquotes are affected too.\n- **Candidate fix, tried in memory only**: `Table.extend({ renderMarkdown })` in `src/markdown.js`, trimming the leading and trailing newlines of the parent's output. All 9 clean table samples then round-tripped unchanged.\n\n**Test notes**:\n\n- `tests/markdown.test.js:941` expects the bare serializer to end a table with `\\n` and needs updating. `visualBody()` restores the file's final newline itself.\n- The MDBB-001 270 KB performance test failed once in the full unit run with the candidate, then passed 3 of 3 alone. Probably timing, but the failing assertion was not captured: recheck it after the fix.\n- UI tests and lint have not been run with the candidate.\n\n**Assumed, not discussed**:\n\n- The fix covers every table position (start or end of the document, adjacent, in quotes) and any Visual edit.\n- Blank paragraphs added on purpose in Visual stay and can still trigger MD012. Gaps between adjacent tables that already grew to 3 or more blank lines, or hold `&nbsp;`, count as such and are not repaired.\n- A file ending in a table keeps whatever final newline it had.\n- Lint rules, Hybrid and Source are unchanged.\n- Add round-trip tests for each table position and a Visual cell-edit UI test.\n\n**Effort (`xs`)**: One small serializer override, one updated assertion and a few tests.",
       "created_at": "2026-12-24T19:53:55Z",
       "updated_at": "2026-12-24T19:53:55Z"
+    },
+    {
+      "id": "076e3742-bfe3-4fb1-b320-e9dec0d8282e",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "## Implementation (2026-12-24, v0.2.21)\n\n- `EditorTable` in `src/markdown.js` extends Tiptap's `Table` and trims the newlines its serializer adds around the table.\n- New unit test covers a table alone, at the start, middle and end, adjacent tables, beside headings, a divider and an HTML comment, and in a quote, each over two passes, plus an already doubled gap shrinking. New UI test edits a cell, then a paragraph outside the table, in Visual.\n- The tight-heading assertion in `tests/markdown.test.js` no longer expects a newline after the table.\n\n**Checks**: unit tests 295 of 295 (the MDBB-001 270 KB performance test run alone), `npm run lint` and `npm run build` clean. UI tests 210 of 211 in the full run: `MDBB-033: Navigator Delete` timed out waiting for the `dirty.md !` tab, then passed 6 of 6 when repeated. Rust and native tests not run: no Rust code changed and the app was not packaged.\n\nCommitted on `claude/project-thread-ozjeuk`, not yet on `main`. v0.2.20 is taken by MDBB-049.",
+      "created_at": "2026-12-24T19:58:56Z",
+      "updated_at": "2026-12-24T19:58:56Z"
     }
   ],
   "effort": "xs",
   "template": "bug",
+  "review_since": "2026-12-24T19:58:56Z",
+  "changelog_entry": "**Blank Lines Around Tables** - Editing in Visual no longer doubles the blank lines around tables, and lines doubled earlier shrink back on the next edit.",
   "created_at": "2026-12-24T19:46:43Z",
-  "updated_at": "2026-12-24T19:53:55Z",
+  "updated_at": "2026-12-24T19:58:56Z",
   "closed_at": null
 }
