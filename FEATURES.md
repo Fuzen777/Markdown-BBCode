@@ -25,6 +25,8 @@ With linting enabled, the active block or list item defers MD009 trailing-space 
 
 **Checkbox and disclosure shortcut.** Ctrl+Enter toggles the current checkbox in every mode. On a collapsible callout it changes the view in Visual and Hybrid, or the saved `+`/`-` marker in Source. A checkbox inside a callout takes precedence.
 
+**Table row shortcut.** In Visual, Ctrl+Enter in a table cell inserts a row below the current one and moves the caret into it, keeping the column. Inside a table it takes precedence over toggling a surrounding callout or collapsible block.
+
 **Block clipboard.** In Visual and Hybrid, Ctrl+C and Ctrl+X copy the selected blocks as Markdown. Ctrl+V replaces them once at the first selection, preserving gaps and nested children. Cut and paste support Undo.
 
 **Document tabs.** Ctrl+Page Up/Down cycles through open tabs in visible order. Closing the active tab switches to the most recently used open tab. Tab close (`×`) buttons reveal on hover overlaid over the tab's right edge without reserving extra horizontal room (`Settings > General > Tab Close Button: On Hover | Off`). Right-click to pin, unpin, explicitly close a pinned tab, `Discard Draft`, or—for file-backed tabs after a divider—run `Copy Path`, `Reveal In Explorer`, or `Show In Folder Browser`. Ctrl+Shift+T restores recently closed files and drafts during the current run.

@@ -699,6 +699,36 @@ test('contextual table bar edits rows and columns and deletes tables', async ({ 
   await expect(page.locator('#table-toolbar')).toBeHidden();
 });
 
+test('Ctrl+Enter inserts a table row below the current one, ahead of toggling a surrounding callout', async ({ page }) => {
+  const rows = page.locator('.tiptap tr');
+  await setSource(page, '| A | B |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await page.locator('.tiptap td').nth(1).click();
+  await expect(page.getByRole('button', { name: 'Row Below', exact: true })).toHaveAttribute('title', 'Add Row Below (Ctrl+Enter)');
+  await page.keyboard.press('End');
+  await page.keyboard.type('x');
+  await page.keyboard.press('Control+Enter');
+  await page.keyboard.type('new');
+  await expect(rows).toHaveText(['AB', '12x', 'new', '34']);
+  await expect(rows.nth(2).locator('td').nth(1)).toHaveText('new');
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+  await expect(rows).toHaveText(['AB', '12x', '34']);
+
+  await page.locator('.tiptap th').first().click();
+  await page.keyboard.press('Control+Enter');
+  await page.keyboard.type('top');
+  await expect(rows).toHaveText(['AB', 'top', '12x', '34']);
+  await expect(rows.nth(1).locator('td')).toHaveCount(2);
+
+  await setSource(page, '> [!note]+ Title\n> | A | B |\n> | --- | --- |\n> | 1 | 2 |');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await page.locator('.tiptap td').first().click();
+  await page.keyboard.press('Control+Enter');
+  await expect(rows).toHaveCount(3);
+  await expect(page.getByLabel('Toggle Callout')).toHaveAttribute('aria-expanded', 'true');
+});
+
 test('inline callout controls change type and folding and preserve custom types', async ({ page }) => {
   await setSource(page, '> [!warning]- Careful\n> Watch out\n\n> [!custom-box] Custom\n> Keep identifier');
   await page.getByRole('button', { name: 'Visual', exact: true }).click();

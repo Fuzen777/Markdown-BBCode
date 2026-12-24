@@ -1,7 +1,19 @@
 // ==> Section 1 - Table Grid Size Picker <==
 import { TextSelection } from '@tiptap/pm/state';
 import { closeHistory } from '@tiptap/pm/history';
+import { TableMap, addRowAfter, selectedRect } from '@tiptap/pm/tables';
 import { setMenuItemLabel, setButtonIcon } from './icons.js';
+
+// Inserts a row below the caret's row (or below the selected cells) and puts the caret in the same column of the new row. The selection must be in a table.
+export function insertRowBelow({ state, view }) {
+  const { bottom, left, tableStart } = selectedRect(state);
+  addRowAfter(state, tr => {
+    const table = tr.doc.nodeAt(tableStart - 1);
+    const cell = tableStart + TableMap.get(table).positionAt(bottom, left, table);
+    tr.setSelection(TextSelection.near(tr.doc.resolve(cell + 1)));
+    view.dispatch(tr.scrollIntoView());
+  });
+}
 
 export class TableGridPicker {
   constructor(anchor, onInsert) {

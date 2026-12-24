@@ -38,6 +38,7 @@ export const SHORTCUT_SECTIONS = [
       { label: 'Insert Slash Command', keys: ['/'] },
       { label: 'File Link Suggestions', keys: ['@', 'or', '[['] },
       { label: 'Toggle Checkbox Or Collapsible Block', keys: ['Ctrl', 'Enter'] },
+      { label: 'Add Table Row Below (Visual)', keys: ['Ctrl', 'Enter'] },
       { label: 'Move Block Or Line Up / Down', keys: ['Alt', '↑ / ↓'] },
       { label: 'Move Block Past Container Up / Down', keys: ['Shift', 'Alt', '↑ / ↓'] },
       { label: 'Duplicate Block Or Selection', keys: ['Ctrl', 'D'] },

@@ -2,13 +2,14 @@
 import { readDocumentSource, isMdbbcode, withBBCodeFormatProperty } from './document-format.js';
 import { HybridEditor } from './hybrid-editor.js';
 import { BlockControls } from './block-controls.js';
-import { TableEdgeControls } from './table-controls.js';
+import { TableEdgeControls, insertRowBelow } from './table-controls.js';
 import { BubbleMenu } from './bubble-menu.js';
 import { InlineOverlays } from './inline-overlays.js';
 import { Editor } from '@tiptap/core';
 import { Slice, Fragment } from '@tiptap/pm/model';
 import { Selection, TextSelection } from '@tiptap/pm/state';
 import { closeHistory } from '@tiptap/pm/history';
+import { isInTable } from '@tiptap/pm/tables';
 import { sourceToggleTarget } from './toggle-block.js';
 import { editorExtensions, parseMarkdown, serializeMarkdown, isHttpUrl, isImageUrl, stripMarkdownFormatting } from './markdown.js';
 import { formatMarkdownSelection, inspectMarkdownFormatting, moveSourceLines, deleteSourceLines, duplicateSourceLines } from './source-formatting.js';
@@ -1065,6 +1066,15 @@ export class MarkdownEditor {
     const point = unit ? state.doc.resolve(unit.position + 1) : state.selection.$head;
     const toggleWrap = target?.closest?.('[data-toggle-block]');
     const summary = target?.closest?.('.callout-title');
+    if (!unit && !toggleWrap && !summary && isInTable(state)) {
+      // The new row is its own undo step, apart from what was typed before it and what is typed into it.
+      const separateHistory = () => { this.blockControls.closeHistoryBoundary(); this.breakHistoryCoalescing(); };
+      separateHistory();
+      insertRowBelow(this.editor);
+      separateHistory();
+      view.focus();
+      return true;
+    }
     let callout = summary?.parentElement;
     let toggleNode = toggleWrap || null;
     if (!summary && !toggleNode) {
