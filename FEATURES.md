@@ -27,6 +27,8 @@ With linting enabled, the active block or list item defers MD009 trailing-space 
 
 **Table row shortcut.** In Visual, Ctrl+Enter in a table cell inserts a row below the current one and moves the caret into it, keeping the column. Inside a table it takes precedence over toggling a surrounding callout or collapsible block.
 
+**Table sorting.** In Visual, click a column's drag handle (or right-click a column edge) and pick Sort Ascending or Sort Descending to order the rows by that column. Whole rows move together and the header row stays on top. Numbers inside text sort naturally (Item 2 before Item 10), case and accents are ignored, and empty cells go last in both directions. The table isn't re-sorted as you type, and one Undo restores the previous order. Negative numbers and decimals aren't ordered by value yet.
+
 **Block clipboard.** In Visual and Hybrid, Ctrl+C and Ctrl+X copy the selected blocks as Markdown. Ctrl+V replaces them once at the first selection, preserving gaps and nested children. Cut and paste support Undo.
 
 **Document tabs.** Ctrl+Page Up/Down cycles through open tabs in visible order. Closing the active tab switches to the most recently used open tab. Tab close (`×`) buttons reveal on hover overlaid over the tab's right edge without reserving extra horizontal room (`Settings > General > Tab Close Button: On Hover | Off`). Right-click to pin, unpin, explicitly close a pinned tab, `Discard Draft`, or—for file-backed tabs after a divider—run `Copy Path`, `Reveal In Explorer`, or `Show In Folder Browser`. Ctrl+Shift+T restores recently closed files and drafts during the current run.
