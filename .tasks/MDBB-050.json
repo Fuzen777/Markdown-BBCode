@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-050",
+  "aliases": [],
+  "title": "Extra Blank Lines Around Tables After Editing in Visual Mode",
+  "description": "## Steps to Reproduce\n\nSee Multiple Consecutive Blank Lines.md in --test docs. Editing a table in visual mode will add two blank lines instead of once.\n\n## Expected\n\n## Actual\n",
+  "type": "bug",
+  "status": "pending",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 2000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "f2f8c888-2277-48f9-ada1-e27bdc25a771",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-24)\n\n1. **Files that already have doubled blank lines**: They clean up on their next Visual edit. Untouched files keep their bytes, and lint keeps flagging them until they are edited in Visual or fixed with the quick fix. Nothing is cleaned on open or save.\n\n**Current state**: Any Visual edit in a document containing a table doubles the blank lines around it, even when only a paragraph is edited.\n\n- **Cause**: `renderTableToMarkdown` in `node_modules/@tiptap/extension-table/src/table/utilities/markdown.ts` (v3.35.0) starts its output with `\\n` (line 190) and ends every row with `\\n`. The document serializer then joins blocks with `\\n\\n`. `src/markdown.js:1288` registers the stock `Table` with no override.\n- **Why only after an edit**: `visualBody()` (`src/visual-editor.js:705-722`) returns the original source until something changes, then serializes the whole document. Hybrid only rewrites the active block and is not affected.\n- **Repro** (Visual, type `x` in the first body cell):\n  - In: `\"Before\\n\\n| A   | B   |\\n| --- | --- |\\n| 1   | 2   |\\n\\nAfter\\n\"`\n  - Out: `\"Before\\n\\n\\n| A   | B   |\\n| --- | --- |\\n| 1x  | 2   |\\n\\n\\nAfter\\n\"`\n- **Same cause**: A document starting with a table gains a leading blank line. The gap between two adjacent tables grows over repeated round trips and ends up holding a literal `&nbsp;`. Tables in blockquotes are affected too.\n- **Candidate fix, tried in memory only**: `Table.extend({ renderMarkdown })` in `src/markdown.js`, trimming the leading and trailing newlines of the parent's output. All 9 clean table samples then round-tripped unchanged.\n\n**Test notes**:\n\n- `tests/markdown.test.js:941` expects the bare serializer to end a table with `\\n` and needs updating. `visualBody()` restores the file's final newline itself.\n- The MDBB-001 270 KB performance test failed once in the full unit run with the candidate, then passed 3 of 3 alone. Probably timing, but the failing assertion was not captured: recheck it after the fix.\n- UI tests and lint have not been run with the candidate.\n\n**Assumed, not discussed**:\n\n- The fix covers every table position (start or end of the document, adjacent, in quotes) and any Visual edit.\n- Blank paragraphs added on purpose in Visual stay and can still trigger MD012. Gaps between adjacent tables that already grew to 3 or more blank lines, or hold `&nbsp;`, count as such and are not repaired.\n- A file ending in a table keeps whatever final newline it had.\n- Lint rules, Hybrid and Source are unchanged.\n- Add round-trip tests for each table position and a Visual cell-edit UI test.\n\n**Effort (`xs`)**: One small serializer override, one updated assertion and a few tests.",
+      "created_at": "2026-12-24T19:53:55Z",
+      "updated_at": "2026-12-24T19:53:55Z"
+    }
+  ],
+  "effort": "xs",
+  "template": "bug",
+  "created_at": "2026-12-24T19:46:43Z",
+  "updated_at": "2026-12-24T19:53:55Z",
+  "closed_at": null
+}
