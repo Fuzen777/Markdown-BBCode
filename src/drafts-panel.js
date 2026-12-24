@@ -27,7 +27,7 @@ export class DraftsPanel {
       event.preventDefault();
       event.stopPropagation();
       this.close();
-      this.anchor.focus();
+      this.callbacks.placeUnder().focus();
     };
     this.onResize = () => this.position();
   }
@@ -114,7 +114,7 @@ export class DraftsPanel {
   }
 
   position() {
-    const bounds = this.anchor.getBoundingClientRect();
+    const bounds = this.callbacks.placeUnder().getBoundingClientRect();
     const top = bounds.bottom + 4;
     this.element.style.top = `${Math.round(top)}px`;
     this.element.style.maxHeight = `${Math.max(120, Math.round(window.innerHeight - top - 8))}px`;

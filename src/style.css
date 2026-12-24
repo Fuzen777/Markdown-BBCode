@@ -155,14 +155,26 @@ button:disabled { opacity: .5; cursor: default; }
 [hidden] { display: none !important; }
 
 /* ==> Section 2 - Document Navigation <== */
-header { display: flex; align-items: stretch; background: var(--surface); border-bottom: 1px solid var(--border); user-select: none; }
-.header-content { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 14px 4px 14px 20px; }
+/* Clipped, so a header that is not refitted yet after a resize never makes the page scroll sideways. */
+header { display: flex; align-items: stretch; overflow-x: clip; background: var(--surface); border-bottom: 1px solid var(--border); user-select: none; }
+.header-content { flex: 1; min-width: 0; display: flex; gap: 12px; align-items: center; padding: 14px 4px 14px 20px; }
+.header-content > * { flex-shrink: 0; }
 .brand { display: flex; gap: 10px; align-items: center; }
 .brand-mark { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; color: var(--signature-text); }
 .brand-mark svg { width: 28px; height: 28px; display: block; }
 .brand strong { font-size: 15px; color: var(--text); }
 .brand small { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
-header nav { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; }
+.brand strong, .brand small { white-space: nowrap; }
+header nav { display: flex; gap: 6px; flex: 1 0 auto; }
+/* title-bar.js adds these one by one, in this order, until the header fits on one row. */
+.header-content.hide-subtitle .brand small { display: none; }
+.header-content.tight { gap: 10px; padding-left: 14px; }
+.header-content.tight nav { gap: 4px; }
+.header-content.update-as-icon .update-pill { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 6px; }
+.header-content.update-as-icon #update-label, .header-content:not(.update-as-icon) .update-pill .material-icon { display: none; }
+.header-content.hide-name .brand > div { display: none; }
+.header-content .in-more-menu { display: none; }
+.header-content.tightest { gap: 6px; }
 button.primary, .primary { background: var(--signature-fill); color: var(--signature-on-fill); border-color: transparent; font-weight: 600; }
 button.primary:hover, .primary:hover { background: var(--signature-fill); color: var(--signature-on-fill); border-color: transparent; filter: brightness(1.12); }
 #tabs { display: flex; gap: 4px; padding: 10px 14px 0; overflow-x: auto; min-height: 48px; }
@@ -293,7 +305,7 @@ dialog p { line-height: 1.6; white-space: pre-wrap; max-height: 50vh; overflow: 
 #dialog-input { width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--control); color: var(--text); }
 #dialog-input:focus { border-color: var(--accent); outline: none; }
 #dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 20px; }
-@media (max-width: 900px) { .header-content { gap: 10px; padding: 10px 6px 10px 10px; } .brand small { display: none; } .brand strong { font-size: 13px; } header nav { gap: 3px; } button { padding: 7px 9px; } }
+@media (max-width: 900px) { button { padding: 7px 9px; } }
 
 /* ==> Section 4 - Active Formatting Controls <== */
 #format-toolbar button[aria-pressed=true] { background: var(--active-fill); border-color: var(--accent); color: var(--text); }
@@ -740,7 +752,7 @@ button.icon-button { display: inline-flex; align-items: center; justify-content:
 #format-toolbar button.icon-button { width: 32px; height: 32px; padding: 5px; }
 #apply-color { position: relative; }
 #last-color-swatch { position: absolute; bottom: 2px; left: 6px; width: 18px; height: 3px; margin: 0; border: 0; border-radius: 2px; }
-#button-tooltip { position: fixed; z-index: 100; max-width: calc(100vw - 16px); padding: 6px 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); box-shadow: var(--shadow-float); font-size: 12px; white-space: pre-line; pointer-events: none; }
+#button-tooltip { position: fixed; z-index: 100; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 14; overflow: hidden; max-width: min(28rem, calc(100vw - 16px)); overflow-wrap: anywhere; padding: 6px 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); box-shadow: var(--shadow-float); font-size: 12px; white-space: pre-line; pointer-events: none; }
 .block-type-item { display: flex; align-items: center; gap: 9px; white-space: nowrap; }
 .block-type-item .material-icon { width: 20px; height: 20px; }
 #editor-panes { flex: 1; min-height: 0; display: flex; min-width: 0; }

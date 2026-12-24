@@ -79,7 +79,7 @@ let commandPalette = null;
 let stylePresetsModule = null;
 // Applied natively before the window shows (appearance.json); only read once Settings opens.
 let themePreference = null;
-let themeButton = null;
+let titleBar = null;
 let projectConfigFinder = null;
 let projectLintState = null;
 let activeBaseLintConfig = presetConfigSync('app');
@@ -500,17 +500,22 @@ function renderUpdater() {
     const hasUpdate = Boolean(availableUpdate?.available);
     updateButton.hidden = !hasUpdate;
     updateButton.disabled = installingUpdate;
-    updateButton.textContent = installingUpdate
+    const label = installingUpdate
       ? 'Updating…'
       : hasUpdate
         ? `Update v${availableUpdate.latestVersion}`
         : 'Update Available';
-    updateButton.title = availableUpdate?.notes || (
+    const details = availableUpdate?.notes || (
       availableUpdate?.isPortable
         ? 'Download And Install Portable Update'
         : 'Download And Install App Update'
     );
+    elements['update-label'].textContent = label;
+    updateButton.setAttribute('aria-label', label);
+    updateButton.dataset.tooltip = `${label}\n${details}`;
   }
+  // `render` ends here too, so this also covers the Drafts and Recovered BBCode buttons it shows or hides.
+  titleBar?.fit();
 }
 
 function activeBBCodeTarget() {
@@ -1600,7 +1605,7 @@ async function changeTheme(theme) {
   try {
     themePreference = await switchTheme(theme, backend.setThemePreference);
   } finally {
-    themeButton?.setTheme(themePreference ?? 'auto');
+    titleBar?.setTheme(themePreference ?? 'auto');
   }
   settingsDialog?.sync();
 }
@@ -3168,6 +3173,7 @@ async function initialize() {
     if (!draftsPanel) {
       const { DraftsPanel } = await import('./drafts-panel.js');
       draftsPanel = new DraftsPanel(elements.drafts, {
+        placeUnder: () => titleBar.visibleButton(elements.drafts),
         list: () => hiddenDrafts(store.documents),
         onOpen: documentId => runAction(() => openDraft(documentId)),
         onDelete: ids => runAction(() => deleteDrafts(ids)),
@@ -3177,10 +3183,10 @@ async function initialize() {
   });
   if (elements['app-version']) elements['app-version'].onclick = () => runAction(() => checkForUpdates(false));
   if (elements['update-app']) elements['update-app'].onclick = () => runAction(() => applyAppUpdate());
-  themeButton = installTitleBar(elements['title-bar'], { onThemeChange: theme => void runAction(() => changeTheme(theme)) });
+  titleBar = installTitleBar(elements['title-bar'], { onThemeChange: theme => void runAction(() => changeTheme(theme)) });
   void backend.getThemePreference().then(theme => {
     themePreference ??= theme;
-    themeButton.setTheme(themePreference);
+    titleBar.setTheme(themePreference);
   }).catch(() => {});
   await listen('request-close', () => runAction(closeWindow));
   await listen('file-drag', event => { elements['editor-host'].classList.toggle('file-drop-active', Boolean(event.payload)); });

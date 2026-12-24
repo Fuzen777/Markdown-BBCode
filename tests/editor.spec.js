@@ -1221,6 +1221,90 @@ test('title bar maximizes, minimizes and closes through the close guard, and its
   await expect.poll(() => page.evaluate(() => window.testDesktop.closed)).toBe(true);
 });
 
+test('title bar stays one row at every width, moving buttons into the More menu as space runs out', async ({ page }) => {
+  const titleBar = page.locator('#title-bar');
+  const updateButton = page.locator('#update-app');
+  const moreButton = page.getByRole('button', { name: 'More', exact: true });
+  const menuItems = page.getByRole('menu').getByRole('menuitem');
+  // Every visible button shares one line and stops before the window buttons.
+  const expectOneRow = async () => {
+    const { height, centers, rightmost, room } = await titleBar.evaluate(async bar => {
+      // A resize reaches the page with its next frame.
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const content = bar.querySelector('.header-content');
+      const boxes = [...content.querySelectorAll('button')].map(button => button.getBoundingClientRect()).filter(box => box.width);
+      return {
+        height: bar.getBoundingClientRect().height,
+        centers: new Set(boxes.map(box => Math.round((box.top + box.bottom) / 2))).size,
+        rightmost: Math.max(...boxes.map(box => box.right)),
+        room: content.getBoundingClientRect().right,
+      };
+    });
+    expect(height).toBeLessThan(67);
+    expect(centers).toBe(1);
+    expect(rightmost).toBeLessThanOrEqual(room);
+  };
+  const expectOneRowAtEveryWidth = async () => {
+    for (let width = 1400; width >= 720; width -= 40) {
+      await page.setViewportSize({ width, height: 600 });
+      await expectOneRow();
+    }
+  };
+
+  // With room to spare, everything shows in full.
+  await page.setViewportSize({ width: 1120, height: 600 });
+  await expect(page.locator('.brand small')).toBeVisible();
+  await expect(moreButton).toBeHidden();
+  await expectOneRowAtEveryWidth();
+
+  // At the narrowest width, the app name is gone and the buttons used least are in the menu, where they still work.
+  await expect(page.locator('.brand strong')).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Export BBCode…', exact: true })).toBeHidden();
+  await moreButton.click();
+  await expect(menuItems).toHaveText(['Save As', 'Import BBCode', 'Export BBCode…', 'Keyboard Shortcuts']);
+  await page.getByRole('menuitem', { name: 'Keyboard Shortcuts' }).click();
+  await expect(page.locator('#shortcuts-dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await moreButton.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('menuitem', { name: 'Save As' })).toBeFocused();
+  await page.keyboard.press('Escape');
+
+  // Drafts and Update join without a second row; Update shrinks to an icon that names itself.
+  await page.keyboard.press('Control+n');
+  await page.getByRole('textbox', { name: 'Visual Markdown Editor' }).fill('Kept draft');
+  await page.getByRole('tab', { selected: true }).click({ button: 'middle' });
+  await page.evaluate(() => {
+    window.testDesktop.updateCheckResult = { available: true, currentVersion: '0.2.12', latestVersion: '0.3.0', notes: '', isPortable: true };
+  });
+  await page.locator('#app-version').click();
+  await expect(updateButton).toBeVisible();
+  await expectOneRow();
+  await expect(page.locator('#update-label')).toBeHidden();
+  await updateButton.hover();
+  await expect(page.locator('#button-tooltip')).toHaveText('Update v0.3.0\nDownload And Install Portable Update');
+
+  // The drafts list opens under More, which stands in for its button.
+  await moreButton.click();
+  await expect(menuItems).toHaveText(['Save As', 'Import BBCode', 'Drafts (1)', 'Export BBCode…', 'Keyboard Shortcuts']);
+  await page.getByRole('menuitem', { name: 'Drafts (1)' }).click();
+  const draftsPanel = page.getByRole('dialog', { name: 'Drafts' });
+  await expect(draftsPanel).toBeVisible();
+  const [panelBox, moreBox] = [await draftsPanel.boundingBox(), await moreButton.boundingBox()];
+  expect(panelBox.y).toBeCloseTo(moreBox.y + moreBox.height + 4, 0);
+  expect(panelBox.x).toBeGreaterThan(moreBox.x - panelBox.width);
+  await page.keyboard.press('Escape');
+  await expect(moreButton).toBeFocused();
+
+  // Widening gives everything back.
+  await expectOneRowAtEveryWidth();
+  await page.setViewportSize({ width: 1400, height: 600 });
+  await expect(moreButton).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Drafts (1)' })).toBeVisible();
+  await expect(page.locator('#update-label')).toBeVisible();
+  await expect(page.locator('.brand small')).toBeVisible();
+});
+
 test('Linting settings toggle rules, set Error severity, clamp timing, open docs and persist across reload', async ({ page }) => {
   await setSource(page, '# Title\n\n#Bad heading\n\nText with <span style="color: #ff0000">red</span>.\n\n* one\n- two\n');
   await page.getByRole('button', { name: 'Dock', exact: true }).click();

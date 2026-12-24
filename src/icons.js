@@ -6,6 +6,7 @@ export function setButtonIcon(button, name, label, tooltip = label) {
   const symbol = createIcon(name);
   button.replaceChildren(symbol);
   button.classList.add('icon-button');
+  button.dataset.icon = name;
   button.setAttribute('aria-label', accessibleLabel);
   // The custom tooltip replaces the native one, so the text lives in data-tooltip rather than title.
   button.dataset.tooltip = tooltip || accessibleLabel;
@@ -42,7 +43,7 @@ export function initializeIcons() {
   const actions = {
     new: 'add', open: 'folder_open', import: 'file_open', save: 'save', 'save-as': 'save_as',
     export: 'file_export', copy: 'content_copy', 'choose-color': 'arrow_drop_down',
-    'files-toggle': 'dock_to_left', 'shortcuts-help': 'help', 'settings-open': 'settings',
+    'files-toggle': 'dock_to_left', 'shortcuts-help': 'help', 'more-actions': 'more_horiz', 'settings-open': 'settings',
     'target-nexus': 'NexusMods', 'target-steam': 'Steam',
     'find-toggle': 'search', 'preview-bbcode': 'preview', 'preview-close': 'close',
     'find-prev': 'arrow_upward', 'find-next': 'arrow_downward', 'find-close': 'close',
@@ -53,6 +54,7 @@ export function initializeIcons() {
     setButtonIcon(button, name, undefined, button.title || button.textContent.trim());
   }
   for (const button of document.querySelectorAll('[data-format]')) setButtonIcon(button, formats[button.dataset.format], undefined, button.title || button.textContent.trim());
+  document.getElementById('update-app').prepend(createIcon('download'));
   const color = document.getElementById('apply-color');
   const swatch = document.getElementById('last-color-swatch');
   setButtonIcon(color, 'format_color_text', 'Apply Last Color');
