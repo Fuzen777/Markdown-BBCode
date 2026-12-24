@@ -699,6 +699,28 @@ test('contextual table bar edits rows and columns and deletes tables', async ({ 
   await expect(page.locator('#table-toolbar')).toBeHidden();
 });
 
+test('editing in Visual keeps single blank lines around tables', async ({ page }) => {
+  const table = '| A   | B   |\n| --- | --- |\n| 1   | 2   |';
+  const source = `Before\n\n${table}\n\n${table}\n\nAfter\n`;
+  const field = page.locator('#markdown-source');
+  await setSource(page, source);
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await page.locator('.tiptap td').first().click();
+  await page.keyboard.press('End');
+  await page.keyboard.type('x');
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(field).toHaveValue(source.replace('| 1   |', '| 1x  |'));
+
+  // An edit outside the table re-serializes the document too, and shrinks gaps doubled by earlier versions.
+  await setSource(page, `Before\n\n\n${table}\n\n\nAfter\n`);
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await page.locator('.tiptap p', { hasText: 'After' }).click();
+  await page.keyboard.press('End');
+  await page.keyboard.type('x');
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(field).toHaveValue(`Before\n\n${table}\n\nAfterx\n`);
+});
+
 test('Ctrl+Enter inserts a table row below the current one, ahead of toggling a surrounding callout', async ({ page }) => {
   const rows = page.locator('.tiptap tr');
   await setSource(page, '| A | B |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |');

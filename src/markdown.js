@@ -1282,10 +1282,16 @@ const UniversalBlockInputRules = Extension.create({
   },
 });
 
+// Tiptap's table serializer wraps its output in newlines of its own. Blocks are already joined with a blank line,
+// so they doubled the blank lines around every table (MD012).
+const EditorTable = Table.extend({
+  renderMarkdown(node, helpers) { return this.parent(node, helpers).replace(/^\n+|\n+$/g, ''); },
+});
+
 export const editorExtensions = [
   EditorStarterKit.configure({ trailingNode: false, link: { openOnClick: false, autolink: false } }),
   Image.configure({ inline: true, allowBase64: false, HTMLAttributes: { referrerpolicy: 'no-referrer' } }), RawInlineHtml, HtmlComment, HtmlBlock, WikiLink, InlineSpoiler, SpoilerBlock, CenterBlock, RightBlock, TextColor, FontFamily, Callout, ToggleSummary, ToggleBlock,
-  TaskList, TaskItem.configure({ nested: true }), Table, TableRow, TableCell, TableHeader, SearchHighlight, Ligatures, CodeHighlight, BlockHighlight, ActivePlaceholder, SmartUrlPaste, MarkdownPaste, ListIndentShortcuts, VisualListItems, UniversalBlockInputRules,
+  TaskList, TaskItem.configure({ nested: true }), EditorTable, TableRow, TableCell, TableHeader, SearchHighlight, Ligatures, CodeHighlight, BlockHighlight, ActivePlaceholder, SmartUrlPaste, MarkdownPaste, ListIndentShortcuts, VisualListItems, UniversalBlockInputRules,
 ];
 // The upstream serializer does not know that literal pipes delimit our custom spoiler marks.
 // Inline HTML tags become RawInlineHtml text instead of going through Tiptap's HTML parsing,

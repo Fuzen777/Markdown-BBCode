@@ -937,8 +937,30 @@ test('tight headings preserve single-newline spacing in centered blocks, blockqu
   const quoteSpaced = '> # Quote Heading\n>\n> Spaced line';
   assert.equal(serializeMarkdown(parseMarkdown(quoteSpaced)), quoteSpaced);
 
-  const tableTight = '# Table Heading\n| A   | B   |\n| --- | --- |\n| 1   | 2   |\n';
+  const tableTight = '# Table Heading\n| A   | B   |\n| --- | --- |\n| 1   | 2   |';
   assert.equal(serializeMarkdown(parseMarkdown(tableTight)), tableTight);
+});
+
+test('tables keep single blank lines around them in every position (MDBB-050)', () => {
+  const table = '| A   | B   |\n| --- | --- |\n| 1   | 2   |';
+  const positions = {
+    alone: table,
+    start: `${table}\n\nAfter`,
+    middle: `Before\n\n${table}\n\nAfter`,
+    end: `Before\n\n${table}`,
+    adjacent: `${table}\n\n${table}`,
+    headings: `## One\n\n${table}\n\n## Two`,
+    divider: `${table}\n\n---\n\nAfter`,
+    htmlComment: `<!-- note -->\n\n${table}\n\nAfter`,
+    quote: `Before\n\n${table}\n\nAfter`.replace(/^/gm, '> ').replace(/^> $/gm, '>'),
+  };
+  for (const [position, source] of Object.entries(positions)) {
+    const once = serializeMarkdown(parseMarkdown(source));
+    assert.equal(once, source, position);
+    assert.equal(serializeMarkdown(parseMarkdown(once)), source, `${position}, second pass`);
+  }
+  // Gaps doubled by earlier versions shrink back to one blank line.
+  assert.equal(serializeMarkdown(parseMarkdown(`Before\n\n\n${table}\n\n\nAfter`)), positions.middle);
 });
 
 test('Link and WikiLink marks emit data-local-link attributes for local files/folders and omit them for external URLs', () => {

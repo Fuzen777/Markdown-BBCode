@@ -25,6 +25,8 @@ With linting enabled, the active block or list item defers MD009 trailing-space 
 
 **Checkbox and disclosure shortcut.** Ctrl+Enter toggles the current checkbox in every mode. On a collapsible callout it changes the view in Visual and Hybrid, or the saved `+`/`-` marker in Source. A checkbox inside a callout takes precedence.
 
+**Blank lines around tables.** Editing in Visual keeps one blank line above and below a table. Lines doubled by earlier versions shrink back on the next Visual edit; files you do not edit stay as they are.
+
 **Table row shortcut.** In Visual, Ctrl+Enter in a table cell inserts a row below the current one and moves the caret into it, keeping the column. Inside a table it takes precedence over toggling a surrounding callout or collapsible block.
 
 **Block clipboard.** In Visual and Hybrid, Ctrl+C and Ctrl+X copy the selected blocks as Markdown. Ctrl+V replaces them once at the first selection, preserving gaps and nested children. Cut and paste support Undo.
