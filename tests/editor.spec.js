@@ -751,6 +751,50 @@ test('Ctrl+Enter inserts a table row below the current one, ahead of toggling a 
   await expect(page.getByLabel('Toggle Callout')).toHaveAttribute('aria-expanded', 'true');
 });
 
+test('column menu sorts table rows in natural order as one undo step', async ({ page }) => {
+  const rows = page.locator('.tiptap tr');
+  const sortBy = async (column, label) => {
+    const cell = await rows.first().locator('th, td').nth(column).boundingBox();
+    await page.mouse.move(cell.x + 20, cell.y + cell.height / 2);
+    await page.getByRole('button', { name: 'Drag Or Open Column Actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: label, exact: true }).click();
+  };
+  const source = '| Key | Value |\n| --- | --- |\n| item 10 | a |\n|  | b |\n| **Item 2** | c |\n| élan | d |\n| Echo | e |\n| item 2 | f |\n| Zed | g |';
+  await setSource(page, source);
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  const original = ['KeyValue', 'item 10a', 'b', 'Item 2c', 'éland', 'Echoe', 'item 2f', 'Zedg'];
+  await expect(rows).toHaveText(original);
+
+  await page.locator('.tiptap td').first().click();
+  await page.keyboard.press('End');
+  await sortBy(0, 'Sort Ascending');
+  await expect(rows).toHaveText(['KeyValue', 'Echoe', 'éland', 'Item 2c', 'item 2f', 'item 10a', 'Zedg', 'b']);
+  await expect(rows.nth(3).locator('strong')).toHaveText('Item 2');
+  await page.keyboard.press('Control+z');
+  await expect(rows).toHaveText(original);
+
+  await sortBy(0, 'Sort Descending');
+  await expect(rows).toHaveText(['KeyValue', 'Zedg', 'item 10a', 'Item 2c', 'item 2f', 'éland', 'Echoe', 'b']);
+  await page.keyboard.type('!');
+  await expect(rows.nth(2)).toHaveText('item 10!a');
+
+  await sortBy(1, 'Sort Ascending');
+  await expect(rows).toHaveText(['KeyValue', 'item 10!a', 'b', 'Item 2c', 'éland', 'Echoe', 'item 2f', 'Zedg']);
+
+  // Sorting an already sorted table changes nothing, so Undo goes back past it to the previous sort.
+  await sortBy(1, 'Sort Ascending');
+  await page.keyboard.press('Control+z');
+  await expect(rows.nth(1)).toHaveText('Zedg');
+
+  await page.locator('.tiptap td').first().click();
+  await page.getByRole('button', { name: 'Header Row', exact: true }).click();
+  await expect(page.locator('.tiptap th')).toHaveCount(0);
+  await sortBy(1, 'Sort Descending');
+  await expect(rows).toHaveText(['KeyValue', 'Zedg', 'item 2f', 'Echoe', 'éland', 'Item 2c', 'b', 'item 10!a']);
+  await sortBy(1, 'Sort Ascending');
+  await expect(rows.last()).toHaveText('KeyValue');
+});
+
 test('inline callout controls change type and folding and preserve custom types', async ({ page }) => {
   await setSource(page, '> [!warning]- Careful\n> Watch out\n\n> [!custom-box] Custom\n> Keep identifier');
   await page.getByRole('button', { name: 'Visual', exact: true }).click();

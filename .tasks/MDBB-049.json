@@ -5,7 +5,7 @@
   "title": "Sort Table Rows by Column in Visual Mode",
   "description": "## Goal\n\nI.e. in a key/value type table, sort keys alphabetically (other colums follow). Undo allowed.\n\nIf sorting numbers, use natural sorting. 1~9, 10… etc.\n\n## Behavior\n\n## Out of Scope\n",
   "type": "feature",
-  "status": "pending",
+  "status": "done",
   "priority": 5,
   "labels": [
     "agent-ready",
@@ -22,11 +22,20 @@
       "body": "## Design Decisions (2026-12-24)\n\n1. **Entry point**: Add `Sort Ascending` and `Sort Descending` to the existing column menu, opened by clicking a column's drag handle or right-clicking a column edge. They sort by the column the menu was opened on. No table toolbar buttons and no Command Palette entries.\n2. **Modes**: Visual only, like the other row and column actions. Hybrid and Source get nothing.\n3. **Ordering**: Always natural sorting (1, 2, 10; \"Item 2\" before \"Item 10\"), with no numeric special case. Misordered negatives and decimals are accepted here and handled in a separate follow-up task, blocked by this one.\n\n**Defaults shown to Fuzen and accepted**:\n\n- One-time action; the table does not re-sort while typing.\n- The header row stays on top. A table without a header row sorts every row.\n- Whole rows move together, and one `Ctrl+Z` undoes the sort.\n- Empty cells go last in both directions; equal values keep their current order (stable, also when descending).\n- Case and accents are ignored; formatted cells sort by their visible text.\n\n**Current state**: `TableEdgeControls` in `src/table-controls.js` builds the column menu in `openMenu` (items run through `runCellCommand`; `edge.colIndex` and `edge.cell` identify the column). `reorderTableRow` is the pattern to follow: `findTableNode`, rebuild the table node, then dispatch one `closeHistory(tr)` transaction. It detects a header row by the first cell being `tableHeader`. No natural-sort helper was found in `src`; `Intl.Collator` with `numeric: true` and `sensitivity: 'base'` fits.\n\n**Assumed, not discussed**: The system locale drives alphabetical order. An already sorted table dispatches nothing, so it adds no undo step and does not mark the document edited. The new items need menu icons from the local Material Symbols set. Update FEATURES.md and DESIGN.md, and cover sorting, header, empty cells and undo in tests.\n\n**Effort (`s`)**: Two menu items and one row-rebuilding method beside an existing equivalent, plus tests and docs.",
       "created_at": "2026-12-24T19:49:28Z",
       "updated_at": "2026-12-24T19:49:28Z"
+    },
+    {
+      "id": "576bd435-22ff-4998-a292-1a075ba7f471",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Built in v0.2.20 (b2eaf48) as designed: `sortTableRows` and `canSortTable` in `src/table-controls.js`, run from the column menu.\n\n- The caret stays in its row when rows move.\n- An image-only cell sorts by its alt text.\n- Not discussed: the two items are left out for tables with merged cells (possible after pasting), since their rows can't move independently.\n\nChecks: UI specs 210 of 211 passed; the link dialog test timed out while a build and Rust tests ran beside it, then passed 3 of 3 reruns. `npm test` 293 of 294: the 270 KB `segmentMarkdown` time budget was missed (2.8 s alone, limit 2.5 s), in code this change doesn't touch and already noted for MDBB-048. Rust tests, lint and build pass. The merged-cell case has no automated test.",
+      "created_at": "2026-12-24T19:59:47Z",
+      "updated_at": "2026-12-24T19:59:47Z"
     }
   ],
   "effort": "s",
   "template": "feature",
+  "changelog_entry": "**Sort Table** - In Visual, a column's menu can sort the table's rows by that column, ascending or descending, with the header row kept on top.",
   "created_at": "2026-12-24T19:41:54Z",
-  "updated_at": "2026-12-24T19:49:28Z",
-  "closed_at": null
+  "updated_at": "2026-12-24T19:59:47Z",
+  "closed_at": "2026-12-24T19:59:47Z"
 }

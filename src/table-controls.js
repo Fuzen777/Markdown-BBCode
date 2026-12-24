@@ -1,9 +1,9 @@
-// ==> Section 1 - Table Grid Size Picker <==
 import { TextSelection } from '@tiptap/pm/state';
 import { closeHistory } from '@tiptap/pm/history';
 import { TableMap, addRowAfter, selectedRect } from '@tiptap/pm/tables';
 import { setMenuItemLabel, setButtonIcon } from './icons.js';
 
+// ==> Section 1 - Row Insertion <==
 // Inserts a row below the caret's row (or below the selected cells) and puts the caret in the same column of the new row. The selection must be in a table.
 export function insertRowBelow({ state, view }) {
   const { bottom, left, tableStart } = selectedRect(state);
@@ -15,6 +15,50 @@ export function insertRowBelow({ state, view }) {
   });
 }
 
+// ==> Section 2 - Column Sorting <==
+const naturalOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
+// The text a cell shows; an image counts as its alt text.
+function cellText(cell) {
+  return cell.textBetween(0, cell.content.size, ' ', leaf => (leaf.type.name === 'image' ? leaf.attrs.alt || '' : ' ')).trim();
+}
+
+// Merged cells (possible in pasted tables) span rows or columns, so their rows can't move on their own.
+export function canSortTable(tableNode) {
+  const { width } = TableMap.get(tableNode);
+  let regular = true;
+  tableNode.forEach(row => { if (row.childCount !== width) regular = false; });
+  return regular;
+}
+
+// Sorts whole rows by one column in natural order, keeping a header row on top. Empty cells go last in both directions, equal ones keep their order, and the caret stays in its row. Returns null when the order doesn't change.
+export function sortTableRows(state, tablePos, colIndex, descending = false) {
+  const tableNode = state.doc.nodeAt(tablePos);
+  if (tableNode?.type.name !== 'table' || !canSortTable(tableNode)) return null;
+  const rows = [];
+  tableNode.forEach((node, offset) => rows.push({ node, start: tablePos + 1 + offset, text: cellText(node.child(colIndex)) }));
+  const body = tableNode.firstChild.firstChild.type.name === 'tableHeader' ? rows.slice(1) : rows;
+  const sorted = [...body].sort((left, right) => {
+    if (!left.text || !right.text) return Number(!left.text) - Number(!right.text);
+    return naturalOrder.compare(left.text, right.text) * (descending ? -1 : 1);
+  });
+  if (sorted.every((row, index) => row === body[index])) return null;
+
+  const from = body[0].start;
+  const tr = state.tr.replaceWith(from, tablePos + tableNode.nodeSize - 1, sorted.map(row => row.node));
+  const { anchor, head } = state.selection;
+  const caretRow = body.find(row => head > row.start && head < row.start + row.node.nodeSize);
+  if (caretRow) {
+    const shift = sorted.slice(0, sorted.indexOf(caretRow)).reduce((size, row) => size + row.node.nodeSize, from) - caretRow.start;
+    const sameRow = anchor > caretRow.start && anchor < caretRow.start + caretRow.node.nodeSize;
+    tr.setSelection(state.selection instanceof TextSelection && sameRow
+      ? TextSelection.create(tr.doc, anchor + shift, head + shift)
+      : TextSelection.near(tr.doc.resolve(head + shift)));
+  }
+  return closeHistory(tr);
+}
+
+// ==> Section 3 - Table Grid Size Picker <==
 export class TableGridPicker {
   constructor(anchor, onInsert) {
     this.anchor = anchor;
@@ -137,7 +181,7 @@ export class TableGridPicker {
   }
 }
 
-// ==> Section 2 - Interactive Table Edges And Hover Rails <==
+// ==> Section 4 - Interactive Table Edges And Hover Rails <==
 function cellAtHorizontal(row, clientX) {
   const cells = [...row.cells];
   for (const cell of cells) {
@@ -559,6 +603,13 @@ export class TableEdgeControls {
     this.editor.view.dispatch(closeHistory(tr));
   }
 
+  sortByColumn(tableElement, colIndex, descending) {
+    const found = this.findTableNode(tableElement);
+    const tr = found && sortTableRows(this.editor.state, found.pos, colIndex, descending);
+    if (tr) this.editor.view.dispatch(tr);
+    this.editor.view.focus();
+  }
+
   contextMenu(event) {
     if (!this.editor.isEditable || this.editor.isDestroyed) return;
     const table = event.target.closest?.('table') || this.findHoveredTable(event.clientX, event.clientY);
@@ -572,6 +623,8 @@ export class TableEdgeControls {
 
   openMenu(edge, clientX, clientY) {
     this.menu.replaceChildren();
+    const table = edge.cell.closest('table');
+    const tableNode = this.findTableNode(table)?.node;
     const items = edge.orientation === 'row'
       ? [
           ['Insert Row Above', 'add', 'addRowBefore'],
@@ -580,6 +633,10 @@ export class TableEdgeControls {
           ...(edge.rowIndex === 0 ? [['Toggle Header Row', 'table', 'toggleHeaderRow']] : []),
         ]
       : [
+          ...(tableNode && canSortTable(tableNode) ? [
+            ['Sort Ascending', 'up', () => this.sortByColumn(table, edge.colIndex, false)],
+            ['Sort Descending', 'down', () => this.sortByColumn(table, edge.colIndex, true)],
+          ] : []),
           ['Insert Column Left', 'add', 'addColumnBefore'],
           ['Insert Column Right', 'add', 'addColumnAfter'],
           ['Delete Column', 'delete', 'deleteColumn'],
@@ -590,7 +647,7 @@ export class TableEdgeControls {
       button.className = 'block-menu-item';
       setMenuItemLabel(button, iconKey === 'add' ? 'add' : iconKey, label);
       button.setAttribute('role', 'menuitem');
-      button.onclick = () => { this.closeMenu(); this.runCellCommand(edge.cell, command); };
+      button.onclick = () => { this.closeMenu(); if (typeof command === 'function') command(); else this.runCellCommand(edge.cell, command); };
       this.menu.append(button);
     }
     this.menu.hidden = false;
