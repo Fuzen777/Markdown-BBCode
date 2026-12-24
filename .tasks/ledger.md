@@ -6,6 +6,7 @@
 
 ### Features
 
+- **MDBB-049** - **Sort Table** - In Visual, a column's menu can sort the table's rows by that column, ascending or descending, with the header row kept on top.
 - **MDBB-042** - **Auto-Sync Output Files** - Keep linked output files automatically updated on save in Exported BBCode, Plain Text, or Markdown format via the Properties panel or the opt-in Settings toggle for .mdbbcode files.
 - **MDBB-044** - **Line Numbers** - Added an optional Line Numbers toggle in the document bar, Settings, and Command Palette (F1) with 1-based source line numbers across Source, Hybrid, and Visual modes.
 - **MDBB-033** - Added Folder Browser Delete (right-click and Delete key) moving items to the Windows Recycle Bin.
