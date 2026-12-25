@@ -795,6 +795,75 @@ test('column menu sorts table rows in natural order as one undo step', async ({ 
   await expect(rows.last()).toHaveText('KeyValue');
 });
 
+test('column menu sorts negatives, decimals, currency, units by value and keeps version columns natural', async ({ page }) => {
+  const rows = page.locator('.tiptap tr');
+  const sortBy = async (column, label) => {
+    const cell = await rows.first().locator('th, td').nth(column).boundingBox();
+    await page.mouse.move(cell.x + 20, cell.y + cell.height / 2);
+    await page.getByRole('button', { name: 'Drag Or Open Column Actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: label, exact: true }).click();
+  };
+
+  const source = [
+    '| Value | Version |',
+    '| --- | --- |',
+    '| 10 | 1.10 |',
+    '|  | 1.2.0 |',
+    '| -5 | 1.9 |',
+    '| 0.5 | 1.2 |',
+    '| -10 | 2 |',
+    '| 0,25 | 1 |',
+    '| $1,200 |  |',
+    '| 2 kg | 1.1 |',
+  ].join('\n');
+
+  await setSource(page, source);
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  const original = await rows.allTextContents();
+
+  await sortBy(0, 'Sort Ascending');
+  await expect(rows).toHaveText([
+    'ValueVersion',
+    '-102',
+    '-51.9',
+    '0,251',
+    '0.51.2',
+    '2 kg1.1',
+    '101.10',
+    '$1,200',
+    '1.2.0',
+  ]);
+
+  await page.keyboard.press('Control+z');
+  await expect(rows).toHaveText(original);
+
+  await sortBy(0, 'Sort Descending');
+  await expect(rows).toHaveText([
+    'ValueVersion',
+    '$1,200',
+    '101.10',
+    '2 kg1.1',
+    '0.51.2',
+    '0,251',
+    '-51.9',
+    '-102',
+    '1.2.0',
+  ]);
+
+  await sortBy(1, 'Sort Ascending');
+  await expect(rows).toHaveText([
+    'ValueVersion',
+    '0,251',
+    '2 kg1.1',
+    '0.51.2',
+    '1.2.0',
+    '-51.9',
+    '101.10',
+    '-102',
+    '$1,200',
+  ]);
+});
+
 test('inline callout controls change type and folding and preserve custom types', async ({ page }) => {
   await setSource(page, '> [!warning]- Careful\n> Watch out\n\n> [!custom-box] Custom\n> Keep identifier');
   await page.getByRole('button', { name: 'Visual', exact: true }).click();

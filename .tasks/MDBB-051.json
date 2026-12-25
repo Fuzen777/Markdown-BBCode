@@ -5,9 +5,12 @@
   "title": "Table Sort: Order Negatives and Decimals by Value",
   "description": "## Current\n\n@MDBB-049 sorts table columns with natural sorting only, which can misorder negative numbers and decimals (e.g. -5 against -10, or 0.5 against 0.25).\n\n## Proposed\n\nSort negatives and decimals by their numeric value.\n\nStill to decide:\n\n- How to tell decimals from two-part versions: by value 1.10 comes before 1.9, while natural sorting puts version 1.9 before 1.10.\n- Whether a decimal comma (`1,5`) counts as a decimal.\n- Whether numbers with units, currency or thousands separators are included.\n",
   "type": "improvement",
-  "status": "pending",
+  "status": "done",
   "priority": 5,
-  "labels": [],
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
   "order": 3000.0,
   "parent": null,
   "blocked_by": [
@@ -16,9 +19,28 @@
   "related": [
     "MDBB-049"
   ],
-  "comments": [],
+  "comments": [
+    {
+      "id": "cdb71145-3203-49ef-9815-a94a2a876da2",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-25)\n\n1. **Decimals vs Two-Part Versions (Column-Aware)**: Bare `N.M` values sort as decimal numbers by numeric value (`0.25 < 0.5`, `1.10 < 1.9`), **unless** any non-empty cell in that column looks like a version (`v`-prefixed like `v1.2`/`v1.10` or 3+ dotted parts like `1.2.0`). In a version column, bare unsigned integers and dotted values (`1`, `1.9`, `1.10`, `2`) stay on natural version sorting (`1 < 1.2 < 1.2.0 < 1.9 < 1.10 < 2`).\n2. **Decimal Comma (`1,5`)**: Accept both dot (`.`) and decimal comma (`,`), treating a single comma as a decimal separator (`1,5`, `0,125`, `1,50`) unless it matches 3-digit thousands grouping (`/^[1-9]\\d{0,2},\\d{3}$/`, e.g. `1,000` → `1000`).\n3. **Currency, Percent, Thousands Separators & Simple Units**: Parse leading/trailing currency symbols (`$`, `€`, `£`, `¥`, `₹`, `₩`, `₽`), signs (`+`, `-`, Unicode `−`), thousands separators (`,`, space/NBSP/narrow-NBSP, `_`, and European `1.234,56`), and simple trailing unit suffixes (`%`, `‰`, `°`/`°C`/`°F`, `×`, `x`, short unit tokens like `kg`, `ms`, `km/h`, `HP`, `m/s²` with no digits or spaces). Compare by numeric value without unit conversion; break equal-value ties across different units/affixes by normalized affix text while keeping same-affix ties (e.g. `1` vs `1.0`) stable.\n\n**Current state**: `sortTableRows` in `src/table-controls.js:19-57` uses only `Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })`, misordering negatives (`-5` before `-10`) and decimals (`0.5` before `0.25`). UI test lives in `tests/editor.spec.js:754-796`. Blocker `MDBB-049` is `done`.\n\n**Assumed, not discussed**:\n- In mixed numeric + text columns, numeric cells sort together before text cells in ascending order (and exact reverse in descending) for strict sort transitivity; empty cells always stay last in both directions.\n- Unicode minus `−` (`U+2212`) and leading `+` work alongside ASCII `-`; non-finite overflow numbers, ISO dates (`2026-12-25`), ranges (`10-20`), dimensions (`1920x1080`), and multi-word prose (`Item 2`, `3 apples`) stay on natural `Intl.Collator` sorting.\n- Extract the comparator into a pure Node-safe helper (`src/table-sort.js`) with unit tests (`tests/table-sort.test.js`) plus Playwright UI coverage, and update `FEATURES.md` and `DESIGN.md`.\n\n**Effort (`s`)**: Focused pure comparator module, one-line integration in `src/table-controls.js`, comprehensive unit + Playwright tests, and doc updates.",
+      "created_at": "2026-12-25T09:15:54Z",
+      "updated_at": "2026-12-25T09:15:54Z"
+    },
+    {
+      "id": "9b2f3120-03a1-4ee9-b296-f9438324bf01",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Implementation Summary (2026-12-25)\n\n- **Changes**: Added pure Node-safe `src/table-sort.js` (`isVersionToken`, `columnHasVersionTokens`, `parseNumericCell`, `createColumnComparator`) and wired it into `sortTableRows` in `src/table-controls.js`. Orders negative integers/decimals, Unicode minus `−`, leading `+`, decimal commas (`1,5` vs `1,000` thousands grouping), European `1.234,56`, space/NBSP/narrow-NBSP/underscore thousands, currency (`$`, `€`, `£`, `¥`, `₹`, `₩`, `₽`), percentages, and simple trailing unit suffixes by numeric value. Keeps bare `N.M` values in natural version order whenever any cell in the column looks like a version (`v1.2`, `1.2.0`), groups numeric cells before text cells for transitivity, and preserves empty-last + single-undo behavior. Updated `FEATURES.md` and `DESIGN.md`; bumped patch version to `0.2.23`.\n- **Verification**:\n  - `node --test tests/table-sort.test.js`: 7/7 passed.\n  - Full `npm test`: 300/302 passed (prior to currency affix fix; the one unrelated failure was the pre-existing `tests/performance.test.js` 270 KB `segmentMarkdown` timing budget: 2798.8 ms vs 2500 ms limit, same as noted in MDBB-049).\n  - `npm run lint`: passed with 0 errors/warnings.\n  - `npm run build`: succeeded (`✓ built in 11.55s`).\n  - Playwright `tests/editor.spec.js -g \"sorts table|sorts negatives\"`: 2/2 passed (7.5s).\n- **Decided autonomously**:\n  - Normalized `-0` to `0` and rejected non-finite overflow numbers (`Number.isFinite`).\n  - Normalized `affix` as `prefixCurrency || unit` so leading/trailing representations of the same currency (e.g. `€5,50` vs `5,50 €`) tie stably while different units (e.g. `10 kg` vs `10 lb`) break ties deterministically via `Intl.Collator`.\n  - Allowed up to 4 letters (or slash compounds like `km/h`, `m/s²`) for space-separated unit suffixes and up to 6 attached letters so short units parse while multi-word prose like `3 apples` stays on natural sort.",
+      "created_at": "2026-12-25T09:18:23Z",
+      "updated_at": "2026-12-25T09:18:23Z"
+    }
+  ],
+  "effort": "s",
   "template": "improvement",
+  "changelog_entry": "**Table Numeric Sorting** - Sorting Visual table columns now orders negative numbers, decimals (including decimal commas), currency, percentages, thousands separators, and simple units by value while keeping version columns in natural order.",
   "created_at": "2026-12-24T19:49:28Z",
-  "updated_at": "2026-12-24T19:49:38Z",
-  "closed_at": null
+  "updated_at": "2026-12-25T09:18:23Z",
+  "closed_at": "2026-12-25T09:18:23Z"
 }

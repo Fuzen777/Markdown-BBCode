@@ -2,6 +2,7 @@ import { TextSelection } from '@tiptap/pm/state';
 import { closeHistory } from '@tiptap/pm/history';
 import { TableMap, addRowAfter, selectedRect } from '@tiptap/pm/tables';
 import { setMenuItemLabel, setButtonIcon } from './icons.js';
+import { createColumnComparator } from './table-sort.js';
 
 // ==> Section 1 - Row Insertion <==
 // Inserts a row below the caret's row (or below the selected cells) and puts the caret in the same column of the new row. The selection must be in a table.
@@ -16,8 +17,6 @@ export function insertRowBelow({ state, view }) {
 }
 
 // ==> Section 2 - Column Sorting <==
-const naturalOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
-
 // The text a cell shows; an image counts as its alt text.
 function cellText(cell) {
   return cell.textBetween(0, cell.content.size, ' ', leaf => (leaf.type.name === 'image' ? leaf.attrs.alt || '' : ' ')).trim();
@@ -31,17 +30,15 @@ export function canSortTable(tableNode) {
   return regular;
 }
 
-// Sorts whole rows by one column in natural order, keeping a header row on top. Empty cells go last in both directions, equal ones keep their order, and the caret stays in its row. Returns null when the order doesn't change.
+// Sorts whole rows by one column using numeric value order (negatives, decimals, currency, percents, grouped thousands, simple units) with natural fallback and version-column awareness, keeping a header row on top. Empty cells go last in both directions, equal values keep their order, and the caret stays in its row. Returns null when the order doesn't change.
 export function sortTableRows(state, tablePos, colIndex, descending = false) {
   const tableNode = state.doc.nodeAt(tablePos);
   if (tableNode?.type.name !== 'table' || !canSortTable(tableNode)) return null;
   const rows = [];
   tableNode.forEach((node, offset) => rows.push({ node, start: tablePos + 1 + offset, text: cellText(node.child(colIndex)) }));
   const body = tableNode.firstChild.firstChild.type.name === 'tableHeader' ? rows.slice(1) : rows;
-  const sorted = [...body].sort((left, right) => {
-    if (!left.text || !right.text) return Number(!left.text) - Number(!right.text);
-    return naturalOrder.compare(left.text, right.text) * (descending ? -1 : 1);
-  });
+  const compare = createColumnComparator(body.map(row => row.text), { descending });
+  const sorted = [...body].sort((left, right) => compare(left.text, right.text));
   if (sorted.every((row, index) => row === body[index])) return null;
 
   const from = body[0].start;
