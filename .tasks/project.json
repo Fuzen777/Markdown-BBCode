@@ -120,5 +120,12 @@
       "label": "Milestone"
     }
   ],
-  "templates": []
+  "templates": [],
+  "color": "orange",
+  "changelog_publishes": [
+    {
+      "version": "0.3.0",
+      "published_at": "2026-12-25T10:16:21Z"
+    }
+  ]
 }
