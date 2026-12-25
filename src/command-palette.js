@@ -94,6 +94,7 @@ export class CommandPalette {
 
   executeItem(item) {
     this.executing = true;
+    this.onCancel = null;
     try {
       if (this.dialog.open) this.dialog.close();
     } finally {

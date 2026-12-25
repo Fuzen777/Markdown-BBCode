@@ -1,7 +1,9 @@
 // ==> Section 1 - Development File Watching <==
 import { defineConfig } from 'vite';
 import { fileURLToPath } from 'node:url';
+import { fuzenChangelogIcons } from '@fuzen/ui/vite';
 export default defineConfig({
+  plugins: [fuzenChangelogIcons({ changelog: './CHANGELOG.md' })],
   resolve: {
     alias: {
       // micromark (inside the markdownlint worker) would otherwise pick the DOM-based entity decoder, which needs `document`.

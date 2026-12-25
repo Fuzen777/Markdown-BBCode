@@ -9,7 +9,7 @@ import {
   optionInputValue, parseOptionInput, withOption,
 } from './lint-rule-catalog.js';
 
-const PAGES = [['general', 'General'], ['presets', 'Style Presets'], ['linting', 'Linting'], ['prompts', 'Prompts']];
+const PAGES = [['general', 'General'], ['presets', 'Style Presets'], ['linting', 'Linting'], ['prompts', 'Prompts'], ['about', 'About']];
 
 const CHOICE_LABELS = { fix: 'Fix Anyway', source: 'Switch to Source', continue: 'Continue Export', import: 'Import' };
 function choiceLabel(choice) { return CHOICE_LABELS[choice] || choice; }
@@ -101,6 +101,7 @@ export class SettingsDialog {
     this.content.setAttribute('aria-labelledby', `settings-tab-${this.page}`);
     if (this.page === 'general') this.renderGeneral();
     else if (this.page === 'prompts') this.renderPrompts();
+    else if (this.page === 'about') this.renderAbout();
     else if (this.page === 'presets') await this.renderPresets();
     else await this.renderLinting();
   }
@@ -110,8 +111,14 @@ export class SettingsDialog {
     if (!this.dialog.open) return;
     if (this.page === 'general') this.renderGeneral();
     else if (this.page === 'prompts') this.renderPrompts();
+    else if (this.page === 'about') this.renderAbout();
     else if (this.page === 'presets') void this.renderPresets();
     else void this.syncLinting();
+  }
+
+  renderAbout() {
+    this.content.replaceChildren(element('h3', { text: 'About' }));
+    this.host.renderAboutRow?.(this.content);
   }
 
   // ==> Section 2B - Prompts Page <==

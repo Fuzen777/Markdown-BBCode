@@ -13,6 +13,12 @@ export function normalizeOutlineMode(value) { return value === 'floating' || val
 export function normalizeLineNumbers(value) { return value === true; }
 export function normalizeAutoSyncMdbbcodeTxt(value) { return value === true; }
 export function normalizeTabCloseButton(value) { return value === 'off' ? 'off' : 'hover'; }
+export function normalizeWhatsNewPreferences(value) {
+  return {
+    lastSeenVersion: typeof value?.lastSeenVersion === 'string' && value.lastSeenVersion.trim() ? value.lastSeenVersion.trim() : null,
+    showAfterUpdate: value?.showAfterUpdate !== false,
+  };
+}
 // How the Properties panel opens: `remember` restores the last collapsed state across documents and launches.
 export const PROPERTIES_PANEL_BEHAVIORS = ['remember', 'expanded', 'collapsed'];
 export function normalizePropertiesPanel(value) {
@@ -37,7 +43,7 @@ export class DocumentStore {
     this.onExternalSync = onExternalSync;
     this.documents = [];
     this.pendingImports = [];
-    this.preferences = { ...colorPreferences(), dismissedPrompts: {}, findRegexSheet: false, linkSearch: normalizeLinkSearchSettings(), tabCloseButton: 'hover', ligatures: 'aesthetic' };
+    this.preferences = { ...colorPreferences(), dismissedPrompts: {}, findRegexSheet: false, linkSearch: normalizeLinkSearchSettings(), tabCloseButton: 'hover', ligatures: 'aesthetic', whatsNew: normalizeWhatsNewPreferences() };
     this.viewportWidth = 'page';
     this.bbcodeTarget = 'nexus';
     this.outlineMode = 'off';
@@ -60,7 +66,7 @@ export class DocumentStore {
       this.pendingImports = session.documents.filter(documentRecord => documentRecord.content).map(documentRecord => ({ id: documentRecord.id, name: documentName(documentRecord), path: documentRecord.path, content: documentRecord.content }));
       return;
     }
-    this.preferences = { ...colorPreferences(session.preferences), dismissedPrompts: normalizeDismissedPrompts(session.preferences?.dismissedPrompts), findRegexSheet: Boolean(session.preferences?.findRegexSheet), linkSearch: normalizeLinkSearchSettings(session.preferences?.linkSearch), tabCloseButton: normalizeTabCloseButton(session.preferences?.tabCloseButton), ligatures: normalizeLigaturesMode(session.preferences?.ligatures) };
+    this.preferences = { ...colorPreferences(session.preferences), dismissedPrompts: normalizeDismissedPrompts(session.preferences?.dismissedPrompts), findRegexSheet: Boolean(session.preferences?.findRegexSheet), linkSearch: normalizeLinkSearchSettings(session.preferences?.linkSearch), tabCloseButton: normalizeTabCloseButton(session.preferences?.tabCloseButton), ligatures: normalizeLigaturesMode(session.preferences?.ligatures), whatsNew: normalizeWhatsNewPreferences(session.preferences?.whatsNew) };
     this.viewportWidth = normalizeViewportWidth(session.viewportWidth);
     this.bbcodeTarget = normalizeBBCodeTarget(session.bbcodeTarget);
     this.outlineMode = normalizeOutlineMode(session.outlineMode);
@@ -111,6 +117,7 @@ export class DocumentStore {
         ...this.preferences,
         savedColors: (this.preferences.savedColors || []).map(entry => ({ ...entry })),
         dismissedPrompts: { ...this.preferences.dismissedPrompts },
+        whatsNew: normalizeWhatsNewPreferences(this.preferences.whatsNew),
       },
       viewportWidth: this.viewportWidth,
       bbcodeTarget: this.bbcodeTarget,

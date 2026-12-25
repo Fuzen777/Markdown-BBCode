@@ -202,7 +202,7 @@
         </div>
       </div>
     </main>
-    <footer><span id="save-status" role="status">Starting…</span><span id="document-stats"></span><button id="lint-status" class="footer-lint" type="button" hidden>Lint…</button><button id="app-version" class="footer-version" type="button" title="Check For Updates">v0.2.12</button><span>Autosave · Local Markdown</span></footer>
+    <footer><span id="save-status" role="status">Starting…</span><span id="document-stats"></span><button id="lint-status" class="footer-lint" type="button" hidden>Lint…</button><button id="app-version" class="footer-version" type="button" title="Check For Updates">v0.3.1</button><span>Autosave · Local Markdown</span></footer>
     <dialog id="choice-dialog" aria-labelledby="dialog-title"><h2 id="dialog-title"></h2><p id="dialog-message"></p><input id="dialog-input" aria-label="Value" hidden><label id="dialog-dismiss" class="dialog-dismiss" hidden><input id="dialog-dismiss-input" type="checkbox">Don't Show This Again</label><div id="dialog-actions"></div></dialog>
     <dialog id="settings-dialog" aria-labelledby="settings-title"></dialog>
     <dialog id="shortcuts-dialog" aria-labelledby="shortcuts-title"></dialog>
@@ -245,22 +245,8 @@
     <dialog id="color-dialog" aria-labelledby="color-title">
       <form id="color-form" novalidate>
         <h2 id="color-title">Text Color</h2>
-        <div class="color-preview-row"><span id="color-preview" aria-hidden="true"></span><output id="color-preview-value"></output></div>
-        <div id="color-dialog-swatches" class="color-dialog-swatches"></div>
-        <div class="color-save-row">
-          <input id="color-save-name" type="text" maxlength="40" placeholder="Optional Name" aria-label="Swatch Name" autocomplete="off">
-          <button id="color-save-swatch" type="button">Save Swatch</button>
-        </div>
-        <div class="color-sliders">
-          <label>Hue <input id="color-hue" type="range" min="0" max="360" step="0.01" aria-label="Hue Slider"></label>
-          <label>Saturation <input id="color-saturation" type="range" min="0" max="100" step="0.01" aria-label="Saturation Slider"></label>
-          <label>Lightness <input id="color-lightness" type="range" min="0" max="100" step="0.01" aria-label="Lightness Slider"></label>
-        </div>
-        <label class="color-mode-label" for="color-mode">Value Type</label>
-        <select id="color-mode"><option value="hex">Hex</option><option value="rgb">RGB</option><option value="hsl">HSL</option></select>
-        <div id="color-hex-fields" class="color-values"><label>Hex <input id="color-hex" type="text" spellcheck="false" autocomplete="off" aria-describedby="color-hex-help color-error"></label><small id="color-hex-help">3 or 6 digits; # is optional.</small></div>
-        <div id="color-rgb-fields" class="color-values" hidden><label>Red <input type="number" min="0" max="255" step="1"></label><label>Green <input type="number" min="0" max="255" step="1"></label><label>Blue <input type="number" min="0" max="255" step="1"></label></div>
-        <div id="color-hsl-fields" class="color-values" hidden><label>Hue <input type="number" min="0" max="360" step="any"></label><label>Saturation (%) <input type="number" min="0" max="100" step="any"></label><label>Lightness (%) <input type="number" min="0" max="100" step="any"></label></div>
+        <div id="color-picker-host" class="mdbb-color-picker-host"></div>
+        <div class="mdbb-color-dialog-meta"><output id="color-preview-value"></output></div>
         <p id="color-error" role="alert"></p>
         <div class="color-actions"><button id="color-cancel" type="button">Cancel</button><button type="submit" class="primary">Apply Color</button></div>
       </form>

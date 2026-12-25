@@ -246,7 +246,7 @@ test('color formatting restores the active Hybrid selection after the picker', a
   for (let index = 0; index < 7; index++) await activeBlock(page).press('Shift+ArrowRight');
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
   await page.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
-  await page.getByLabel('Hex', { exact: true }).fill('f00');
+  await page.getByLabel('Hex Color', { exact: true }).fill('f00');
   await page.getByRole('button', { name: 'Apply Color', exact: true }).click();
   expect(await savedSource(page)).toBe('Before <span style="color: #ff0000">ColorMe</span> After\n\nOther paragraph');
 });
@@ -879,7 +879,7 @@ Body text.
   await page.getByRole('menuitem', { name: 'Style Presets…', exact: true }).click();
   await page.locator('.style-presets-menu').getByRole('menuitem', { name: 'Apply Enshrouded H3 to All H3', exact: true }).click();
   // The preset was saved from an unquoted heading, so the quoted one loses its quote.
-  await expect(page.locator('.toast').last()).toContainText('3 H3 blocks restyled');
+  await expect(page.locator('.fui-toast-card').last()).toContainText('3 H3 blocks restyled');
   expect(await savedSource(page)).toBe(`${styled}
 
 Body text.

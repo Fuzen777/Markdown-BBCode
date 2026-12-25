@@ -47,7 +47,7 @@ test('drafts panel opens and deletes drafts with Undo', async ({ page }) => {
   await panel.getByRole('button', { name: 'Delete Shopping' }).click();
   await expect(panel.locator('.drafts-row')).toHaveCount(1);
   await expect.poll(() => savedIds(page)).toEqual(['second-draft', 'open-draft']);
-  const toast = page.locator('.toast', { hasText: 'Draft Deleted' });
+  const toast = page.locator('.fui-toast-card', { hasText: 'Draft Deleted' });
   await expect(toast).toContainText('Shopping');
   await toast.getByRole('button', { name: 'Undo' }).click();
   await expect(page.getByRole('button', { name: 'Drafts (2)' })).toBeVisible();
@@ -74,7 +74,7 @@ test('Discard Draft on a tab deletes it and Undo reopens it', async ({ page }) =
   await expect(page.getByRole('tab', { name: /Scratch/ })).toHaveCount(0);
   await expect.poll(() => savedIds(page)).not.toContain('open-draft');
 
-  const toast = page.locator('.toast', { hasText: 'Draft Discarded' });
+  const toast = page.locator('.fui-toast-card', { hasText: 'Draft Discarded' });
   await toast.getByRole('button', { name: 'Undo' }).click();
   await expect(page.getByRole('tab', { name: /Scratch/ })).toHaveAttribute('aria-selected', 'true');
   // The empty tab that stood in for the discarded last tab is gone again.

@@ -1,6 +1,8 @@
-// ==> Section 1 - Picker State And Events <==
-import { normalizeHex, hexToRgb, rgbToHex, hexToHsl, hslToHex, normalizeSavedColors } from './colors.js';
+// ==> Section 1 - Picker State And Events (@fuzen/ui/vanilla ColorPickerPopover) <==
+import { mountColorPickerPopover } from '@fuzen/ui/vanilla';
+import { normalizeHex, normalizeSavedColors } from './colors.js';
 import { renderColorSwatches } from './color-swatches.js';
+
 export class ColorPicker {
   constructor(elements, onModeChange, { onSaveColor = null, onRemoveSavedColor = null } = {}) {
     this.elements = elements;
@@ -8,57 +10,147 @@ export class ColorPicker {
     this.onSaveColor = onSaveColor;
     this.onRemoveSavedColor = onRemoveSavedColor;
     this.savedColors = [];
+    this.color = '#e6a050';
+    this.mode = 'hex';
+    this.pendingHexInput = null;
+    this.popover = null;
     this.dialog = elements['color-dialog'];
-    elements['color-mode'].onchange = () => {
-      this.mode = elements['color-mode'].value;
-      this.renderFields();
-      this.onModeChange(this.mode);
-    };
-    for (const input of this.dialog.querySelectorAll('.color-values input')) input.oninput = () => this.readFields();
-    for (const input of this.dialog.querySelectorAll('input[type=range]')) input.oninput = () => {
-      this.color = hslToHex(this.sliders.map(slider => slider.value));
-      this.renderFields(false);
-    };
-    if (elements['color-save-swatch']) {
-      elements['color-save-swatch'].onclick = () => this.saveCurrentSwatch();
-    }
+    this.host = elements['color-picker-host'];
+    this.errorEl = elements['color-error'];
+    this.previewValueEl = elements['color-preview-value'];
+
     elements['color-form'].onsubmit = event => {
       event.preventDefault();
-      if (this.readFields()) this.dialog.close('apply');
+      if (this.validateBeforeApply()) this.dialog.close('apply');
     };
     elements['color-cancel'].onclick = () => this.dialog.close('cancel');
     this.dialog.onclose = () => {
+      this.destroyPopover();
       this.resolve?.(this.dialog.returnValue === 'apply' ? this.color : null);
       this.resolve = null;
     };
   }
-  get sliders() { return ['hue', 'saturation', 'lightness'].map(name => this.elements[`color-${name}`]); }
+
+  destroyPopover() {
+    this.popover?.destroy();
+    this.popover = null;
+    this.swatchesContainer = null;
+    this.saveNameInput = null;
+  }
+
+  buildFooter() {
+    const footer = document.createElement('div');
+    footer.className = 'mdbb-color-dialog-footer';
+
+    const swatches = document.createElement('div');
+    swatches.id = 'color-dialog-swatches';
+    swatches.className = 'color-dialog-swatches';
+
+    const saveRow = document.createElement('div');
+    saveRow.className = 'color-save-row';
+    const saveName = document.createElement('input');
+    saveName.id = 'color-save-name';
+    saveName.type = 'text';
+    saveName.maxLength = 40;
+    saveName.placeholder = 'Optional Name';
+    saveName.setAttribute('aria-label', 'Swatch Name');
+    saveName.autocomplete = 'off';
+
+    const saveBtn = document.createElement('button');
+    saveBtn.id = 'color-save-swatch';
+    saveBtn.type = 'button';
+    saveBtn.textContent = 'Save Swatch';
+    saveBtn.onclick = () => void this.saveCurrentSwatch();
+
+    saveRow.append(saveName, saveBtn);
+    footer.append(swatches, saveRow);
+
+    this.swatchesContainer = swatches;
+    this.saveNameInput = saveName;
+    return footer;
+  }
+
   open(preferences) {
+    this.destroyPopover();
     this.color = preferences.lastColor;
-    this.mode = preferences.colorMode;
+    this.mode = ['hex', 'rgb', 'hsl'].includes(preferences.colorMode) ? preferences.colorMode : 'hex';
+    this.pendingHexInput = null;
     this.savedColors = normalizeSavedColors(preferences.savedColors);
-    this.elements['color-mode'].value = this.mode;
-    if (this.elements['color-save-name']) this.elements['color-save-name'].value = '';
-    this.renderFields();
+    this.errorEl.textContent = '';
+
+    const footer = this.buildFooter();
+    this.popover = mountColorPickerPopover({
+      anchor: this.dialog,
+      container: this.host,
+      value: this.color,
+      defaultFormat: this.mode,
+      footer,
+      className: 'mdbb-color-dialog-picker',
+      manageTooltips: true,
+      onPreview: hex => {
+        this.color = hex;
+        this.pendingHexInput = null;
+        this.errorEl.textContent = '';
+        this.syncPreviewText();
+        this.renderSwatches();
+      },
+      onCommit: hex => {
+        this.color = hex;
+        this.pendingHexInput = null;
+        this.errorEl.textContent = '';
+        this.syncPreviewText();
+        this.renderSwatches();
+      },
+      onClose: () => {
+        if (this.dialog.open) this.dialog.close('cancel');
+      },
+    });
+
+    const hexInputEl = this.popover.element.querySelector('.fui-cp-field--hex input');
+    hexInputEl?.addEventListener('input', () => {
+      this.pendingHexInput = hexInputEl.value;
+    });
+
+    // Track segmented format clicks immediately so mode persists even when the user cancels.
+    this.popover.element.querySelectorAll('.fui-cp-seg-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const nextMode = btn.textContent?.trim().toLowerCase();
+        if (nextMode && ['hex', 'rgb', 'hsl'].includes(nextMode) && nextMode !== this.mode) {
+          this.mode = nextMode;
+          this.pendingHexInput = null;
+          this.errorEl.textContent = '';
+          this.onModeChange(nextMode);
+        }
+      });
+    });
+
+    this.syncPreviewText();
     this.renderSwatches();
     this.dialog.returnValue = '';
     this.dialog.showModal();
-    this.dialog.querySelector('.color-values:not([hidden]) input').focus();
+    const firstInput = this.popover.element.querySelector('.fui-cp-field:not([hidden]) input, .fui-cp-channels:not([hidden]) input');
+    firstInput?.focus();
     return new Promise(resolve => { this.resolve = resolve; });
   }
 
+  syncPreviewText() {
+    if (this.previewValueEl) this.previewValueEl.textContent = this.color;
+  }
+
   renderSwatches() {
-    const container = this.elements['color-dialog-swatches'];
-    if (!container) return;
-    renderColorSwatches(container, {
+    if (!this.swatchesContainer) return;
+    renderColorSwatches(this.swatchesContainer, {
       savedColors: this.savedColors,
       activeColor: this.color,
       onSelect: (hex, meta) => {
         this.color = hex;
-        if (this.elements['color-save-name']) {
-          this.elements['color-save-name'].value = meta?.saved ? (meta.name || '') : '';
+        this.pendingHexInput = null;
+        if (this.saveNameInput) {
+          this.saveNameInput.value = meta?.saved ? (meta.name || '') : '';
         }
-        this.renderFields();
+        this.errorEl.textContent = '';
+        this.syncPreviewText();
+        this.popover?.update({ value: hex });
         this.renderSwatches();
       },
       onRemoveSaved: this.onRemoveSavedColor
@@ -66,8 +158,8 @@ export class ColorPicker {
             const next = await this.onRemoveSavedColor(hex);
             if (Array.isArray(next)) this.savedColors = normalizeSavedColors(next);
             else this.savedColors = this.savedColors.filter(entry => entry.hex !== hex);
-            if (this.elements['color-error'].textContent.startsWith('Maximum ')) {
-              this.elements['color-error'].textContent = '';
+            if (this.errorEl.textContent.startsWith('Maximum ')) {
+              this.errorEl.textContent = '';
             }
             this.renderSwatches();
           }
@@ -75,47 +167,45 @@ export class ColorPicker {
     });
   }
 
-  async saveCurrentSwatch() {
-    if (!this.readFields() || !this.onSaveColor) return;
-    const rawName = this.elements['color-save-name']?.value || '';
-    const result = await this.onSaveColor(this.color, rawName);
-    if (result?.status === 'full') {
-      this.elements['color-error'].textContent = 'Maximum 12 saved colors. Remove one to save a new color.';
-      return;
+  // ==> Section 2 - Input Validation And Saved Swatches <==
+  validateBeforeApply() {
+    if (!this.popover) return true;
+    const root = this.popover.element;
+    if (this.mode === 'hex') {
+      const hexInput = root.querySelector('.fui-cp-field--hex input');
+      const raw = this.pendingHexInput !== null ? this.pendingHexInput : (hexInput?.value ?? '');
+      try {
+        this.color = normalizeHex(raw);
+        this.pendingHexInput = null;
+        this.errorEl.textContent = '';
+        this.syncPreviewText();
+        return true;
+      } catch (error) {
+        this.errorEl.textContent = error.message;
+        return false;
+      }
     }
-    this.elements['color-error'].textContent = '';
-    if (Array.isArray(result?.colors)) this.savedColors = normalizeSavedColors(result.colors);
-    this.renderSwatches();
-  }
-
-  // ==> Section 2 - Input Validation And Preview <==
-  readFields() {
-    try {
-      const values = [...this.elements[`color-${this.mode}-fields`].querySelectorAll('input')].map(input => input.value);
-      this.color = this.mode === 'hex' ? normalizeHex(values[0]) : this.mode === 'rgb' ? rgbToHex(values) : hslToHex(values);
-      this.elements['color-error'].textContent = '';
-      this.renderPreview(true);
-      this.renderSwatches();
-      return true;
-    } catch (error) {
-      this.elements['color-error'].textContent = error.message;
+    const invalidField = root.querySelector('.fui-cp-channels:not([hidden]) .fui-cp-field[data-invalid="true"]');
+    if (invalidField) {
+      this.errorEl.textContent = this.mode === 'rgb'
+        ? 'RGB values must be whole numbers between 0 and 255.'
+        : 'HSL values are out of range.';
       return false;
     }
+    this.errorEl.textContent = '';
+    return true;
   }
-  renderFields(updateSliders = true) {
-    for (const mode of ['hex', 'rgb', 'hsl']) this.elements[`color-${mode}-fields`].hidden = mode !== this.mode;
-    const values = this.mode === 'hex' ? [this.color] : this.mode === 'rgb' ? hexToRgb(this.color) : hexToHsl(this.color);
-    [...this.elements[`color-${this.mode}-fields`].querySelectorAll('input')].forEach((input, index) => { input.value = values[index]; });
-    this.elements['color-error'].textContent = '';
-    this.renderPreview(updateSliders);
+
+  async saveCurrentSwatch() {
+    if (!this.validateBeforeApply() || !this.onSaveColor) return;
+    const rawName = this.saveNameInput?.value || '';
+    const result = await this.onSaveColor(this.color, rawName);
+    if (result?.status === 'full') {
+      this.errorEl.textContent = 'Maximum 12 saved colors. Remove one to save a new color.';
+      return;
+    }
+    this.errorEl.textContent = '';
+    if (Array.isArray(result?.colors)) this.savedColors = normalizeSavedColors(result.colors);
     this.renderSwatches();
-  }
-  renderPreview(updateSliders) {
-    this.elements['color-preview'].style.backgroundColor = this.color;
-    this.elements['color-preview-value'].textContent = this.color;
-    const hsl = updateSliders ? hexToHsl(this.color) : this.sliders.map(slider => Number(slider.value));
-    if (updateSliders) this.sliders.forEach((slider, index) => { slider.value = hsl[index]; });
-    this.elements['color-saturation'].style.background = `linear-gradient(to right, hsl(${hsl[0]} 0% 50%), hsl(${hsl[0]} 100% 50%))`;
-    this.elements['color-lightness'].style.background = `linear-gradient(to right, #000, hsl(${hsl[0]} ${hsl[1]}% 50%), #fff)`;
   }
 }

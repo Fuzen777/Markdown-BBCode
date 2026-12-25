@@ -1,3 +1,9 @@
+import {
+  hexToRgb as coreHexToRgb,
+  parseHexColor,
+  rgbToHex as coreRgbToHex,
+} from '@fuzen/ui/core';
+
 // ==> Section 1 - Color Values & Swatches <==
 export const MAX_SAVED_COLORS = 12;
 
@@ -19,9 +25,12 @@ export const COLOR_SWATCHES = Object.freeze([
 
 export const defaultColorPreferences = { lastColor: '#e6a050', colorMode: 'hex', savedColors: [] };
 export function normalizeHex(value) {
-  const hex = String(value).trim().replace(/^#/, '').toLowerCase();
-  if (/^[\da-f]{3}$/.test(hex)) return '#' + [...hex].map(character => character.repeat(2)).join('');
-  if (/^[\da-f]{6}$/.test(hex)) return '#' + hex;
+  const stripped = String(value).trim().replace(/^#/, '').toLowerCase();
+  const expanded = /^[\da-f]{3}$/.test(stripped)
+    ? [...stripped].map(character => character.repeat(2)).join('')
+    : stripped;
+  const parsed = parseHexColor(expanded);
+  if (parsed) return parsed;
   throw new Error('Enter 3 or 6 hexadecimal digits. The # is optional.');
 }
 export function normalizeSavedColorName(name) {
@@ -83,7 +92,11 @@ function channel(value, maximum, label, integer = false) {
   return Number(value);
 }
 export function rgbToHex(values) {
-  return '#' + values.map((value, index) => channel(value, 255, ['Red', 'Green', 'Blue'][index], true).toString(16).padStart(2, '0')).join('');
+  return coreRgbToHex({
+    r: channel(values[0], 255, 'Red', true),
+    g: channel(values[1], 255, 'Green', true),
+    b: channel(values[2], 255, 'Blue', true),
+  });
 }
 export function parseCssColor(value) {
   const clean = String(value ?? '').trim().replace(/\s*!important\s*$/i, '').trim().toLowerCase();
@@ -104,8 +117,8 @@ export function parseCssColor(value) {
   }
 }
 export function hexToRgb(value) {
-  const hex = normalizeHex(value);
-  return [1, 3, 5].map(offset => parseInt(hex.slice(offset, offset + 2), 16));
+  const { r, g, b } = coreHexToRgb(normalizeHex(value));
+  return [r, g, b];
 }
 export function hslToHex(values) {
   const hue = channel(values[0], 360, 'Hue') % 360 / 60;

@@ -120,6 +120,18 @@ export function buildPaletteItems({ headings = [], tabs = [], activeTabId = null
       icon: 'help',
       keywords: ['keyboard', 'shortcuts', 'help', 'keys', 'hotkeys'],
     },
+    {
+      id: 'command:whats-new',
+      group: 'Commands',
+      kind: 'command',
+      action: 'whats-new',
+      label: "What's New / Changelog",
+      detail: 'Release Notes',
+      badge: '',
+      shortcut: '',
+      icon: 'history',
+      keywords: ['whats', 'new', 'changelog', 'release', 'notes', 'version', 'updates'],
+    },
   ];
 
   const tabItems = tabs.map(tab => ({

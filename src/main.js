@@ -2,7 +2,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
-import { DocumentStore, documentName, pathKey, outputPath, normalizeViewportWidth, normalizeBBCodeTarget, normalizeOutlineMode, normalizeLineNumbers, normalizeAutoSyncMdbbcodeTxt, normalizePropertiesPanel, normalizeTabCloseButton, normalizeLigaturesMode, propertiesPanelCollapsed } from './documents.js';
+import { DocumentStore, documentName, pathKey, outputPath, normalizeViewportWidth, normalizeBBCodeTarget, normalizeOutlineMode, normalizeLineNumbers, normalizeAutoSyncMdbbcodeTxt, normalizePropertiesPanel, normalizeTabCloseButton, normalizeLigaturesMode, normalizeWhatsNewPreferences, propertiesPanelCollapsed } from './documents.js';
+import { createWhatsNewController } from './whats-new.js';
 // Settings dialog, rule browser and project config discovery are dynamically imported on demand.
 import { MarkdownEditor } from './visual-editor.js';
 import { documentToBBCodeWithWarnings, hasDocumentContent, isMdbbcode, readDocumentSource, readBBCodeLintProperty, withBBCodeLintProperty, readLintDisableProperty, withLintDisableProperty, saveAsDialogFilters } from './document-format.js';
@@ -132,11 +133,12 @@ function recordTabActivation(documentId) {
   tabActivationHistory.push(documentId);
 }
 let startupComplete = false;
-let runtimeInfo = { version: '0.2.12', isPortable: true, executablePath: '' };
+let runtimeInfo = { version: '0.3.1', isPortable: true, executablePath: '' };
 let availableUpdate = null;
 let checkingUpdate = false;
 let installingUpdate = false;
 let updateCheckedUpToDate = false;
+let whatsNew = null;
 
 function errorMessage(error) { return error?.message || String(error); }
 
@@ -159,6 +161,7 @@ function anyDialogOpen() {
     || elements['settings-dialog']?.open
     || elements['command-palette']?.open
     || elements['shortcuts-dialog']?.open
+    || document.querySelector('.fui-backdrop')
   );
 }
 
@@ -483,7 +486,7 @@ function renderFormatting() {
 function renderUpdater() {
   const versionButton = elements['app-version'];
   if (versionButton) {
-    const version = runtimeInfo?.version || '0.2.12';
+    const version = runtimeInfo?.version || '0.3.1';
     if (checkingUpdate) versionButton.textContent = 'Checking For Updates…';
     else if (installingUpdate) versionButton.textContent = 'Updating…';
     else if (availableUpdate?.available) versionButton.textContent = `v${version} · Update v${availableUpdate.latestVersion}`;
@@ -1595,6 +1598,7 @@ function settingsHost() {
     loadPresetConfig: preset => loadPresetConfig(preset),
     loadStylePresets: async () => (await stylePresets()).loadStylePresets(backend),
     saveStylePresets: async presets => (await stylePresets()).saveStylePresets(backend, presets),
+    renderAboutRow: container => whatsNew?.renderAboutRow(container),
     openUrl: url => runAction(() => invoke('open_external_url', { url })),
   };
 }
@@ -1701,6 +1705,10 @@ async function openCommandPalette() {
         else if (item.action === 'copy') { await copySource(); editor.focus(); }
         else if (item.action === 'export') { await exportBBCode(); editor.focus(); }
         else if (item.action === 'shortcuts') await openShortcutsHelp();
+        else if (item.action === 'whats-new') {
+          if (settingsDialog?.isOpen()) elements['settings-dialog'].close();
+          whatsNew?.openHistory();
+        }
         else if (item.action === 'style-presets') await openStylePresets();
       }
     }),
@@ -2356,16 +2364,20 @@ async function checkForUpdates(silent = false) {
 }
 
 async function applyAppUpdate() {
-  if (installingUpdate || closingWindow) return;
+  if (installingUpdate || closingWindow) return false;
   installingUpdate = true;
   globalError = '';
   renderUpdater();
   editor.readOnly(true);
   try {
     await flushDocumentsForShutdown();
+    if (globalError || store.documents.some(documentRecord => documentRecord.error)) {
+      return false;
+    }
     await backend.installUpdate();
     availableUpdate = null;
     updateCheckedUpToDate = true;
+    return true;
   } finally {
     installingUpdate = false;
     editor.readOnly(false);
@@ -3181,8 +3193,28 @@ async function initialize() {
     }
     draftsPanel.toggle();
   });
+  whatsNew = createWhatsNewController({
+    getVersion: () => runtimeInfo?.version || '0.3.1',
+    getPrefs: () => normalizeWhatsNewPreferences(store.preferences.whatsNew),
+    updatePrefs: async patch => {
+      store.preferences.whatsNew = normalizeWhatsNewPreferences({ ...store.preferences.whatsNew, ...patch });
+      await persist();
+    },
+    onInstallUpdate: () => applyAppUpdate(),
+    onOpenExternal: url => void runAction(() => invoke('open_external_url', { url })),
+    onBeforeOpen: () => {
+      if (elements['settings-dialog']?.open) elements['settings-dialog'].close();
+      capture();
+    },
+    onAfterClose: () => {
+      if (!anyDialogOpen()) void drainPendingPaths();
+      editor.focus();
+    },
+  });
   if (elements['app-version']) elements['app-version'].onclick = () => runAction(() => checkForUpdates(false));
-  if (elements['update-app']) elements['update-app'].onclick = () => runAction(() => applyAppUpdate());
+  if (elements['update-app']) elements['update-app'].onclick = () => {
+    if (availableUpdate?.available) whatsNew.openUpdateOffer(availableUpdate);
+  };
   titleBar = installTitleBar(elements['title-bar'], { onThemeChange: theme => void runAction(() => changeTheme(theme)) });
   void backend.getThemePreference().then(theme => {
     themePreference ??= theme;
@@ -3233,6 +3265,7 @@ async function initialize() {
   });
   setInterval(runExternalCheck, 3000);
   document.documentElement.dataset.ready = 'true';
+  void whatsNew.maybeShowOnStartup();
   setTimeout(() => { if (!closingWindow && !installingUpdate) void checkForUpdates(true); }, 3000);
 }
 

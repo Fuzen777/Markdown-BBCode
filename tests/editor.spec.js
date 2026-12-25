@@ -291,7 +291,7 @@ test('formatting buttons update the Markdown source', async ({ page }) => {
   await page.getByRole('button', { name: 'Spoiler', exact: true }).click();
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
   await page.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
-  await page.getByLabel('Hex', { exact: true }).fill('ff0000');
+  await page.getByLabel('Hex Color', { exact: true }).fill('ff0000');
   await page.getByRole('button', { name: 'Apply Color', exact: true }).click();
   await page.getByRole('button', { name: 'Center', exact: true }).click();
   await page.getByRole('button', { name: 'Source', exact: true }).click();
@@ -523,7 +523,7 @@ test('picker preserves visual selection and last color is independent of selecte
   await selectText(page, '.tiptap p:first-child', true);
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
   await page.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
-  await page.getByLabel('Hex', { exact: true }).fill('f00');
+  await page.getByLabel('Hex Color', { exact: true }).fill('f00');
   await page.getByRole('button', { name: 'Apply Color', exact: true }).click();
   await expect(page.locator('.tiptap p:first-child span')).toHaveCSS('color', 'rgb(255, 0, 0)');
   await selectText(page, '.tiptap p:last-child', true);
@@ -539,16 +539,16 @@ test('mode persists on cancel and last-applied color persists after reload', asy
   await selectText(page, '.tiptap p', true);
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
   await page.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
-  await page.getByLabel('Value Type').selectOption('rgb');
-  await page.locator('#color-rgb-fields').getByLabel('Red', { exact: true }).fill('18');
-  await page.locator('#color-rgb-fields').getByLabel('Green', { exact: true }).fill('52');
-  await page.locator('#color-rgb-fields').getByLabel('Blue', { exact: true }).fill('86');
+  await page.locator('#color-dialog').getByRole('button', { name: 'RGB', exact: true }).click();
+  await page.locator('#color-dialog .fui-cp-channels').getByLabel('Red', { exact: true }).fill('18');
+  await page.locator('#color-dialog .fui-cp-channels').getByLabel('Green', { exact: true }).fill('52');
+  await page.locator('#color-dialog .fui-cp-channels').getByLabel('Blue', { exact: true }).fill('86');
   await page.getByRole('button', { name: 'Apply Color', exact: true }).click();
   await expect(page.locator('#apply-color')).toHaveAttribute('data-color', '#123456');
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
   await page.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
-  await page.getByLabel('Value Type').selectOption('hsl');
-  await page.getByLabel('Hue', { exact: true }).fill('120');
+  await page.locator('#color-dialog').getByRole('button', { name: 'HSL', exact: true }).click();
+  await page.locator('#color-dialog .fui-cp-channels').getByLabel('Hue', { exact: true }).fill('120');
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.testDesktop.session.preferences)).toMatchObject({ colorMode: 'hsl', lastColor: '#123456', dismissedPrompts: {} });
   await page.evaluate(() => localStorage.setItem('seedSession', JSON.stringify(window.testDesktop.session)));
@@ -557,7 +557,7 @@ test('mode persists on cancel and last-applied color persists after reload', asy
   await expect(page.locator('#apply-color')).toHaveAttribute('data-color', '#123456');
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
   await page.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
-  await expect(page.getByLabel('Value Type')).toHaveValue('hsl');
+  await expect(page.locator('#color-dialog').getByRole('button', { name: 'HSL', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('#color-preview-value')).toHaveText('#123456');
 });
 
@@ -566,11 +566,11 @@ test('invalid input cannot apply and source selection survives the picker', asyn
   await page.locator('#markdown-source').evaluate(element => element.setSelectionRange(7, 15));
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
   await page.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
-  await page.getByLabel('Hex', { exact: true }).fill('not hex');
+  await page.getByLabel('Hex Color', { exact: true }).fill('not hex');
   await page.getByRole('button', { name: 'Apply Color', exact: true }).click();
   await expect(page.locator('#color-error')).toContainText('hexadecimal');
   await expect(page.locator('#color-dialog')).toBeVisible();
-  await page.getByLabel('Hex', { exact: true }).fill('00ff00');
+  await page.getByLabel('Hex Color', { exact: true }).fill('00ff00');
   await page.getByRole('button', { name: 'Apply Color', exact: true }).click();
   await expect(page.locator('#markdown-source')).toHaveValue('Before <span style="color: #00ff00">Selected</span> After');
 });
@@ -618,13 +618,15 @@ test('Font menu previews Nexus fonts and applies, reflects and removes them acro
 test('HSL and visual sliders update the preview and picker fits light dark and narrow views', async ({ page }) => {
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
   await page.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
-  await page.getByLabel('Value Type').selectOption('hsl');
-  await page.getByLabel('Hue', { exact: true }).fill('120');
-  await page.getByLabel('Saturation (%)', { exact: true }).fill('100');
-  await page.getByLabel('Lightness (%)', { exact: true }).fill('50');
+  await page.locator('#color-dialog').getByRole('button', { name: 'HSL', exact: true }).click();
+  await page.locator('#color-dialog .fui-cp-channels').getByLabel('Hue', { exact: true }).fill('120');
+  await page.locator('#color-dialog .fui-cp-channels').getByLabel('Saturation', { exact: true }).fill('100');
+  await page.locator('#color-dialog .fui-cp-channels').getByLabel('Lightness', { exact: true }).fill('50');
   await expect(page.locator('#color-preview-value')).toHaveText('#00ff00');
-  await page.getByLabel('Hue Slider', { exact: true }).fill('240');
-  await expect(page.locator('#color-preview-value')).toHaveText('#0000ff');
+  const hueSlider = page.locator('#color-dialog').getByRole('slider', { name: 'Hue', exact: true });
+  await hueSlider.focus();
+  await page.keyboard.press('End');
+  await expect(page.locator('#color-preview-value')).toHaveText('#ff0000');
   await page.screenshot({ path: 'test-results/color-light.png' });
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.screenshot({ path: 'test-results/color-dark.png' });
@@ -2373,6 +2375,11 @@ test('updater checks for updates, blocks install on conflict errors, and flushes
   await expect(resolveButton).toBeVisible();
 
   await updateButton.click();
+  const offerModal = page.locator('.fui-modal');
+  await expect(offerModal).toBeVisible();
+  await offerModal.getByRole('button', { name: 'Install & Restart', exact: true }).click();
+  await expect(offerModal.getByRole('alert')).toContainText(/conflicting edits/i);
+  await offerModal.getByRole('button', { name: 'Close', exact: true }).last().click();
   await expect(resolveButton).toBeVisible();
   expect(await page.evaluate(() => window.testDesktop.updateInstalls)).toBe(0);
 
@@ -2382,9 +2389,44 @@ test('updater checks for updates, blocks install on conflict errors, and flushes
 
   await page.locator('#markdown-source').fill('Flushed before update');
   await updateButton.click();
+  await expect(page.locator('.fui-modal')).toBeVisible();
+  await page.locator('.fui-modal').getByRole('button', { name: 'Install & Restart', exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.testDesktop.updateInstalls)).toBe(1);
   expect(await page.evaluate(() => window.testDesktop.files['C:\\Mod.md'].content)).toBe('Flushed before update');
   await expect(updateButton).toBeHidden();
+});
+
+test('What\'s New opens from Settings About, Command Palette, and post-update startup', async ({ page }) => {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'About', exact: true }).click();
+  await page.getByRole('button', { name: "What's New", exact: true }).click();
+  const modal = page.locator('.fui-modal');
+  await expect(modal).toBeVisible();
+  await expect(modal).toContainText('Markdown BBCode Changelog');
+  await page.keyboard.press('Escape');
+  await expect(modal).toBeHidden();
+
+  await page.keyboard.press('F1');
+  await page.getByRole('combobox', { name: 'Filter Commands, Open Tabs, Or Headings' }).fill("What's New");
+  await page.getByRole('option', { name: /What's New \/ Changelog/ }).click();
+  await expect(modal).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(modal).toBeHidden();
+
+  await page.addInitScript(() => {
+    const orig = window.testDesktop;
+    if (orig?.runtimeInfo) orig.runtimeInfo.version = '0.3.0';
+  });
+  await page.evaluate(() => {
+    window.testDesktop.session.preferences.whatsNew = { lastSeenVersion: '0.2.12', showAfterUpdate: true };
+    localStorage.setItem('seedSession', JSON.stringify(window.testDesktop.session));
+  });
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
+  await expect(modal).toBeVisible();
+  await expect(modal).toContainText(/What's New|Updated|Changelog/i);
+  await page.keyboard.press('Escape');
+  await expect(modal).toBeHidden();
 });
 
 test('viewport width segmented toggle switches between Page (800px) and Full across all modes and persists globally', async ({ page }) => {
@@ -4384,7 +4426,7 @@ test('MDBB-013 & MDBB-014: toolbar, bubble bar, and dialog share 12 named swatch
   await toolbarMenu.getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
   const dialog = page.locator('#color-dialog');
   await expect(dialog).toBeVisible();
-  await page.getByLabel('Hex', { exact: true }).fill('#2a6f97');
+  await page.getByLabel('Hex Color', { exact: true }).fill('#2a6f97');
   await page.getByLabel('Swatch Name', { exact: true }).fill('Ocean');
   await page.getByRole('button', { name: 'Save Swatch', exact: true }).click();
   await expect(dialog.locator('.color-saved-grid .color-swatch[aria-label="Ocean"]')).toHaveAttribute('data-tooltip', 'Ocean');
@@ -4413,12 +4455,12 @@ test('MDBB-013 & MDBB-014: toolbar, bubble bar, and dialog share 12 named swatch
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
   await toolbarMenu.getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
   for (let i = 1; i <= 11; i++) {
-    await page.getByLabel('Hex', { exact: true }).fill(`#${(i * 17).toString(16).padStart(2, '0')}6688`);
+    await page.getByLabel('Hex Color', { exact: true }).fill(`#${(i * 17).toString(16).padStart(2, '0')}6688`);
     await page.getByLabel('Swatch Name', { exact: true }).fill(`Tone ${i}`);
     await page.getByRole('button', { name: 'Save Swatch', exact: true }).click();
   }
   await expect(dialog.locator('.color-saved-grid .color-swatch')).toHaveCount(12);
-  await page.getByLabel('Hex', { exact: true }).fill('#aa5522');
+  await page.getByLabel('Hex Color', { exact: true }).fill('#aa5522');
   await page.getByLabel('Swatch Name', { exact: true }).fill('Overflow');
   await page.getByRole('button', { name: 'Save Swatch', exact: true }).click();
   await expect(page.locator('#color-error')).toContainText('Maximum 12');
@@ -4445,7 +4487,7 @@ test('MDBB-012: Ctrl+/ opens searchable inline commands for Visual text selectio
   // Save a custom swatch so Ctrl+/ also indexes saved colors.
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
   await page.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
-  await page.getByLabel('Hex', { exact: true }).fill('#2a6f97');
+  await page.getByLabel('Hex Color', { exact: true }).fill('#2a6f97');
   await page.getByLabel('Swatch Name', { exact: true }).fill('Cerulean');
   await page.getByRole('button', { name: 'Save Swatch', exact: true }).click();
   await page.keyboard.press('Escape');
