@@ -1352,7 +1352,7 @@ export class FolderBrowser {
     if (event.key !== 'F2' || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || !this.hoveredPath) return;
     const target = event.target instanceof Element ? event.target : null;
     const ownField = target === this.filterInput;
-    if ((!ownField && target?.matches('input, select, textarea:not(#markdown-source)')) || document.querySelector('dialog[open]')) return;
+    if ((!ownField && target?.matches('input, select, textarea')) || document.querySelector('dialog[open]')) return;
     const hoveredKey = folderPathKey(this.hoveredPath);
     const rowStillShown = [...this.treeContainer.querySelectorAll('.folder-tree-row[data-path]')]
       .some(row => folderPathKey(row.dataset.path) === hoveredKey);

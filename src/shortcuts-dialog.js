@@ -31,6 +31,8 @@ export const SHORTCUT_SECTIONS = [
       { label: 'Delete Next Word', keys: ['Ctrl', 'Delete'] },
       { label: 'Paragraph / Headings 1–3', keys: ['Ctrl', 'Alt', '0–3'] },
       { label: 'Task / Bullet / Numbered List', keys: ['Ctrl', 'Alt', '4–6'] },
+      { label: 'Add Cursor (Source)', keys: ['Alt', 'Click', 'or', 'Ctrl', 'Alt', '↑ / ↓'] },
+      { label: 'Fold / Unfold Section (Source)', keys: ['Ctrl', 'Shift', '[', '/', 'Ctrl', 'Shift', ']'] },
     ],
   },
   {

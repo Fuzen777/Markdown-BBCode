@@ -1,5 +1,6 @@
 // ==> Section 1 - Folder Browser Desktop Fixture <==
-import { test, expect } from '@playwright/test';
+import { test } from '@playwright/test';
+import { expect } from './source-field.js';
 
 async function installFilesystemBridge(page, { dirs = [], files = {}, session = null } = {}) {
   await page.addInitScript(({ dirs, files, session }) => {
@@ -685,7 +686,7 @@ test('@ and [[ workspace file linking, Settings depth/up controls, colorful icon
   await page.keyboard.type('\nSee @Readme');
   await expect(picker).toBeVisible();
   await page.keyboard.press('Enter');
-  await expect(page.locator('#markdown-source')).toHaveValue(/\[Readme\]\(\.\.\/ModA\/Readme\.mdbbcode\)/);
+  await expect(page.locator('#markdown-source')).toHaveSource(/\[Readme\]\(\.\.\/ModA\/Readme\.mdbbcode\)/);
 
   // Smooth animated sibling displacement during tab drag.
   const tabGroups = page.locator('#tabs .tab-group');

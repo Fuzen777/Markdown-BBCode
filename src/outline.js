@@ -142,11 +142,10 @@ export function jumpToOutlineHeading(elements, editor, heading) {
     shell?.scrollIntoView({ block: 'start', behavior: 'smooth' });
     editor.hybridView.activate(heading.blockIndex, true, heading.rawOffsetInBlock ?? null);
   } else if (editor.sourceMode()) {
-    const textarea = elements['markdown-source'];
-    textarea.focus();
-    textarea.setSelectionRange(heading.charStart, heading.charStart);
-    const ratio = heading.lineIndex / Math.max(1, heading.totalLines);
-    textarea.scrollTop = Math.max(0, Math.min(ratio * textarea.scrollHeight, textarea.scrollHeight - textarea.clientHeight));
+    const field = editor.sourceElement;
+    field.focus();
+    field.setSelectionRange(heading.charStart, heading.charStart);
+    field.scrollTo(heading.charStart, 'start');
   }
 }
 
@@ -197,8 +196,8 @@ export class DocumentOutline {
       if (!rail.contains(event.relatedTarget)) popover.hidden = true;
     });
 
-    for (const scroller of [elements['visual-editor'], elements['hybrid-editor'], elements['markdown-source']]) {
-      scroller.addEventListener('scroll', () => this.scheduleScrollSync());
+    for (const scroller of [elements['visual-editor'], elements['hybrid-editor'], elements['source-editor-wrap']]) {
+      scroller.addEventListener('scroll', () => this.scheduleScrollSync(), true); // Source scrolls inside its wrapper.
     }
     this.setMode('off', false);
   }
@@ -297,10 +296,9 @@ export class DocumentOutline {
         if (shell && shell.getBoundingClientRect().top <= threshold) nextActive = i;
       }
     } else if (editor?.sourceMode()) {
-      const source = this.elements['markdown-source'];
-      const currentLine = (source.scrollTop / Math.max(1, source.scrollHeight)) * (this.headings[0].totalLines || 1);
+      const top = editor.sourceElement.topOffset(36);
       for (let i = 0; i < this.headings.length; i++) {
-        if (this.headings[i].lineIndex <= currentLine + 2) nextActive = i;
+        if (this.headings[i].charStart <= top) nextActive = i;
       }
     }
 

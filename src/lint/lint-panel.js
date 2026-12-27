@@ -3,7 +3,7 @@ import { setButtonIcon } from '../icons.js';
 import { openPopupMenu } from '../popup-menu.js';
 import { segmentMarkdown } from '../markdown.js';
 import { groupLintProblems, countLintProblems } from './lint-engine.js';
-import { lineColumnToOffset, countLines, blockIndexAtOffset, contentBlockOrdinal, listItemIndexInBlock, splitMixedTaskListBlocks } from './lint-locate.js';
+import { lineColumnToOffset, blockIndexAtOffset, contentBlockOrdinal, listItemIndexInBlock, splitMixedTaskListBlocks } from './lint-locate.js';
 
 export class LintPanel {
   constructor(elements, { getEditor, onEnabledChange, onTabChange, onShowPanel, onOpenUrl, onRefresh, onFix = () => {}, onFixAll = () => {}, onFolderAudit = () => {}, onBBCodeFileToggle = () => {}, onDisableRule = null }) {
@@ -298,11 +298,10 @@ export class LintPanel {
     const source = editor.val();
     const offset = lineColumnToOffset(source, problem.line, problem.column);
     if (editor.sourceMode()) {
-      const textarea = this.elements['markdown-source'];
-      textarea.focus();
-      textarea.setSelectionRange(offset, Math.min(source.length, offset + (problem.length || 0)));
-      const ratio = (problem.line - 1) / Math.max(1, countLines(source));
-      textarea.scrollTop = Math.max(0, ratio * textarea.scrollHeight - textarea.clientHeight / 3);
+      const field = editor.sourceElement;
+      field.focus();
+      field.setSelectionRange(offset, Math.min(source.length, offset + (problem.length || 0)));
+      field.scrollTo(offset);
       return;
     }
     const prefix = editor.documentSource?.prefix?.length || 0;

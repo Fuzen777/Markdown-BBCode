@@ -1,6 +1,6 @@
 {
   "name": "markdown-bbcode",
-  "version": "0.3.14",
+  "version": "0.3.15",
   "private": true,
   "type": "module",
   "scripts": {
@@ -17,6 +17,7 @@
     "build:installer": "tauri build --bundles nsis"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6.11.1",
     "@codemirror/lang-markdown": "^6.5.2",
     "@codemirror/language": "^6.13.1",

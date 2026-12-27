@@ -1,5 +1,6 @@
 // ==> Section 1 - Desktop Bridge Fixture <==
-import { test, expect } from '@playwright/test';
+import { test } from '@playwright/test';
+import { expect } from './source-field.js';
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
@@ -172,7 +173,7 @@ async function setSource(page, content) {
   await page.getByRole('button', { name: 'Source', exact: true }).click();
   await page.getByRole('textbox', { name: 'Markdown Source' }).fill(content);
   // Mode switches keep the caret: start every document at its top.
-  await page.getByRole('textbox', { name: 'Markdown Source' }).evaluate(field => field.setSelectionRange(0, 0));
+  await page.getByRole('textbox', { name: 'Markdown Source' }).evaluate(field => field.sourceField.setSelectionRange(0, 0));
 }
 async function saveDraft(page, path = 'C:\\Page.md') {
   await page.evaluate(selected => { window.testDesktop.savePath = selected; }, path);
@@ -195,7 +196,7 @@ test('Ctrl+Delete removes the next word in paragraphs and list items across mode
       await field.press('Control+Delete');
       await expect(page.locator('#bbcode-preview-output')).toHaveValue(/^(?:\[list\]\[\*\])? *remainder/);
       await page.getByRole('button', { name: 'Source', exact: true }).click();
-      await expect(page.getByLabel('Markdown Source', { exact: true })).toHaveValue(/^(?:- )? *remainder\n/);
+      await expect(page.getByLabel('Markdown Source', { exact: true })).toHaveSource(/^(?:- )? *remainder\n/);
     }
   }
 });
@@ -224,7 +225,7 @@ test('pinned tabs persist, cycle in visible order and explicitly closed drafts r
   await expect(tabs).toHaveCount(1);
   await page.keyboard.press('Control+Shift+t');
   await expect(tabs.first()).toHaveAccessibleName(/Pinned.*Untitled 2/);
-  await expect(page.getByLabel('Markdown Source', { exact: true })).toHaveValue('Second draft');
+  await expect(page.getByLabel('Markdown Source', { exact: true })).toHaveSource('Second draft');
 });
 
 for (const mode of ['Visual', 'Hybrid']) {
@@ -261,7 +262,7 @@ for (const mode of ['Visual', 'Hybrid']) {
     await page.evaluate(() => navigator.clipboard.writeText('## Replaced'));
     await page.keyboard.press('Control+v');
     await page.getByRole('button', { name: 'Source', exact: true }).click();
-    await expect(page.getByLabel('Markdown Source', { exact: true })).toHaveValue(/^## Replaced\n+Middle\s*$/);
+    await expect(page.getByLabel('Markdown Source', { exact: true })).toHaveSource(/^## Replaced\n+Middle\s*$/);
   });
 }
 
@@ -272,7 +273,7 @@ test('reopening a closed saved tab reads the current file contents', async ({ pa
   await expect(page.getByRole('tab', { name: /Page\.md/ })).toHaveCount(0);
   await page.evaluate(() => Object.assign(window.testDesktop.files['C:\\Page.md'], { content: 'Edited on disk', revision: 'updated' }));
   await page.keyboard.press('Control+Shift+t');
-  await expect(page.getByLabel('Markdown Source', { exact: true })).toHaveValue('Edited on disk');
+  await expect(page.getByLabel('Markdown Source', { exact: true })).toHaveSource('Edited on disk');
 });
 
 test('tabs reorder by pointer and both keyboard shortcuts within their pin group', async ({ page }) => {
@@ -300,7 +301,7 @@ for (const mode of ['Source', 'Visual', 'Hybrid']) {
     await field.press('Control+End');
     await field.press('Control+Enter');
     await page.getByRole('button', { name: 'Source', exact: true }).click();
-    await expect(page.locator('#markdown-source')).toHaveValue(/- \[ \] First\s+- \[x\] Second/);
+    await expect(page.locator('#markdown-source')).toHaveSource(/- \[ \] First\s+- \[x\] Second/);
   });
 }
 
@@ -315,21 +316,21 @@ test('Ctrl+Enter toggles callout disclosure in Visual and Hybrid and changes the
     if (mode === 'Visual') await expect(page.getByLabel('Toggle Callout')).toHaveAttribute('aria-expanded', 'false');
     else await expect(page.locator('.hybrid-preview details')).not.toHaveAttribute('open', '');
     await page.getByRole('button', { name: 'Source', exact: true }).click();
-    await expect(page.locator('#markdown-source')).toHaveValue(markdown);
+    await expect(page.locator('#markdown-source')).toHaveSource(markdown);
   }
   await page.locator('#markdown-source').press('Control+Home');
   await page.keyboard.press('Control+Enter');
-  await expect(page.locator('#markdown-source')).toHaveValue(markdown.replace(']+', ']-'));
+  await expect(page.locator('#markdown-source')).toHaveSource(markdown.replace(']+', ']-'));
 });
 
 test('visual editing, Markdown source, and independent tabs', async ({ page }) => {
   await page.getByRole('textbox', { name: 'Visual Markdown Editor' }).fill('A Markdown description');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue('A Markdown description');
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource('A Markdown description');
   await page.getByRole('button', { name: 'New', exact: true }).click();
   await setSource(page, 'Second document');
   await page.getByRole('tab', { name: /Untitled 1/ }).click();
-  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue('A Markdown description');
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource('A Markdown description');
 });
 
 test('spoilers, colors, and centered blocks render and export', async ({ page }) => {
@@ -349,7 +350,7 @@ test('spoilers, colors, and centered blocks render and export', async ({ page })
   expect(output).toContain('[spoiler]');
   expect(output).toContain('[color=#e6a050]');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue(source);
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource(source);
 });
 
 test('formatting buttons update the Markdown source', async ({ page }) => {
@@ -364,7 +365,7 @@ test('formatting buttons update the Markdown source', async ({ page }) => {
   await page.getByRole('button', { name: 'Apply Color', exact: true }).click();
   await page.getByRole('button', { name: 'Center', exact: true }).click();
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  const source = await page.getByRole('textbox', { name: 'Markdown Source' }).inputValue();
+  const source = await page.getByRole('textbox', { name: 'Markdown Source' }).evaluate(element => element.sourceField.value);
   expect(source).toContain('text-align: center');
   expect(source).toContain('color: #ff0000');
   expect(source).toContain('||');
@@ -401,7 +402,7 @@ test('import reports unsupported tags and preserves the original file', async ({
   await expect(page.getByRole('dialog')).toContainText('Font Papyrus was removed');
   await page.getByRole('button', { name: 'Import', exact: true }).click();
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue(/\*\*Title\*\*<u>Underlined<\/u>/);
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource(/\*\*Title\*\*<u>Underlined<\/u>/);
   await saveDraft(page, 'C:\\Original.imported.md');
   expect(await page.evaluate(() => window.testDesktop.files['C:\\Original.bbcode'].revision)).toBe('original');
   expect(await page.evaluate(() => window.testDesktop.files['C:\\Original.imported.bbcode'])).toBeUndefined();
@@ -443,7 +444,7 @@ test('light, dark, and narrow layouts fit the window', async ({ page }) => {
 test('new documents default to ordinary Markdown without app metadata', async ({ page }) => {
   await page.getByRole('textbox', { name: 'Visual Markdown Editor' }).fill('Body');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.locator('#markdown-source')).toHaveValue('Body');
+  await expect(page.locator('#markdown-source')).toHaveSource('Body');
   await saveDraft(page, 'C:\\New Document');
   expect(await page.evaluate(() => window.testDesktop.files['C:\\New Document.bbcode'])).toBeUndefined();
 });
@@ -480,14 +481,14 @@ test('BBCode Format property toggles Nexus, Steam, and Off across files and auto
   await expect(page.locator('#bbcode-preview-title')).toHaveText('Nexus BBCode Preview');
   await expect(page.getByLabel('Generated BBCode', { exact: true })).toHaveValue('[size=6][b]Heading[/b][/size]\n[b]Original[/b]');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.locator('#markdown-source')).toHaveValue(/bbcodeFormat: nexus[\s\S]*author: Someone/);
-  await expect(page.locator('#markdown-source')).not.toHaveValue(/^target:/m);
+  await expect(page.locator('#markdown-source')).toHaveSource(/bbcodeFormat: nexus[\s\S]*author: Someone/);
+  await expect(page.locator('#markdown-source')).not.toHaveSource(/^target:/m);
 
   await page.getByRole('button', { name: 'Visual', exact: true }).click();
   await bbcodeGroup.getByRole('button', { name: 'Off', exact: true }).click();
   await expect(bbcodeGroup.getByRole('button', { name: 'Off', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.locator('#markdown-source')).not.toHaveValue(/bbcodeFormat:|target:/);
+  await expect(page.locator('#markdown-source')).not.toHaveSource(/bbcodeFormat:|target:/);
   expect(await chunkRequested()).toBe(true);
 });
 
@@ -499,7 +500,7 @@ test('arbitrary regular Markdown frontmatter remains intact while editing', asyn
   await expect(page.getByRole('group', { name: 'BBCode Format', exact: true })).toHaveCount(0);
   await page.locator('.tiptap').fill('Edited');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.locator('#markdown-source')).toHaveValue(source.replace('Body', 'Edited'));
+  await expect(page.locator('#markdown-source')).toHaveSource(source.replace('Body', 'Edited'));
   await saveDraft(page);
 });
 
@@ -559,7 +560,7 @@ test('headerless legacy documents stay editable without forced initialization', 
   await page.getByRole('button', { name: 'Open', exact: true }).click();
   await expect(page.locator('.tiptap')).toHaveText('Body');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.locator('#markdown-source')).toHaveValue('**Body**');
+  await expect(page.locator('#markdown-source')).toHaveSource('**Body**');
 });
 
 test('malformed YAML saves and export reports the problem without changing it', async ({ page }) => {
@@ -569,7 +570,7 @@ test('malformed YAML saves and export reports the problem without changing it', 
   await expect(page.locator('#save-status')).toHaveText('Markdown Saved');
   await page.getByRole('button', { name: 'Copy BBCode', exact: true }).click();
   await expect(page.locator('#notice')).toContainText('Invalid YAML');
-  await expect(page.locator('#markdown-source')).toHaveValue(source);
+  await expect(page.locator('#markdown-source')).toHaveSource(source);
 });
 
 test('explicit export reviews existing files and protects the imported original', async ({ page }) => {
@@ -632,7 +633,7 @@ test('mode persists on cancel and last-applied color persists after reload', asy
 
 test('invalid input cannot apply and source selection survives the picker', async ({ page }) => {
   await setSource(page, 'Before Selected After');
-  await page.locator('#markdown-source').evaluate(element => element.setSelectionRange(7, 15));
+  await page.locator('#markdown-source').evaluate(element => element.sourceField.setSelectionRange(7, 15));
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
   await page.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
   await page.getByLabel('Hex Color', { exact: true }).fill('not hex');
@@ -641,7 +642,7 @@ test('invalid input cannot apply and source selection survives the picker', asyn
   await expect(page.locator('#color-dialog')).toBeVisible();
   await page.getByLabel('Hex Color', { exact: true }).fill('00ff00');
   await page.getByRole('button', { name: 'Apply Color', exact: true }).click();
-  await expect(page.locator('#markdown-source')).toHaveValue('Before <span style="color: #00ff00">Selected</span> After');
+  await expect(page.locator('#markdown-source')).toHaveSource('Before <span style="color: #00ff00">Selected</span> After');
 });
 
 test('Font menu previews Nexus fonts and applies, reflects and removes them across modes', async ({ page }) => {
@@ -662,11 +663,11 @@ test('Font menu previews Nexus fonts and applies, reflects and removes them acro
   await page.keyboard.press('Escape');
 
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.locator('#markdown-source')).toHaveValue('<span style="font-family: Georgia">First words</span>\n\nSecond words');
-  await page.locator('#markdown-source').evaluate(element => element.setSelectionRange(element.value.indexOf('Second'), element.value.indexOf('Second') + 6));
+  await expect(page.locator('#markdown-source')).toHaveSource('<span style="font-family: Georgia">First words</span>\n\nSecond words');
+  await page.locator('#markdown-source').evaluate(element => element.sourceField.setSelectionRange(element.sourceField.value.indexOf('Second'), element.sourceField.value.indexOf('Second') + 6));
   await page.getByRole('button', { name: 'Font', exact: true }).click();
   await page.locator('.font-menu').getByRole('menuitemradio', { name: 'Impact', exact: true }).click();
-  await expect(page.locator('#markdown-source')).toHaveValue('<span style="font-family: Georgia">First words</span>\n\n<span style="font-family: Impact">Second</span> words');
+  await expect(page.locator('#markdown-source')).toHaveSource('<span style="font-family: Georgia">First words</span>\n\n<span style="font-family: Impact">Second</span> words');
 
   // Hybrid renders the font in previews of inactive blocks.
   await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
@@ -681,7 +682,7 @@ test('Font menu previews Nexus fonts and applies, reflects and removes them acro
   await page.getByRole('button', { name: 'Font', exact: true }).click();
   await page.locator('.font-menu').getByRole('menuitemradio', { name: 'Default', exact: true }).click();
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.locator('#markdown-source')).toHaveValue('First words\n\n<span style="font-family: Impact">Second</span> words');
+  await expect(page.locator('#markdown-source')).toHaveSource('First words\n\n<span style="font-family: Impact">Second</span> words');
 });
 
 test('HSL and visual sliders update the preview and picker fits light dark and narrow views', async ({ page }) => {
@@ -718,11 +719,11 @@ test('tables tasks and folded callouts edit visually and report lossy export', a
   await expect(page.locator('.tiptap [data-callout-body]')).toBeVisible();
   await page.getByLabel('Callout Title').fill('Install Safely');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.locator('#markdown-source')).toHaveValue(/\[!warning\]- Install Safely/);
+  await expect(page.locator('#markdown-source')).toHaveSource(/\[!warning\]- Install Safely/);
   await page.getByRole('button', { name: 'Copy BBCode', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('BBCode Export Notes');
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(page.locator('#markdown-source')).toHaveValue(/Install Safely/);
+  await expect(page.locator('#markdown-source')).toHaveSource(/Install Safely/);
   await page.getByRole('button', { name: 'Visual', exact: true }).click();
   await page.screenshot({ path: 'test-results/markdown-blocks.png' });
 });
@@ -780,7 +781,7 @@ test('editing in Visual keeps single blank lines around tables', async ({ page }
   await page.keyboard.press('End');
   await page.keyboard.type('x');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(field).toHaveValue(source.replace('| 1   |', '| 1x  |'));
+  await expect(field).toHaveSource(source.replace('| 1   |', '| 1x  |'));
 
   // An edit outside the table re-serializes the document too, and shrinks gaps doubled by earlier versions.
   await setSource(page, `Before\n\n\n${table}\n\n\nAfter\n`);
@@ -789,7 +790,7 @@ test('editing in Visual keeps single blank lines around tables', async ({ page }
   await page.keyboard.press('End');
   await page.keyboard.type('x');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(field).toHaveValue(`Before\n\n${table}\n\nAfterx\n`);
+  await expect(field).toHaveSource(`Before\n\n${table}\n\nAfterx\n`);
 });
 
 test('Ctrl+Enter inserts a table row below the current one, ahead of toggling a surrounding callout', async ({ page }) => {
@@ -944,7 +945,7 @@ test('inline callout controls change type and folding and preserve custom types'
   await page.getByLabel('Callout Folding').nth(0).selectOption('+');
   await expect(page.getByLabel('Callout Type').nth(1)).toHaveValue('custom-box');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  const source = await page.getByRole('textbox', { name: 'Markdown Source' }).inputValue();
+  const source = await page.getByRole('textbox', { name: 'Markdown Source' }).evaluate(element => element.sourceField.value);
   expect(source).toContain('> [!tip]+ Careful');
   expect(source).toContain('> [!custom-box] Custom');
 });
@@ -1010,12 +1011,12 @@ test('find and replace works across Visual, Hybrid and Source modes', async ({ p
   await page.keyboard.press('Escape');
 
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue(/Gamma one[\s\S]*Gamma two[\s\S]*alpha three/);
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource(/Gamma one[\s\S]*Gamma two[\s\S]*alpha three/);
   await page.keyboard.press('Control+h');
   await page.getByLabel('Find Text', { exact: true }).fill('Gamma');
   await page.getByLabel('Replace With', { exact: true }).fill('Delta');
   await page.getByRole('button', { name: 'Replace', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue(/Delta one[\s\S]*Gamma two/);
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource(/Delta one[\s\S]*Gamma two/);
 });
 
 test('Visual task toolbar converts one numbered item and saves nested numbering in Markdown', async ({ page }) => {
@@ -1027,7 +1028,7 @@ test('Visual task toolbar converts one numbered item and saves nested numbering 
   await page.locator('.tiptap').getByText('Beta', { exact: true }).click();
   await page.keyboard.press('Tab');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue(/^1\. Alpha\r?\n +[-*] \[ \] Beta\r?\n2\. Gamma\s*$/);
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource(/^1\. Alpha\r?\n +[-*] \[ \] Beta\r?\n2\. Gamma\s*$/);
 });
 
 test('footer shows word count and dropped files open or import cleanly', async ({ page }) => {
@@ -1162,19 +1163,19 @@ test('cross-mode shortcuts, Save As Ctrl+Shift+S, Smart URL Paste and link popov
   await page.getByRole('button', { name: 'Source', exact: true }).click();
   const source = page.getByRole('textbox', { name: 'Markdown Source' });
   await source.fill('First line\nSecond target');
-  await source.evaluate(element => element.setSelectionRange(18, 24));
+  await source.evaluate(element => element.sourceField.setSelectionRange(18, 24));
   await source.evaluate(element => {
     const dt = new DataTransfer();
     dt.setData('text/plain', 'https://example.com');
     element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
   });
-  await expect(source).toHaveValue('First line\nSecond [target](https://example.com)');
+  await expect(source).toHaveSource('First line\nSecond [target](https://example.com)');
 
-  await source.evaluate(element => element.setSelectionRange(0, 5));
+  await source.evaluate(element => element.sourceField.setSelectionRange(0, 5));
   await source.press('Control+e');
-  await expect(source).toHaveValue(/^`First` line/);
+  await expect(source).toHaveSource(/^`First` line/);
   await source.press('Control+Shift+x');
-  await expect(source).toHaveValue(/^~~`First`~~ line/);
+  await expect(source).toHaveSource(/^~~`First`~~ line/);
 
   await page.evaluate(() => { window.testDesktop.savePath = 'C:\\ShortcutSaved.md'; });
   await source.press('Control+Shift+s');
@@ -1194,7 +1195,7 @@ test('code block language/copy bar, image pill/dialog and table row/column drag 
   await expect(codeOverlay.locator('.code-copy-button')).toContainText('Copied');
 
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue(/```lua/);
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource(/```lua/);
 
   await page.getByRole('button', { name: 'Visual', exact: true }).click();
   await page.locator('.tiptap p', { hasText: 'Target paragraph' }).click();
@@ -1322,7 +1323,7 @@ test('Lint tab stays unloaded until enabled, lists markdownlint problems, jumps 
   expect(await workerRequested()).toBe(true);
 
   await page.locator('#lint-list .lint-row', { hasText: 'MD018' }).click();
-  expect(await page.getByRole('textbox', { name: 'Markdown Source' }).evaluate(textarea => textarea.value.slice(0, textarea.selectionStart).split('\n').length)).toBe(3);
+  expect(await page.getByRole('textbox', { name: 'Markdown Source' }).evaluate(textarea => textarea.sourceField.value.slice(0, textarea.sourceField.selectionStart).split('\n').length)).toBe(3);
 
   await page.getByRole('textbox', { name: 'Markdown Source' }).fill('# Title\n\n## Fixed heading\n');
   await expect(page.locator('#lint-list')).toContainText('No problems in this document.');
@@ -1707,12 +1708,12 @@ test('MD009 waits for each Source list item, ignores Find, and respects Markdown
   await field.press('Control+Home');
   await expect(page.locator('#lint-list .lint-code', { hasText: 'MD009' })).toHaveCount(0);
   await field.press('Control+f');
-  await expect(field).toHaveValue('- Parent   \n  - Child  \n- Sibling\n');
+  await expect(field).toHaveSource('- Parent   \n  - Child  \n- Sibling\n');
   await page.keyboard.press('Escape');
   await field.press('ArrowDown');
-  await expect(field).toHaveValue('- Parent\n  - Child  \n- Sibling\n');
+  await expect(field).toHaveSource('- Parent\n  - Child  \n- Sibling\n');
   await field.press('ArrowDown');
-  await expect(field).toHaveValue('- Parent\n  - Child  \n- Sibling\n');
+  await expect(field).toHaveSource('- Parent\n  - Child  \n- Sibling\n');
 });
 
 test('MD009 setting keeps warnings deferred and leaves spaces intact when disabled', async ({ page }) => {
@@ -1730,7 +1731,7 @@ test('MD009 setting keeps warnings deferred and leaves spaces intact when disabl
   await expect(page.locator('#lint-list .lint-code', { hasText: 'MD009' })).toHaveCount(0);
   await field.press('Control+End');
   await expect(page.locator('#lint-list')).toContainText('MD009');
-  await expect(field).toHaveValue(value);
+  await expect(field).toHaveSource(value);
 });
 
 for (const mode of ['Visual', 'Hybrid']) {
@@ -1744,7 +1745,7 @@ for (const mode of ['Visual', 'Hybrid']) {
       await field.press('ArrowDown');
     }
     await page.getByRole('button', { name: 'Source', exact: true }).click();
-    await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue('- Parent\n  - Child\n- Sibling   \n');
+    await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource('- Parent\n  - Child\n- Sibling   \n');
   });
 }
 
@@ -1756,12 +1757,12 @@ test('MD009 cleans the departing document before tab switches and file close', a
   await page.getByRole('button', { name: 'New', exact: true }).click();
   await expect(page.getByRole('tab', { name: /Untitled 2/ })).toHaveAttribute('aria-selected', 'true');
   await page.getByRole('tab', { name: /Untitled 1/ }).click();
-  await expect(field).toHaveValue('First\n\nSecond\n');
+  await expect(field).toHaveSource('First\n\nSecond\n');
   await saveDraft(page);
   await field.press('Control+End');
   await field.press('ArrowLeft');
   await page.keyboard.insertText('   ');
-  await expect(field).toHaveValue('First\n\nSecond   \n');
+  await expect(field).toHaveSource('First\n\nSecond   \n');
   await field.press('Control+w');
   await expect(page.getByRole('tab', { name: /Page\.md/ })).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => window.testDesktop.files['C:\\Page.md']?.content)).toBe('First\n\nSecond\n');
@@ -1774,18 +1775,18 @@ test('Source Fix is undoable with Ctrl+Z and Fix All applies every fixable fix a
   await expect(codes).toHaveText(['MD018', 'MD012', 'MD009']);
   const source = page.getByRole('textbox', { name: 'Markdown Source' });
   await page.getByRole('button', { name: 'Fix MD018 On Line 3' }).click();
-  await expect(source).toHaveValue('# Title\n\n## Bad heading\n\n\n\nText   \n');
+  await expect(source).toHaveSource('# Title\n\n## Bad heading\n\n\n\nText   \n');
   await expect(codes).toHaveText(['MD012', 'MD009']);
   await source.press('Control+z');
-  await expect(source).toHaveValue(original);
+  await expect(source).toHaveSource(original);
   await expect(codes).toHaveText(['MD018', 'MD012', 'MD009']);
 
   await page.getByRole('button', { name: 'Fix All', exact: true }).click();
-  await expect(source).toHaveValue('# Title\n\n## Bad heading\n\nText\n');
+  await expect(source).toHaveSource('# Title\n\n## Bad heading\n\nText\n');
   await expect(page.locator('#lint-list')).toContainText('No problems in this document.');
   await expect(page.getByRole('button', { name: 'Fix All', exact: true })).toBeHidden();
   await source.press('Control+z');
-  await expect(source).toHaveValue(original);
+  await expect(source).toHaveSource(original);
 });
 
 test('Visual Fix fallback asks before resetting undo and offers Switch to Source', async ({ page }) => {
@@ -1812,7 +1813,7 @@ test('Visual Fix fallback asks before resetting undo and offers Switch to Source
   await page.getByRole('button', { name: 'Fix MD018 On Line 5' }).click();
   await choice.getByRole('button', { name: 'Switch to Source', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Source', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue('# Title\n\n## Bad heading\n\n## Other\n');
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource('# Title\n\n## Bad heading\n\n## Other\n');
   await expect(page.locator('#lint-list')).toContainText('No problems in this document.');
 });
 
@@ -1835,7 +1836,7 @@ test('BBCode export warnings appear as their own Lint group, follow the dialect,
   await expect(list.locator('.lint-code')).toHaveText(['BB-STEAM-H4', 'BB-STEAM-TASK']);
   await expect(page.locator('#lint-tab-count')).toHaveText('2');
   await list.locator('.lint-row', { hasText: 'BB-STEAM-TASK' }).click();
-  expect(await page.getByRole('textbox', { name: 'Markdown Source' }).evaluate(textarea => textarea.value.slice(0, textarea.selectionStart).split('\n').length)).toBe(9);
+  expect(await page.getByRole('textbox', { name: 'Markdown Source' }).evaluate(textarea => textarea.sourceField.value.slice(0, textarea.sourceField.selectionStart).split('\n').length)).toBe(9);
 
   await page.keyboard.press('Control+,');
   await dialog.getByRole('tab', { name: 'Linting' }).click();
@@ -1861,15 +1862,15 @@ test('BBCode warnings default to .mdbbcode files and the per-file switch writes 
 
   const textarea = page.getByRole('textbox', { name: 'Markdown Source' });
   await toggle.check();
-  await expect(textarea).toHaveValue(`---\nbbcodeLint: true\n---\n${source}`);
+  await expect(textarea).toHaveSource(`---\nbbcodeLint: true\n---\n${source}`);
   await expect(list.locator('.lint-section-heading')).toHaveText('BBCode (Nexus)');
   await expect(list.locator('.lint-code')).toHaveText(['BB-NEXUS-TASK']);
   await expect(page.locator('#lint-bbcode-file')).toHaveAttribute('title', 'On because this file sets bbcodeLint: true.');
   await textarea.press('Control+z');
-  await expect(textarea).toHaveValue(source);
+  await expect(textarea).toHaveSource(source);
   await toggle.check();
   await toggle.uncheck();
-  await expect(textarea).toHaveValue(source);
+  await expect(textarea).toHaveSource(source);
   await expect(list.locator('.lint-section-heading')).toHaveCount(0);
 
   // In Visual the front matter changes in place, without reloading the editor body.
@@ -1877,7 +1878,7 @@ test('BBCode warnings default to .mdbbcode files and the per-file switch writes 
   await toggle.check();
   await expect(list.locator('.lint-section-heading')).toHaveText('BBCode (Nexus)');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(textarea).toHaveValue(`---\nbbcodeLint: true\n---\n${source}`);
+  await expect(textarea).toHaveSource(`---\nbbcodeLint: true\n---\n${source}`);
 
   // A .mdbbcode file shows the group under the default scope.
   await page.evaluate(() => {
@@ -1944,7 +1945,7 @@ test('Folder scope audits Markdown files under the Folder Browser root on demand
   await expect(page.locator('.document-crumb-current')).toHaveAttribute('data-tooltip', 'C:\\Audit\\a.md');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
   await folder.locator('.lint-child', { hasText: 'MD018' }).click();
-  expect(await page.getByRole('textbox', { name: 'Markdown Source' }).evaluate(textarea => textarea.value.slice(0, textarea.selectionStart).split('\n').length)).toBe(3);
+  expect(await page.getByRole('textbox', { name: 'Markdown Source' }).evaluate(textarea => textarea.sourceField.value.slice(0, textarea.sourceField.selectionStart).split('\n').length)).toBe(3);
 
   await page.evaluate(() => { window.testDesktop.slowReads = true; });
   await page.getByRole('button', { name: 'Audit Folder Again', exact: true }).click();
@@ -1967,7 +1968,7 @@ test('Visual opens bold, italic and linked inline code and switching modes keeps
   await expect(page.locator('.tiptap a code')).toHaveText('y');
   await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue(source);
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource(source);
 });
 
 test('a document Visual cannot open falls back to Source with a coded error notice and still saves', async ({ page }) => {
@@ -1980,7 +1981,7 @@ test('a document Visual cannot open falls back to Source with a coded error noti
   await expect(notice).toHaveAttribute('data-error-code', 'MBB-VISUAL-004');
   await expect(page.locator('#notice-text')).toHaveText("Visual mode can't open this document (MBB-VISUAL-004: invalid YAML front matter). Source view keeps it unchanged.");
   await expect(page.getByRole('button', { name: 'Source', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue(source);
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource(source);
   await saveDraft(page);
   expect(await page.evaluate(() => window.testDesktop.files['C:\\Page.md'].content)).toBe(source);
 });
@@ -2000,7 +2001,7 @@ test('block HTML renders sanitized and comments show as chips in Visual and Hybr
   await expect(page.locator('#hybrid-blocks .html-block b')).toHaveText('Bold');
   expect(await page.evaluate(() => window.blockHtmlRan)).toBeUndefined();
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue(source);
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource(source);
   await saveDraft(page);
   expect(await page.evaluate(() => window.testDesktop.files['C:\\Page.md'].content)).toBe(source);
 });
@@ -2024,7 +2025,7 @@ test('clicking an HTML comment in Visual edits its source in place and inserting
   await page.keyboard.type('Added');
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue('Intro\n<!-- new note -->\nOutro\n\n<!-- Added -->\n');
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource('Intro\n<!-- new note -->\nOutro\n\n<!-- Added -->\n');
 });
 
 test('inline HTML tags open in Visual as literal chips and survive Visual and Hybrid unchanged', async ({ page }) => {
@@ -2038,7 +2039,7 @@ test('inline HTML tags open in Visual as literal chips and survive Visual and Hy
   await expect(page.locator('#hybrid-blocks .raw-inline-html').first()).toHaveText('<name>');
   expect(await page.evaluate(() => window.rawHtmlRan)).toBeUndefined();
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue(source);
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource(source);
 });
 
 const savedContent = page => page.evaluate(() => {
@@ -2386,20 +2387,20 @@ test('Windows virtual-key shortcuts respect split Ctrl layouts like BEPO azerty-
   // Source mode: VK_I ('d'), VK_B ('k'), VK_K ('s')
   await setSource(page, 'Hello world');
   await page.evaluate(() => {
-    const area = document.querySelector('#markdown-source');
+    const area = document.querySelector('#markdown-source').sourceField;
     area.focus();
     area.setSelectionRange(0, 5);
   });
   await dispatchCtrl('#markdown-source', 'd', 73);
-  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue('*Hello* world');
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource('*Hello* world');
 
   await page.evaluate(() => {
-    const area = document.querySelector('#markdown-source');
+    const area = document.querySelector('#markdown-source').sourceField;
     area.focus();
     area.setSelectionRange(8, 13);
   });
   await dispatchCtrl('#markdown-source', 'k', 66);
-  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue('*Hello* **world**');
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource('*Hello* **world**');
 
   await dispatchCtrl('#markdown-source', 's', 75);
   await expect(page.locator('#choice-dialog')).toHaveAttribute('open', '');
@@ -2551,7 +2552,8 @@ test('viewport width segmented toggle switches between Page (800px) and Full acr
   await expect(page.locator('#hybrid-editor .cm-content')).toHaveCSS('outline-style', 'none');
 
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  const sourcePagePadding = await page.locator('#markdown-source').evaluate(el => Number.parseFloat(getComputedStyle(el).paddingLeft));
+  const sourceMargin = () => page.locator('#source-editor-wrap .cm-gutters').evaluate(el => el.getBoundingClientRect().width);
+  const sourcePagePadding = await sourceMargin();
   expect(sourcePagePadding).toBeGreaterThan(40);
 
   await fullButton.click();
@@ -2559,7 +2561,7 @@ test('viewport width segmented toggle switches between Page (800px) and Full acr
   await expect(fullButton).toHaveAttribute('aria-pressed', 'true');
   await expect(pageButton).toHaveAttribute('aria-pressed', 'false');
 
-  const sourceFullPadding = await page.locator('#markdown-source').evaluate(el => Number.parseFloat(getComputedStyle(el).paddingLeft));
+  const sourceFullPadding = await sourceMargin();
   expect(sourceFullPadding).toBe(22);
 
   await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
@@ -2733,7 +2735,7 @@ test('external non-intersecting changes auto-sync cleanly and support diff revie
   await expect(page.locator('#notice')).toHaveClass(/sync-info/);
   await expect(page.locator('#notice')).toContainText('Reloaded external changes');
   await expect(page.getByRole('button', { name: 'Resolve Conflict', exact: true })).toBeHidden();
-  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue('Line 1\nLine 2\nLine 3\nLine 4\nDisk line 5');
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource('Line 1\nLine 2\nLine 3\nLine 4\nDisk line 5');
 
   await page.getByRole('button', { name: 'View Diff', exact: true }).click();
   const diffDialog = page.locator('#diff-dialog');
@@ -2759,7 +2761,7 @@ test('external non-intersecting changes auto-sync cleanly and support diff revie
   });
 
   await expect(page.locator('#notice')).toContainText('Auto-synced external changes');
-  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue('Local top\nLine 1\nLine 2\nLine 3\nLine 4');
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource('Local top\nLine 1\nLine 2\nLine 3\nLine 4');
   await expect.poll(() => page.evaluate(() => window.testDesktop.files['C:\\SyncDoc.md'].content)).toBe('Local top\nLine 1\nLine 2\nLine 3\nLine 4');
 
   // Review and revert auto-sync
@@ -2767,7 +2769,7 @@ test('external non-intersecting changes auto-sync cleanly and support diff revie
   await expect(diffDialog).toBeVisible();
   await diffDialog.getByRole('button', { name: 'Revert Sync', exact: true }).click();
   await expect(diffDialog).not.toBeVisible();
-  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue('Local top\nLine 1\nLine 2\nLine 3\nLine 4\nDisk line 5');
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource('Local top\nLine 1\nLine 2\nLine 3\nLine 4\nDisk line 5');
 });
 
 test('conflicting external changes open Diff View with per-hunk merge, context expansion, light/dark and narrow layout', async ({ page }) => {
@@ -2854,7 +2856,7 @@ test('conflicting external changes open Diff View with per-hunk merge, context e
     .join('\n')
     .replace('Conflict A base', 'Conflict A mine')
     .replace('Conflict B base', 'Conflict B mine\nConflict B disk');
-  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue(expectedMerged);
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource(expectedMerged);
   await expect.poll(() => page.evaluate(() => window.testDesktop.files['C:\\ConflictDoc.md'].content)).toBe(expectedMerged);
 
   // Trigger another conflict and verify Load Disk Version + narrow layout fit
@@ -2875,7 +2877,7 @@ test('conflicting external changes open Diff View with per-hunk merge, context e
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await diffDialog.getByRole('button', { name: 'Load Disk Version', exact: true }).click();
   await expect(diffDialog).not.toBeVisible();
-  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue('Fresh disk version');
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource('Fresh disk version');
 });
 
 test('pasting valid Markdown in Visual mode renders formatted blocks without backslash-escaping markers', async ({ page }) => {
@@ -2928,7 +2930,7 @@ test('pasting valid Markdown in Visual mode renders formatted blocks without bac
   // Re-paste and confirm Source preserves markers without backslash escaping
   await dispatchPaste(fullMarkdown);
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  const sourceValue = await page.getByRole('textbox', { name: 'Markdown Source' }).inputValue();
+  const sourceValue = await page.getByRole('textbox', { name: 'Markdown Source' }).evaluate(element => element.sourceField.value);
   expect(sourceValue).toContain('# Guide Title');
   expect(sourceValue).toContain('**Bold** and *italic* and ~~struck~~ and ||spoiler||.');
   expect(sourceValue).toContain('- Bullet one');
@@ -2952,7 +2954,7 @@ test('pasting valid Markdown in Visual mode renders formatted blocks without bac
   await expect(page.locator('.tiptap h1')).toHaveText('My very Title');
   await expect(page.locator('.tiptap h1 strong')).toHaveText('very');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue('# My **very** Title');
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource('# My **very** Title');
 
   // VS Code style wrapper HTML + Markdown plain text still parses Markdown cleanly
   await setSource(page, '');
@@ -3109,7 +3111,7 @@ test('externally deleted dirty files prompt before closing or quitting and recov
   await expect(diffDialog.getByRole('button', { name: 'Close Without Saving', exact: true })).toBeVisible();
   await diffDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(diffDialog).not.toBeVisible();
-  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue('Unsaved local changes');
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource('Unsaved local changes');
 
   // Close Without Saving closes the tab without recreating the file and allows subsequent exit.
   await page.locator('#close-missing').click();
@@ -3232,7 +3234,7 @@ test('variable-length fenced code blocks work in Visual paste, input rules, BBCo
   await page.getByRole('button', { name: 'Close BBCode Preview', exact: true }).click();
 
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue(pastedBlock);
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource(pastedBlock);
 
   // Typing ```` + Space in Visual mode creates a code block and upgrades fence on inner triple backticks.
   await setSource(page, '');
@@ -3242,7 +3244,7 @@ test('variable-length fenced code blocks work in Visual paste, input rules, BBCo
   await expect(page.locator('.tiptap pre code')).toHaveCount(1);
   await page.keyboard.insertText(`Line\n${b3}Code inside code${b3}\nEnd`);
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  const typedSource = await page.getByRole('textbox', { name: 'Markdown Source' }).inputValue();
+  const typedSource = await page.getByRole('textbox', { name: 'Markdown Source' }).evaluate(element => element.sourceField.value);
   expect(typedSource).toBe(`${b4}\nLine\n${b3}Code inside code${b3}\nEnd\n${b4}`);
 
   // Document Outline in Source mode ignores # comments inside 4-backtick blocks and keeps later headings.
@@ -3289,7 +3291,7 @@ test('the Properties panel edits front matter in Visual and stays out of documen
   await page.getByRole('menuitemradio', { name: 'Number' }).click();
   await panel.getByRole('spinbutton', { name: 'rating Value' }).fill('4.5');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(textarea).toHaveValue('---\ntitle: "Hello: World"\ntags:\n  - alpha\n  - beta\ndraft: true\nrating: 4.5\n---\n\n# Body\n');
+  await expect(textarea).toHaveSource('---\ntitle: "Hello: World"\ntags:\n  - alpha\n  - beta\ndraft: true\nrating: 4.5\n---\n\n# Body\n');
 
   // Removing goes through the row menu and can be undone.
   await page.getByRole('button', { name: 'Visual', exact: true }).click();
@@ -3308,7 +3310,7 @@ test('the Properties panel edits front matter in Visual and stays out of documen
   await panel.locator('.property-key').first().press('Alt+ArrowDown');
   await expect.poll(() => propertyKeys(panel)).toEqual(['tags', 'name', 'draft', 'rating']);
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(textarea).toHaveValue('---\ntags:\n  - alpha\n  - beta\nname: "Hello: World"\ndraft: true\nrating: 4.5\n---\n\n# Body\n');
+  await expect(textarea).toHaveSource('---\ntags:\n  - alpha\n  - beta\nname: "Hello: World"\ndraft: true\nrating: 4.5\n---\n\n# Body\n');
 });
 
 test('the Properties panel collapses, remembers its state and follows the setting', async ({ page }) => {
@@ -3350,7 +3352,7 @@ test('Hybrid slash command and Ctrl+; add properties to a document without front
   await name.press('Enter');
   await page.locator('.properties-panel').getByRole('textbox', { name: 'status Value' }).fill('draft');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(textarea).toHaveValue('---\nstatus: draft\n---\nIntro\n\n');
+  await expect(textarea).toHaveSource('---\nstatus: draft\n---\nIntro\n\n');
 
   await setSource(page, 'Other\n');
   await page.getByRole('button', { name: 'Visual', exact: true }).click();
@@ -3360,7 +3362,7 @@ test('Hybrid slash command and Ctrl+; add properties to a document without front
   await page.keyboard.press('Escape');
   await expect(page.locator('.properties-panel .property-row')).toHaveCount(0);
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(textarea).toHaveValue('Other\n');
+  await expect(textarea).toHaveSource('Other\n');
 });
 
 // ==> Section 10 - Source Line Delete & Quick Command Palette (F1) <==
@@ -3369,12 +3371,12 @@ test('Source mode Shift+Delete removes the current line while keeping trailing n
   const textarea = page.getByRole('textbox', { name: 'Markdown Source' });
   await textarea.evaluate(element => {
     element.focus();
-    element.setSelectionRange(13, 13);
+    element.sourceField.setSelectionRange(13, 13);
   });
   await textarea.press('Shift+Delete');
-  await expect(textarea).toHaveValue('First line\nThird line\n');
+  await expect(textarea).toHaveSource('First line\nThird line\n');
   await textarea.press('Shift+Delete');
-  await expect(textarea).toHaveValue('First line\n');
+  await expect(textarea).toHaveSource('First line\n');
 });
 
 test('Quick Command Palette (F1) loads on demand and jumps headings, switches tabs, toggles modes/preview, and copies or exports BBCode', async ({ page }) => {
@@ -3455,7 +3457,7 @@ test('Quick Command Palette (F1) loads on demand and jumps headings, switches ta
   await input.fill('#trouble');
   await input.press('Enter');
   const sourceCaretLine = await page.getByRole('textbox', { name: 'Markdown Source' }).evaluate(ta => {
-    return ta.value.slice(0, ta.selectionStart).split('\n').length;
+    return ta.sourceField.value.slice(0, ta.sourceField.selectionStart).split('\n').length;
   });
   expect(sourceCaretLine).toBe(9);
 
@@ -3529,7 +3531,7 @@ test('wiki backlinks ([[Page]] and [[Page|Alias]]) render in Visual and Hybrid, 
   await expect(page.getByRole('textbox', { name: 'Active Block Markdown' })).toContainText('[[Typed_Page|Display Name]]');
 
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue(
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource(
     'See [[Folder/Mod_Guide]] and **[[Important_Page|Custom Alias]]** beside `[[Raw Code]]`. plus [[Typed_Page|Display Name]]!\n',
   );
 
@@ -3624,7 +3626,7 @@ test('paste without formatting via Ctrl+Shift+V and Ctrl+Shift+Insert inserts pl
   await page.locator('#markdown-source').press('End');
   await page.evaluate(() => navigator.clipboard.writeText('> [!note] **Callout Title**'));
   await page.keyboard.press('Control+Shift+Insert');
-  await expect(page.locator('#markdown-source')).toHaveValue('Prefix Callout Title');
+  await expect(page.locator('#markdown-source')).toHaveSource('Prefix Callout Title');
 });
 
 test('regex find and replace and quick-insert cheat sheet work across modes', async ({ page }) => {
@@ -3664,7 +3666,7 @@ test('regex find and replace and quick-insert cheat sheet work across modes', as
 
   // Replace All in Source, Hybrid, and Visual.
   await page.getByRole('button', { name: 'Replace All', exact: true }).click();
-  await expect(page.locator('#markdown-source')).toHaveValue('10:item\n\n205:item\n');
+  await expect(page.locator('#markdown-source')).toHaveSource('10:item\n\n205:item\n');
 
   await page.getByRole('button', { name: 'Visual', exact: true }).click();
   await findField.fill('(\\d+):(\\w+)');
@@ -3679,7 +3681,7 @@ test('regex find and replace and quick-insert cheat sheet work across modes', as
   await expect(page.locator('#find-count')).toHaveText('1 / 1');
   await page.getByRole('button', { name: 'Replace All', exact: true }).click();
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.locator('#markdown-source')).toHaveValue('item#10\n\nitem#205\n');
+  await expect(page.locator('#markdown-source')).toHaveSource('item#10\n\nitem#205\n');
 });
 
 test('Regex cheat sheet persists state across reopen and reload while Esc closes Find and Replace', async ({ page }) => {
@@ -3832,7 +3834,7 @@ test('Toggle blocks support > creation, quote creation via quote mark, Shift+Ent
 
   // Nexus BBCode exports toggle title/body and single newline tight heading spacing.
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  const md = await page.locator('#markdown-source').inputValue();
+  const md = await page.locator('#markdown-source').evaluate(element => element.sourceField.value);
   expect(md).toContain('<details>\n<summary>My Toggle</summary>\n\nInside body\n\n</details>');
   expect(md).toContain('# Heading Tight\nTight text');
   expect(md).toContain('> Quoted block');
@@ -3899,7 +3901,7 @@ test('per-file Disabled Linting Rules works from Lint panel RMB menu and Propert
   await expect(page.locator('#lint-list .lint-group', { hasText: 'MD018' })).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.locator('#markdown-source')).toHaveValue(/lintDisable: \[MD009, MD018\]/);
+  await expect(page.locator('#markdown-source')).toHaveSource(/lintDisable: \[MD009, MD018\]/);
 
   // Removing chip re-enables MD009.
   await page.getByRole('button', { name: 'Visual', exact: true }).click();
@@ -3925,7 +3927,7 @@ test('Combined Heading Toggle and Underline work across Visual, Hybrid, Source a
 
   // Verify Markdown serialization.
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.locator('#markdown-source')).toHaveValue(/<details>\n<summary><h2>Spoiler Section<\/h2><\/summary>\n\nPlain <u>underlined<\/u>\n\n<\/details>/);
+  await expect(page.locator('#markdown-source')).toHaveSource(/<details>\n<summary><h2>Spoiler Section<\/h2><\/summary>\n\nPlain <u>underlined<\/u>\n\n<\/details>/);
 
   // Verify Hybrid preview underline & heading rendering.
   await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
@@ -3963,7 +3965,7 @@ test('Ctrl+Enter toggles tasks in block selection mode without dropping selectio
   await page.keyboard.press('Control+Enter');
   await expect(page.locator('.multi-block-bar')).toBeVisible();
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.locator('#markdown-source')).toHaveValue('- [ ] Task alpha\n- [x] Task beta\n');
+  await expect(page.locator('#markdown-source')).toHaveSource('- [ ] Task alpha\n- [x] Task beta\n');
 });
 
 test('full outline always scrolls vertically in both docked and floating panels without horizontal wrap', async ({ page }) => {
@@ -4030,7 +4032,7 @@ test('centered tight Shift+Enter headings survive Source-Visual-Save round trips
   await page.keyboard.press('End');
   await page.keyboard.type(' Edited');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  const savedSource = await page.locator('#markdown-source').inputValue();
+  const savedSource = await page.locator('#markdown-source').evaluate(element => element.sourceField.value);
   expect(savedSource).toContain('## Header 2 Edited\n\n</div>\nFirst paragraph, tight spacing.');
   expect(savedSource).toContain('## Header 3\n\n</div>\n<div style="text-align: center">\n\nCentered tight body.');
 
@@ -4135,7 +4137,7 @@ test('Ctrl+D duplicates toggle once across Visual/Hybrid/Source, Windows path pa
   await expect(page.locator('.hybrid-block:not(.blank-block)')).toHaveCount(3);
 
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  const srcBefore = await page.getByLabel('Markdown Source', { exact: true }).inputValue();
+  const srcBefore = await page.getByLabel('Markdown Source', { exact: true }).evaluate(element => element.sourceField.value);
   expect(srcBefore.match(/<summary>My Toggle<\/summary>/g)?.length).toBe(3);
 
   // Pasting a Windows path with \-- into Visual keeps literal \-- instead of stripping backslash.
@@ -4182,10 +4184,12 @@ test('Find highlights all matches and regex groups across Visual and Source and 
   expect(activeBox.y).toBeGreaterThanOrEqual(hostBox.y);
   expect(activeBox.y + activeBox.height).toBeLessThanOrEqual(hostBox.y + hostBox.height + 2);
 
-  // Source search backdrop shows group highlights too.
+  // Source highlights the matches and groups it has drawn, and centers the active one.
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.locator('#source-search-backdrop .search-match')).toHaveCount(45);
-  await expect(page.locator('#source-search-backdrop .search-group-1')).toHaveCount(45);
+  await page.getByRole('button', { name: 'Previous Match', exact: true }).click();
+  await expect(page.locator('#markdown-source .search-match-active.search-group-1')).toBeInViewport();
+  await expect(page.locator('#markdown-source .search-match-active.search-group-2')).toBeInViewport();
+  expect(await page.locator('#markdown-source .search-match-start').count()).toBeGreaterThan(5);
 });
 
 test('Ligatures support Aesthetic (default) and Replace (with Backspace revert) and exclude code', async ({ page }) => {
@@ -4216,7 +4220,7 @@ test('Ligatures support Aesthetic (default) and Replace (with Backspace revert) 
   await expect(page.locator('.hybrid-preview .ligature-aesthetic')).toHaveCount(1);
 
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.getByLabel('Markdown Source', { exact: true })).toHaveValue('Arrow -> right and `keep -> raw`\n\n```\ncode != ligature\n```');
+  await expect(page.getByLabel('Markdown Source', { exact: true })).toHaveSource('Arrow -> right and `keep -> raw`\n\n```\ncode != ligature\n```');
 
   // Switch to Replace in Settings > General, type <->, confirm ASCII -> unicode and Backspace reverts.
   await page.keyboard.press('Control+,');
@@ -4649,7 +4653,7 @@ test('MDBB-017: Enter in nested bullet list with trailing whitespace never inser
   await expect(visual.locator('li > ul > li')).toHaveCount(2);
 
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  const src = await page.locator('#markdown-source').inputValue();
+  const src = await page.locator('#markdown-source').evaluate(element => element.sourceField.value);
   expect(src).not.toContain('&nbsp;');
 
   await page.getByRole('button', { name: 'Visual', exact: true }).click();
@@ -4781,13 +4785,13 @@ test('MDBB-011: #heading autocomplete, Ctrl+K #anchor, toggle auto-expand, and d
   // Mid-line # opens heading autocomplete; choosing Hidden Target inserts [Hidden Target](#hidden-target).
   const sourceField = page.locator('#markdown-source');
   await sourceField.click();
-  await sourceField.evaluate(el => { el.selectionStart = el.selectionEnd = el.value.length; });
+  await sourceField.evaluate(el => { el.sourceField.setSelectionRange(el.sourceField.length, el.sourceField.length); });
   await sourceField.type('#hid');
   const picker = page.locator('.file-link-picker');
   await expect(picker).toBeVisible();
   await expect(picker.locator('.file-link-item')).toHaveCount(1);
   await page.keyboard.press('Enter');
-  await expect(sourceField).toHaveValue(/\[Hidden Target\]\(#hidden-target\)/);
+  await expect(sourceField).toHaveSource(/\[Hidden Target\]\(#hidden-target\)/);
 
   // Add duplicate anchor link and non-matching line-start # check.
   await sourceField.type(' and ');
@@ -4795,7 +4799,7 @@ test('MDBB-011: #heading autocomplete, Ctrl+K #anchor, toggle auto-expand, and d
   await expect(picker).toBeVisible();
   await expect(picker.locator('.file-link-item')).toHaveCount(2);
   await page.keyboard.press('Enter');
-  await expect(sourceField).toHaveValue(/\[Details\]\(#details\)/);
+  await expect(sourceField).toHaveSource(/\[Details\]\(#details\)/);
 
   // Ctrl+K accepts #anchor in Visual mode.
   await page.getByRole('button', { name: 'Visual', exact: true }).click();
@@ -4861,7 +4865,7 @@ test('MDBB-005: lazy syntax highlighting colors JS and BBCode code blocks in Vis
   await previews.nth(1).click();
   await expect(previews.first().locator('pre .tok-keyword', { hasText: 'const' })).toBeVisible();
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.locator('#markdown-source')).toHaveValue(md);
+  await expect(page.locator('#markdown-source')).toHaveSource(md);
 });
 
 test('MDBB-004: undo and redo survive tab switches, Source programmatic edits, and Visual <-> Hybrid <-> Source mode switches', async ({ page }) => {
@@ -4879,7 +4883,7 @@ test('MDBB-004: undo and redo survive tab switches, Source programmatic edits, a
   const sourceField = page.locator('#markdown-source');
   await sourceField.fill('Tab B line');
   await page.keyboard.press('Control+d');
-  await expect(sourceField).toHaveValue('Tab B line\nTab B line');
+  await expect(sourceField).toHaveSource('Tab B line\nTab B line');
 
   // Switch back to Tab A (still Visual): Ctrl+Z undoes Tab A edit without affecting Tab B, Ctrl+Y redoes it!
   await page.locator('#tabs .tab-group .tab').first().click();
@@ -4891,14 +4895,14 @@ test('MDBB-004: undo and redo survive tab switches, Source programmatic edits, a
 
   // Cross-mode: switch Tab A Visual -> Source -> Ctrl+Z undoes Visual edit; 2nd Ctrl+Z undoes initial fill; 3rd Ctrl+Z stays empty without leaking Tab B; switch -> Hybrid -> Ctrl+Y twice redoes both steps!
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(sourceField).toHaveValue('Tab A initial edited');
+  await expect(sourceField).toHaveSource('Tab A initial edited');
   await page.keyboard.press('Control+z');
-  await expect(sourceField).toHaveValue('Tab A initial');
+  await expect(sourceField).toHaveSource('Tab A initial');
   await page.keyboard.press('Control+z');
-  await expect(sourceField).toHaveValue('');
+  await expect(sourceField).toHaveSource('');
   // Pressing Ctrl+Z when Source undo stack is empty never leaks Tab B's text.
   await page.keyboard.press('Control+z');
-  await expect(sourceField).toHaveValue('');
+  await expect(sourceField).toHaveSource('');
 
   await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
   await page.keyboard.press('Control+y');
@@ -4908,9 +4912,9 @@ test('MDBB-004: undo and redo survive tab switches, Source programmatic edits, a
 
   // Switch back to Tab B (Source) -> Ctrl+Z undoes duplicate line, leaving single 'Tab B line'.
   await page.locator('#tabs .tab-group .tab').nth(1).click();
-  await expect(sourceField).toHaveValue('Tab B line\nTab B line');
+  await expect(sourceField).toHaveSource('Tab B line\nTab B line');
   await page.keyboard.press('Control+z');
-  await expect(sourceField).toHaveValue('Tab B line');
+  await expect(sourceField).toHaveSource('Tab B line');
 
   // Undo history stays in memory only and is never written to session.json.
   const sessionHasUndo = await page.evaluate(() => JSON.stringify(window.testDesktop.session || {}).includes('undoStack'));
@@ -4955,7 +4959,7 @@ test('MDBB-030: signed-URL retry preserves query params, Rust proxy rescues hotl
   await expect(proxiedImg).not.toHaveAttribute('data-broken', 'true');
   await expect(proxiedImg).toHaveAttribute('src', /^blob:|^data:/);
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.locator('#markdown-source')).toHaveValue(`![Blocked](${blockedUrl})`);
+  await expect(page.locator('#markdown-source')).toHaveSource(`![Blocked](${blockedUrl})`);
 
   // 3) Extensionless Steam UGC CDN URL auto-embeds on empty-selection paste in Visual.
   const ugcUrl = 'https://images.steamusercontent.com/ugc/2484385094933417632/4215D3C2B049A0522A9E/';
@@ -5015,11 +5019,11 @@ test('MDBB-001: 270 KB Markdown file loads and edits cleanly across Source, Visu
   const sourceField = page.locator('#markdown-source');
   await expect(sourceField).toBeVisible();
   await sourceField.click();
-  await sourceField.evaluate(el => { el.selectionStart = el.selectionEnd = 22; });
+  await sourceField.evaluate(el => { el.sourceField.setSelectionRange(22, 22); });
   await page.keyboard.type(' Source');
-  await expect(sourceField).toHaveValue(/^# Huge Document Visual Source\n/);
+  await expect(sourceField).toHaveSource(/^# Huge Document Visual Source\n/);
   await page.keyboard.press('Control+z');
-  await expect(sourceField).toHaveValue(/^# Huge Document Visual\n/);
+  await expect(sourceField).toHaveSource(/^# Huge Document Visual\n/);
 
   // Hybrid: mounts with off-screen lazy preview placeholders and hydrates approaching blocks on scroll.
   await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
@@ -5055,7 +5059,7 @@ test('MDBB-044: Toggle Line Numbers works across Source, Hybrid, and Visual mode
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await expect(toggle).toHaveAttribute('data-tooltip', 'Show Line Numbers');
   await expect(page.locator('#editor-primary')).toHaveAttribute('data-line-numbers', 'off');
-  await expect(page.locator('.source-ln-row, .hybrid-line-number, .cm-lineNumbers, .visual-line-num')).toHaveCount(0);
+  await expect(page.locator('.hybrid-line-number, .cm-lineNumbers, .visual-line-num')).toHaveCount(0);
 
   await setSource(page, doc);
 
@@ -5067,22 +5071,22 @@ test('MDBB-044: Toggle Line Numbers works across Source, Hybrid, and Visual mode
   await expect.poll(() => page.evaluate(() => window.testDesktop.session?.lineNumbers)).toBe(true);
 
   // Source mode: exact 1-based physical lines, soft wrap does not add extra numbers.
-  const rows = page.locator('#source-line-gutter .source-ln-row');
+  const rows = page.locator('#source-editor-wrap .cm-lineNumbers .cm-gutterElement').filter({ visible: true });
   await expect(rows).toHaveCount(13);
-  await expect(rows.nth(0).locator('.source-ln-num')).toHaveText('1');
-  await expect(rows.nth(4).locator('.source-ln-num')).toHaveText('5');
-  await expect(rows.nth(12).locator('.source-ln-num')).toHaveText('13');
+  await expect(rows.nth(0)).toHaveText('1');
+  await expect(rows.nth(4)).toHaveText('5');
+  await expect(rows.nth(12)).toHaveText('13');
   const wrappedBox = await rows.nth(6).boundingBox();
   const afterWrappedBox = await rows.nth(7).boundingBox();
   expect(wrappedBox.height).toBeGreaterThan(30);
   expect(afterWrappedBox.y).toBeGreaterThanOrEqual(wrappedBox.y + wrappedBox.height - 1);
 
   // Verify Page and Full widths keep source numbers visible without clipping.
-  const sourceNumPage = await rows.nth(4).locator('.source-ln-num').boundingBox();
+  const sourceNumPage = await rows.nth(4).boundingBox();
   expect(sourceNumPage.x).toBeGreaterThanOrEqual(0);
   await page.locator('#viewport-full').click();
   await expect(page.locator('#editor-primary')).toHaveAttribute('data-viewport', 'full');
-  const sourceNumFull = await rows.nth(4).locator('.source-ln-num').boundingBox();
+  const sourceNumFull = await rows.nth(4).boundingBox();
   expect(sourceNumFull.x).toBeGreaterThanOrEqual(0);
   await page.locator('#viewport-page').click();
 
@@ -5133,7 +5137,7 @@ test('MDBB-044: Toggle Line Numbers works across Source, Hybrid, and Visual mode
   await page.keyboard.press('Enter');
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await expect(page.locator('#editor-primary')).toHaveAttribute('data-line-numbers', 'off');
-  await expect(page.locator('.source-ln-row, .hybrid-line-number, .cm-lineNumbers, .visual-line-num')).toHaveCount(0);
+  await expect(page.locator('.hybrid-line-number, .cm-lineNumbers, .visual-line-num')).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => window.testDesktop.session?.lineNumbers)).toBe(false);
 });
 
@@ -5168,8 +5172,8 @@ test('MDBB-042: Properties Sync Output configures targets, syncs on edit/autosav
   // Verify YAML serialization and 750 ms autosave syncing all three targets.
   await page.getByRole('button', { name: 'Source', exact: true }).click();
   const textarea = page.getByRole('textbox', { name: 'Markdown Source' });
-  await expect(textarea).toHaveValue(/syncTo:\n\s+- path: \.txt\n\s+format: bbcode\n\s+- path: plain\.txt\n\s+format: plain\n\s+- path: body\.md\n\s+format: markdown/);
-  const updatedSource = (await textarea.inputValue()).replace('Use `code` here', 'Updated **line**');
+  await expect(textarea).toHaveSource(/syncTo:\n\s+- path: \.txt\n\s+format: bbcode\n\s+- path: plain\.txt\n\s+format: plain\n\s+- path: body\.md\n\s+format: markdown/);
+  const updatedSource = (await textarea.evaluate(element => element.sourceField.value)).replace('Use `code` here', 'Updated **line**');
   await textarea.fill(updatedSource);
   await expect.poll(() => page.evaluate(() => window.testDesktop.files['C:\\Mod\\description.txt']?.content)).toBe('[h1]Mod[/h1]\nUpdated [b]line[/b]');
   await expect.poll(() => page.evaluate(() => window.testDesktop.files['C:\\Mod\\plain.txt']?.content)).toBe('Mod\nUpdated line');
@@ -5239,7 +5243,7 @@ test('arrow keys step out of inline code and back in', async ({ page }) => {
   await expect(page.locator('.code-exit-caret')).toHaveCount(0);
   await expect(page.locator('.tiptap code')).toHaveText('codeXY');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.getByLabel('Markdown Source', { exact: true })).toHaveValue('Use `codeXY` out');
+  await expect(page.getByLabel('Markdown Source', { exact: true })).toHaveSource('Use `codeXY` out');
 });
 
 test('typed addresses and Markdown links become links in their own undo step', async ({ page }) => {
@@ -5308,7 +5312,7 @@ test('ArrowDown and ArrowUp cross line breaks beside an image', async ({ page })
   await page.keyboard.press('Home');
   await page.keyboard.type('1');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.getByLabel('Markdown Source', { exact: true })).toHaveValue(`1![a](${pixel})  \n2![b](${pixel})  \n3last`);
+  await expect(page.getByLabel('Markdown Source', { exact: true })).toHaveSource(`1![a](${pixel})  \n2![b](${pixel})  \n3last`);
 });
 
 test('Enter goes down a table column and adds a row at the end, and Tab adds one after the last cell', async ({ page }) => {
@@ -5337,7 +5341,7 @@ test('footer counts the selection in every mode', async ({ page }) => {
   const stats = page.locator('#document-stats');
   await setSource(page, 'One **two** three\n\nfour');
   await expect(stats).toHaveText('4 Words · 23 Characters');
-  await page.getByLabel('Markdown Source', { exact: true }).evaluate(field => field.setSelectionRange(0, 11));
+  await page.getByLabel('Markdown Source', { exact: true }).evaluate(field => field.sourceField.setSelectionRange(0, 11));
   await expect(stats).toHaveText('2 of 4 Words · 11 of 23 Characters');
   await page.getByRole('button', { name: 'Visual', exact: true }).click();
   await expect(stats).toHaveText('4 Words · 23 Characters');
@@ -5373,7 +5377,7 @@ test('hovering a heading offers a button that copies its link', async ({ page })
 
 test('highlights and emoji work while typing in Visual and Hybrid', async ({ page }) => {
   await setSource(page, 'Start');
-  const source = () => page.getByLabel('Markdown Source', { exact: true }).evaluate(field => field.value.trim());
+  const source = () => page.getByLabel('Markdown Source', { exact: true }).evaluate(field => field.sourceField.value.trim());
   const picker = page.getByRole('listbox', { name: 'Insert Emoji' });
   await page.getByRole('button', { name: 'Visual', exact: true }).click();
   await page.locator('.tiptap p').click();
@@ -5464,7 +5468,7 @@ for (const mode of ['Visual', 'Hybrid']) test(`rich text from other apps pastes 
     await target.click();
     await paste(target, html);
     await page.getByRole('button', { name: 'Source', exact: true }).click();
-    results[app] = squeeze(await page.getByLabel('Markdown Source', { exact: true }).inputValue());
+    results[app] = squeeze(await page.getByLabel('Markdown Source', { exact: true }).evaluate(element => element.sourceField.value));
   }
   expect(results).toEqual(Object.fromEntries(Object.entries(RICH_PASTES).map(([app, [, markdown]]) => [app, markdown])));
 });

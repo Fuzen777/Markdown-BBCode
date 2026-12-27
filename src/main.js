@@ -1,4 +1,5 @@
 // ==> Section 1 - Application Services <==
+import { keepLineEndings } from './line-endings.js';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
@@ -201,15 +202,14 @@ function handleExternalSync(documentRecord, info) {
     const scroller = activeEditorScroller();
     const scrollTop = scroller?.scrollTop ?? 0;
     const isSource = editor.sourceMode();
-    const selStart = isSource ? elements['markdown-source'].selectionStart : 0;
-    const selEnd = isSource ? elements['markdown-source'].selectionEnd : 0;
-    const wasFocused = isSource && document.activeElement === elements['markdown-source'];
+    const { selectionStart, selectionEnd } = editor.sourceElement;
+    const wasFocused = isSource && editor.sourceElement.hasFocus();
     showDocument();
-    if (scroller) scroller.scrollTop = scrollTop;
-    if (wasFocused) {
-      const len = elements['markdown-source'].value.length;
-      elements['markdown-source'].focus();
-      elements['markdown-source'].setSelectionRange(Math.min(selStart, len), Math.min(selEnd, len));
+    const shownScroller = activeEditorScroller();
+    if (shownScroller) shownScroller.scrollTop = scrollTop;
+    if (wasFocused && editor.sourceMode()) {
+      editor.sourceElement.focus();
+      editor.sourceElement.setSelectionRange(selectionStart, selectionEnd);
     }
   }
   if (info.needsWrite) {
@@ -405,7 +405,7 @@ function toggleBBCodePreview(forceOpen) {
 function activeEditorScroller() {
   if (editor.mode === 'visual') return elements['visual-editor'];
   if (editor.mode === 'hybrid') return elements['hybrid-editor'];
-  return elements['markdown-source'];
+  return editor.sourceElement.scroller;
 }
 
 function activeEditorBlockElements() {
@@ -497,7 +497,7 @@ function selectedSearchText() {
     const { from, to, empty } = editor.hybridView.code.state.selection.main;
     return empty ? '' : editor.hybridView.code.state.doc.sliceString(from, to);
   }
-  if (editor.sourceMode()) return elements['markdown-source'].value.slice(elements['markdown-source'].selectionStart, elements['markdown-source'].selectionEnd);
+  if (editor.sourceMode()) return editor.sourceElement.selectedText();
   return '';
 }
 
@@ -852,9 +852,8 @@ function capture({ typing = false } = {}) {
   editor.flushPendingVisualWork?.();
   const currentValue = editor.val();
   if (currentValue === baselineValue) return;
-  store.active.content = currentValue;
+  store.active.content = editor.sourceMode() ? keepLineEndings(store.active.content, currentValue) : currentValue;
   baselineValue = currentValue;
-  editor.refreshSourceLineNumbers?.();
   queueEditingBlockUpdate();
   render();
   findReplace?.syncOnEdit();
@@ -999,11 +998,18 @@ function visibleCaretOffset() {
 
 // Scrolls until the caret is this far from the top of the view, always leaving its line in view.
 function scrollCaretTo(offset) {
-  const caret = editor.caretRect();
-  if (!caret) return;
   const scroller = activeEditorScroller();
-  const highest = Math.max(0, scroller.clientHeight - (caret.bottom - caret.top) - 24);
-  scroller.scrollTop += caret.top - scroller.getBoundingClientRect().top - Math.max(0, Math.min(offset, highest));
+  // Source only estimates where undrawn text is, so measure again once the caret's line is near.
+  for (let pass = 0; pass < 4; pass++) {
+    const caret = editor.caretRect();
+    if (!caret) return;
+    const highest = Math.max(0, scroller.clientHeight - (caret.bottom - caret.top) - 24);
+    const distance = caret.top - scroller.getBoundingClientRect().top - Math.max(0, Math.min(offset, highest));
+    if (Math.abs(distance) < 1) return;
+    scroller.scrollTop += distance;
+    if (!editor.sourceMode()) return;
+    editor.sourceElement.measure();
+  }
 }
 
 // Opens Source at the selection, or at `range` (offsets in the document's Markdown), a third of the way down.
@@ -1224,8 +1230,8 @@ async function cleanDepartedBlocks(session) {
       const end = mappedOffset(field.selectionEnd, edits);
       const direction = field.selectionDirection;
       const edit = diffEdit(text, next);
-      if (document.activeElement === field) applySourceTextEdit(edit);
-      else field.setRangeText(edit.insert, edit.from, edit.to);
+      if (field.hasFocus()) applySourceTextEdit(edit);
+      else field.replaceRange(edit.from, edit.to, edit.insert);
       field.setSelectionRange(start, end, direction);
       if (original.includes('\r\n') && original.replace(/\r\n/g, '\n') === text) {
         let raw = original;
@@ -1367,24 +1373,19 @@ function syncLintMarkers() {
 
 // ==> Lint Quick Fixes - every fix goes through the editor and then capture()/autosave <==
 function applySourceTextEdit(edit) {
-  const textarea = elements['markdown-source'];
-  const expected = applyEdit(textarea.value, edit);
-  textarea.focus();
-  textarea.setSelectionRange(edit.from, edit.to);
-  editor?.syncSnapshotSelection?.();
-  editor?.breakHistoryCoalescing?.();
-  let applied = false;
-  try {
-    // execCommand keeps the edit on the textarea's native undo stack when available.
-    applied = edit.insert ? document.execCommand('insertText', false, edit.insert) : edit.from === edit.to || document.execCommand('delete');
-  } catch { applied = false; }
-  if (!applied || textarea.value !== expected) {
-    textarea.value = expected;
-    textarea.dispatchEvent(new Event('input', { bubbles: true }));
-  }
-  const caret = edit.from + edit.insert.length;
-  textarea.setSelectionRange(caret, caret);
-  editor?.recordHistoryChange?.({ force: true });
+  const field = editor.sourceElement;
+  field.focus();
+  editor.syncSnapshotSelection();
+  editor.breakHistoryCoalescing();
+  field.replaceRange(edit.from, edit.to, edit.insert, { notify: true });
+  field.scrollTo(field.selectionStart, 'nearest');
+  editor.breakHistoryCoalescing();
+}
+
+// Source counts each line break as one character; edits computed on a file with \r\n are moved to match.
+function sourceEditFor(edit, text) {
+  const offset = at => at - (text.slice(0, at).match(/\r\n/g)?.length ?? 0);
+  return { from: offset(edit.from), to: offset(edit.to), insert: edit.insert.replaceAll('\r\n', '\n') };
 }
 
 async function confirmVisualFix() {
@@ -1396,6 +1397,11 @@ async function confirmVisualFix() {
 // Applies one edit computed against `expectedText`; returns false when the document has moved on.
 async function applyLintEdit(edit, expectedText) {
   capture();
+  if (editor.sourceMode() && expectedText.includes('\r\n')) {
+    if (store.active.content !== expectedText) return false;
+    applySourceTextEdit(sourceEditFor(edit, expectedText));
+    return true;
+  }
   if (editor.val() !== expectedText) return false;
   if (editor.mode === 'visual') {
     // Preferred: patch only the changed top-level blocks as one undoable transaction (Ctrl+Z/Ctrl+Y).
@@ -1408,9 +1414,7 @@ async function applyLintEdit(edit, expectedText) {
     const choice = await confirmVisualFix();
     if (choice === 'cancel') return true;
     if (choice === 'source') {
-      if (editor.val() !== expectedText) return false;
-      applySourceTextEdit(edit);
-      return true;
+      return applyLintEdit(edit, expectedText);
     }
     const scroller = activeEditorScroller();
     const scrollTop = scroller?.scrollTop ?? 0;
@@ -2594,7 +2598,7 @@ function keyboardShortcut(event) {
   const inPlainInput = Boolean(target && (
     elements['find-bar'].contains(target)
     || (target.matches('input, select') && !target.matches('#visual-editor input[type="checkbox"], #hybrid-blocks input[type="checkbox"]'))
-    || (target.matches('textarea') && target !== elements['markdown-source'])
+    || target.matches('textarea')
     || target.closest('.properties-panel, .properties-menu, .html-block-editor')
   ));
   const inPreview = Boolean(target && elements['bbcode-preview-pane'].contains(target));
@@ -2896,7 +2900,7 @@ async function initialize() {
   };
   editor = new MarkdownEditor(
     elements['visual-editor'],
-    elements['markdown-source'],
+    elements['source-editor-wrap'],
     capture,
     () => { renderFormatting(); queueEditingBlockUpdate(); queueDocumentStats(); },
     (command, value) => {
@@ -3065,7 +3069,7 @@ async function initialize() {
     const inPlainInput = Boolean(target && (
       elements['find-bar'].contains(target)
       || target.matches('input, select')
-      || (target.matches('textarea') && target !== elements['markdown-source'])
+      || target.matches('textarea')
       || target.closest('.properties-panel, .properties-menu, .html-block-editor')
     ));
     if (anyDialogOpen() || inPlainInput || (target && elements['bbcode-preview-pane'].contains(target)) || editor.readonly) return;
@@ -3145,13 +3149,13 @@ async function initialize() {
     else elements['bbcode-preview-pane'].style.height = '';
     folderBrowser?.applyVisibility();
   });
-  for (const scroller of [elements['visual-editor'], elements['hybrid-editor'], elements['markdown-source']]) {
-    scroller.addEventListener('scroll', syncScrollFromEditor);
+  for (const scroller of [elements['visual-editor'], elements['hybrid-editor'], elements['source-editor-wrap']]) {
+    // Source scrolls inside its wrapper, so listen on the way down.
+    scroller.addEventListener('scroll', syncScrollFromEditor, true);
   }
   elements['bbcode-preview-output'].addEventListener('scroll', syncScrollFromPreview);
   elements.new.onclick = () => runAction(newDocument);
   document.addEventListener('focusin', queueEditingBlockUpdate);
-  elements['markdown-source'].addEventListener('selectionchange', () => { queueEditingBlockUpdate(); queueDocumentStats(); });
   installHeadingAnchor(elements['editor-primary'], text => navigator.clipboard.writeText(text));
   elements.open.onclick = () => runAction(async () => {
     const paths = await open({ multiple: true, filters: [{ name: 'Editor Documents', extensions: ['mdbbcode', 'md', 'markdown', 'txt'] }] });

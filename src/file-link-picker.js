@@ -4,38 +4,6 @@ import { fileIconName, fileTypeForEntry } from './folder-browser-model.js';
 import { detectEmojiTrigger, detectFileLinkTrigger, linkTitleFromFile } from './file-link-index.js';
 export { detectFileLinkTrigger };
 
-export function getTextareaCaretRect(textarea, position) {
-  const rect = textarea.getBoundingClientRect();
-  const style = window.getComputedStyle(textarea);
-  const mirror = document.createElement('div');
-  for (const prop of [
-    'boxSizing', 'width', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
-    'borderTopWidth', 'borderLeftWidth', 'fontFamily', 'fontSize', 'fontWeight',
-    'lineHeight', 'letterSpacing', 'whiteSpace', 'wordBreak', 'overflowWrap',
-  ]) {
-    mirror.style[prop] = style[prop];
-  }
-  mirror.style.position = 'fixed';
-  mirror.style.visibility = 'hidden';
-  mirror.style.left = `${rect.left}px`;
-  mirror.style.top = `${rect.top}px`;
-  mirror.style.height = 'auto';
-  mirror.style.whiteSpace = 'pre-wrap';
-  mirror.textContent = textarea.value.slice(0, position);
-  const marker = document.createElement('span');
-  marker.textContent = '\u200b';
-  mirror.append(marker);
-  document.body.append(mirror);
-  const markerRect = marker.getBoundingClientRect();
-  mirror.remove();
-  const lineH = parseFloat(style.lineHeight) || 20;
-  return {
-    left: Math.max(rect.left, Math.min(rect.right - 20, markerRect.left)),
-    top: markerRect.top - textarea.scrollTop,
-    bottom: markerRect.top - textarea.scrollTop + lineH,
-  };
-}
-
 export class FileLinkPicker {
   constructor() {
     this.menu = document.createElement('div');

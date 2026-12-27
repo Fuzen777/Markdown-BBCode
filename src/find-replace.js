@@ -211,35 +211,6 @@ export function searchSliceClasses(slice, { active = false, hasGroups = false, s
   ].filter(Boolean).join(' ');
 }
 
-export function buildSearchHighlightSegments(text, matches = [], activeIndex = -1) {
-  if (!text) return [];
-  if (!matches?.length) return [{ type: 'plain', text }];
-  const indexed = [...matches.entries()]
-    .filter(([, match]) => match && match.to > match.from)
-    .sort((left, right) => left[1].from - right[1].from);
-  if (!indexed.length) return [{ type: 'plain', text }];
-  const segments = [];
-  let cursor = 0;
-  for (const [rawIndex, match] of indexed) {
-    const start = Math.max(cursor, match.from);
-    const end = Math.max(start, Math.min(match.to, text.length));
-    if (start > cursor) segments.push({ type: 'plain', text: text.slice(cursor, start) });
-    if (end <= start) continue;
-    const active = rawIndex === activeIndex;
-    const slices = splitMatchRanges(start, end, match.groupRanges);
-    const hasGroups = slices.some(slice => slice.group > 0);
-    segments.push({
-      type: 'match',
-      active,
-      hasGroups,
-      parts: slices.map(slice => ({ text: text.slice(slice.from, slice.to), group: slice.group, groupNumber: slice.groupNumber })),
-    });
-    cursor = end;
-  }
-  if (cursor < text.length) segments.push({ type: 'plain', text: text.slice(cursor) });
-  return segments;
-}
-
 export function findTextMatches(text, query, caseSensitive = false, { regex = false } = {}) {
   return findDetailedMatches(text, query, { caseSensitive, regex }).matches.map(({ from, to }) => ({ from, to }));
 }
@@ -333,7 +304,7 @@ export class FindReplaceController {
       clearTimeout(this.inputTimer);
       const editor = this.getEditor();
       const approxLength = editor?.sourceMode()
-        ? editor.sourceElement.value.length
+        ? editor.sourceElement.length
         : editor?.mode === 'hybrid'
           ? (editor.hybridView?.body?.length ?? 0)
           : (editor?.editor?.state?.doc?.content?.size ?? 0);
@@ -509,7 +480,7 @@ export class FindReplaceController {
       editor.editor.view.dispatch(editor.editor.state.tr.setMeta(searchHighlightPluginKey, { matches: [], activeIndex: -1 }));
     }
     editor?.hybridView?.clearSearchHighlights?.();
-    editor?.clearSourceSearchHighlights?.();
+    editor?.setSourceSearchHighlights?.();
   }
 
   close() {
@@ -591,7 +562,6 @@ export class FindReplaceController {
       editor.editor.view.dispatch(editor.editor.state.tr.setMeta(searchHighlightPluginKey, { matches: [], activeIndex: -1 }));
     }
     if (editor?.mode !== 'hybrid') editor?.hybridView?.clearSearchHighlights?.();
-    if (!editor?.sourceMode?.()) editor?.clearSourceSearchHighlights?.();
 
     if (editor?.mode === 'visual' && editor.editor) {
       editor.editor.view.dispatch(editor.editor.state.tr.setMeta(searchHighlightPluginKey, { matches: this.matches, activeIndex: this.activeIndex }));
@@ -673,10 +643,9 @@ export class FindReplaceController {
         nextSearchOffset = match.from + replacement.length;
         editor.hybridView.replaceBodyRange(match.from, match.to, replacement);
       } else if (editor.sourceMode()) {
-        const newline = editor.sourceElement.value.includes('\r\n') ? '\r\n' : '\n';
-        const replacement = this.replacementText(template, match, newline);
+        const replacement = this.replacementText(template, match, '\n');
         nextSearchOffset = match.from + replacement.length;
-        editor.sourceElement.setRangeText(replacement, match.from, match.to);
+        editor.sourceElement.replaceRange(match.from, match.to, replacement);
         editor.sourceElement.setSelectionRange(match.from, nextSearchOffset);
         editor.recordHistoryChange?.({ force: true });
       }
@@ -715,12 +684,11 @@ export class FindReplaceController {
         editor.hybridView.replaceAllInBody(this.matches, match => this.replacementText(template, match, editor.hybridView.newline));
       } else if (editor.sourceMode()) {
         let nextValue = editor.sourceElement.value;
-        const newline = nextValue.includes('\r\n') ? '\r\n' : '\n';
         for (const match of [...this.matches].reverse()) {
-          const replacement = this.replacementText(template, match, newline);
+          const replacement = this.replacementText(template, match, '\n');
           nextValue = nextValue.slice(0, match.from) + replacement + nextValue.slice(match.to);
         }
-        editor.sourceElement.setRangeText(nextValue, 0, editor.sourceElement.value.length);
+        editor.sourceElement.value = nextValue;
         editor.recordHistoryChange?.({ force: true });
       }
       this.onDocumentChanged();

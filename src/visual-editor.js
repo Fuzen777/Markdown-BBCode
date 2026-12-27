@@ -16,13 +16,14 @@ import { sourceToggleTarget } from './toggle-block.js';
 import { contentBlocks, sourceToVisual, visualToSource } from './mode-position.js';
 import { editorExtensions, parseMarkdown, serializeDocument, isHttpUrl, isImageUrl, stripMarkdownFormatting } from './markdown.js';
 import { formatMarkdownSelection, inspectMarkdownFormatting, moveSourceLines, deleteSourceLines, duplicateSourceLines } from './source-formatting.js';
-import { FileLinkPicker, detectFileLinkTrigger, getTextareaCaretRect } from './file-link-picker.js';
+import { FileLinkPicker, detectFileLinkTrigger } from './file-link-picker.js';
 import { linkTitleFromFile, relativeMarkdownHref, formatWikiTarget } from './file-link-index.js';
 import { sourceLinkAtOffset } from './heading-links.js';
 import { shortcutKey, isMismatchedCtrlLetter } from './shortcuts.js';
 import { describeEditorFallback } from './editor-errors.js';
 import { planVisualPatch } from './doc-patch.js';
-import { buildSearchHighlightSegments } from './find-replace.js';
+import { SourceField } from './source-field.js';
+import { keepLineEndings } from './line-endings.js';
 import { ligaturesPluginKey, normalizeLigaturesMode, matchLigatureAtEnd, isMarkdownLigatureExcludedAt } from './ligatures.js';
 import { firstLineCenter } from './first-line.js';
 import { countPrefixLines, computeVisualBlockStartLines, gutterDigits } from './line-numbers.js';
@@ -31,12 +32,9 @@ let propertiesModule = null;
 let propertiesLoading = null;
 
 export class MarkdownEditor {
-  constructor(visualElement, sourceElement, onChange, onSelectionChange = () => {}, onBubbleCommand = () => {}, overlayCallbacks = {}) {
+  constructor(visualElement, sourceHost, onChange, onSelectionChange = () => {}, onBubbleCommand = () => {}, overlayCallbacks = {}) {
     this.visualElement = visualElement;
-    this.sourceElement = sourceElement;
-    this.sourceWrap = document.getElementById('source-editor-wrap');
-    this.sourceLineGutter = document.getElementById('source-line-gutter');
-    this.sourceBackdrop = document.getElementById('source-search-backdrop');
+    this.sourceHost = sourceHost;
     this.editorPrimary = document.getElementById('editor-primary');
     this.hybridElement = document.getElementById('hybrid-editor');
     this.hybridBlocks = document.getElementById('hybrid-blocks');
@@ -45,17 +43,13 @@ export class MarkdownEditor {
     this.properties = null;
     this.linkPicker = new FileLinkPicker();
     this.loadToken = 0;
-    this.sourceSearchState = { matches: [], activeIndex: -1 };
     this.ligaturesMode = 'aesthetic';
     this.lineNumbersEnabled = false;
-    this.sourceLineCache = [];
-    this.sourceLineTimer = null;
     this.visualLineGutter = null;
     this.visualLineNumbersCache = null;
     this.visualLineTimer = null;
     this.visualLineResizeObserver = null;
     this.sourceLigatureUndo = null;
-    this.applyingSourceLigature = false;
     this.tabHistory = null;
     this.lastRecordedSnapshot = null;
     this.applyingHistory = false;
@@ -69,122 +63,114 @@ export class MarkdownEditor {
     this.overlayCallbacks = overlayCallbacks;
     this.mode = 'source';
     this.readonly = false;
-    sourceElement.addEventListener('scroll', () => {
-      this.syncSourceBackdropScroll();
-      this.syncSourceLineScroll();
-    });
-    if (typeof ResizeObserver === 'function' && (this.sourceBackdrop || this.sourceLineGutter)) {
-      this.sourceResizeObserver = new ResizeObserver(() => {
-        this.syncSourceBackdropLayout();
-        this.syncSourceLineLayout();
-      });
-      this.sourceResizeObserver.observe(sourceElement);
-    }
-    sourceElement.addEventListener('beforeinput', () => this.syncSnapshotSelection());
-    sourceElement.addEventListener('focus', () => this.syncSnapshotSelection());
-    sourceElement.addEventListener('input', event => {
-      if (this.applyingSourceLigature) return;
-      if (!this.applySourceInputLigature(event)) {
-        this.sourceLigatureUndo = null;
-      }
-      this.recordHistoryChange({ force: false });
-      this.scheduleSourceLineNumbers();
-      onChange();
-      this.updateSourceLinkPicker();
-    });
-    sourceElement.addEventListener('keyup', event => {
-      if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) {
-        this.sourceLigatureUndo = null;
-      }
-      this.syncSnapshotSelection();
-      if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) this.updateSourceLinkPicker();
-      onSelectionChange();
-    });
-    sourceElement.addEventListener('mouseup', () => { this.sourceLigatureUndo = null; this.syncSnapshotSelection(); this.linkPicker.close(); onSelectionChange(); });
-    sourceElement.addEventListener('click', event => {
-      if (!(event.ctrlKey || event.metaKey)) return;
-      const target = sourceLinkAtOffset(sourceElement.value, sourceElement.selectionStart);
-      if (!target) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const coords = { x: event.clientX, y: event.clientY };
-      if (target.isWiki) this.overlayCallbacks.onOpenLocalLink?.(target.href, { ...coords, isWiki: true });
-      else this.overlayCallbacks.onOpenUrl?.(target.href, coords);
-    });
-    sourceElement.addEventListener('blur', () => {
-      this.sourceLigatureUndo = null;
-      const token = this.loadToken;
-      setTimeout(() => { if (this.loadToken === token && this.sourceMode() && document.activeElement !== sourceElement) this.linkPicker.close(); }, 120);
-    });
-    sourceElement.addEventListener('select', () => { this.syncSnapshotSelection(); onSelectionChange(); });
-    sourceElement.addEventListener('keydown', event => {
-      if (this.linkPicker.handleKeyDown(event)) return;
-      if (
-        this.sourceMode()
-        && !this.readonly
-        && this.ligaturesMode === 'replace'
-        && event.key === 'Backspace'
-        && !event.ctrlKey
-        && !event.altKey
-        && !event.metaKey
-        && !event.shiftKey
-        && this.revertSourceLigature()
-      ) {
-        event.preventDefault();
-        event.stopPropagation();
-        this.recordHistoryChange({ force: false });
-        this.onChange();
-        this.onSelectionChange();
-        return;
-      }
-      if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
-        if (this.moveCurrent(event.key === 'ArrowUp' ? -1 : 1)) {
-          event.preventDefault();
-          event.stopPropagation();
-          this.onChange();
-          this.onSelectionChange();
-        }
-        return;
-      }
-      if (event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && event.key === 'Delete') {
-        if (this.deleteCurrent()) {
-          event.preventDefault();
-          event.stopPropagation();
-          this.onChange();
-          this.onSelectionChange();
-        }
-        return;
-      }
-      if (!event.ctrlKey || event.altKey || event.shiftKey) return;
-      const key = shortcutKey(event);
-      if (key === 'b' || key === 'i' || key === 'u') { event.preventDefault(); this.format(key === 'b' ? 'bold' : key === 'i' ? 'italic' : 'underline'); }
-    }, true);
-    sourceElement.addEventListener('paste', event => {
-      if (this.readonly) return;
-      const pasted = event.clipboardData?.getData('text/plain')?.trim();
-      const start = sourceElement.selectionStart;
-      const end = sourceElement.selectionEnd;
-      if (start === end) {
-        if (!isImageUrl(pasted)) return;
-        event.preventDefault();
-        this.syncSnapshotSelection();
-        this.breakHistoryCoalescing();
-        const markdownImg = `![](${pasted})`;
-        const expected = sourceElement.value.slice(0, start) + markdownImg + sourceElement.value.slice(end);
-        let applied = false;
-        try { applied = document.execCommand('insertText', false, markdownImg); } catch { applied = false; }
-        if (!applied || sourceElement.value !== expected) sourceElement.setRangeText(markdownImg, start, end, 'end');
-        else sourceElement.setSelectionRange(start + markdownImg.length, start + markdownImg.length);
-        this.recordHistoryChange({ force: true });
-        this.onChange();
-        this.onSelectionChange();
-        return;
-      }
-      if (!isHttpUrl(pasted)) return;
-      event.preventDefault();
-      this.formatSource('link', pasted);
+    this.sourceElement = new SourceField(sourceHost, {
+      onInput: typed => this.sourceInput(typed),
+      onSelection: () => { this.syncSnapshotSelection(); onSelectionChange(); },
+      events: {
+        keydown: event => this.sourceKeydown(event),
+        keyup: event => {
+          if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) this.sourceLigatureUndo = null;
+          if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) this.updateSourceLinkPicker();
+        },
+        mouseup: () => { this.sourceLigatureUndo = null; this.linkPicker.close(); },
+        click: event => this.sourceClick(event),
+        paste: event => this.sourcePaste(event),
+        // Undo and Redo from the context menu.
+        beforeinput: event => {
+          if (event.inputType !== 'historyUndo' && event.inputType !== 'historyRedo') return false;
+          this.undo(event.inputType === 'historyRedo');
+          return true;
+        },
+        blur: () => {
+          this.sourceLigatureUndo = null;
+          const token = this.loadToken;
+          setTimeout(() => { if (this.loadToken === token && this.sourceMode() && !this.sourceElement.hasFocus()) this.linkPicker.close(); }, 120);
+        },
+      },
     });
   }
+
+  // ==> Source Mode Input <==
+  sourceInput(typed) {
+    if (this.lastRecordedSnapshot) this.lastRecordedSnapshot.scrollTop = this.sourceElement.scrollTop;
+    if (!this.applySourceInputLigature(typed)) this.sourceLigatureUndo = null;
+    this.recordHistoryChange({ force: false });
+    this.onChange();
+    this.updateSourceLinkPicker();
+  }
+
+  sourceClick(event) {
+    if (!(event.ctrlKey || event.metaKey)) return false;
+    const target = sourceLinkAtOffset(this.sourceElement.value, this.sourceElement.selectionStart);
+    if (!target) return false;
+    event.stopPropagation();
+    const coords = { x: event.clientX, y: event.clientY };
+    if (target.isWiki) this.overlayCallbacks.onOpenLocalLink?.(target.href, { ...coords, isWiki: true });
+    else this.overlayCallbacks.onOpenUrl?.(target.href, coords);
+    return true;
+  }
+
+  sourceKeydown(event) {
+    if (this.linkPicker.handleKeyDown(event)) return true;
+    const plain = !event.ctrlKey && !event.metaKey;
+    if (event.key === 'Backspace' && plain && !event.altKey && !event.shiftKey && this.revertSourceLigature()) {
+      this.recordHistoryChange({ force: false });
+      this.onChange();
+      return true;
+    }
+    const move = plain && event.altKey && !event.shiftKey && ['ArrowUp', 'ArrowDown'].includes(event.key);
+    const remove = plain && event.shiftKey && !event.altKey && event.key === 'Delete';
+    if (move || remove) {
+      if (move ? this.moveCurrent(event.key === 'ArrowUp' ? -1 : 1) : this.deleteCurrent()) {
+        event.stopPropagation();
+        this.onChange();
+        return true;
+      }
+      return move;
+    }
+    if (!event.ctrlKey || event.altKey || event.shiftKey) return false;
+    const key = shortcutKey(event);
+    if (key === 'a') return this.sourceElement.selectAll();
+    if (key !== 'b' && key !== 'i' && key !== 'u') return false;
+    this.format(key === 'b' ? 'bold' : key === 'i' ? 'italic' : 'underline');
+    return true;
+  }
+
+  sourcePaste(event) {
+    if (this.readonly) return false;
+    const pasted = event.clipboardData?.getData('text/plain')?.trim();
+    const { selectionStart, selectionEnd } = this.sourceElement;
+    if (selectionStart !== selectionEnd) {
+      if (!isHttpUrl(pasted)) return false;
+      this.formatSource('link', pasted);
+      return true;
+    }
+    if (!isImageUrl(pasted)) return false;
+    this.replaceSource(selectionStart, selectionEnd, `![](${pasted})`);
+    return true;
+  }
+
+  // One undoable replacement made by a command, with the caret left after it.
+  replaceSource(from, to, text) {
+    this.syncSnapshotSelection();
+    this.breakHistoryCoalescing();
+    this.sourceElement.replaceRange(from, to, text);
+    this.sourceElement.scrollTo(this.sourceElement.selectionStart, 'nearest');
+    this.recordHistoryChange({ force: true });
+    this.onChange();
+  }
+
+  // Applies what a line command in source-formatting.js returned.
+  applySourceLines(result) {
+    if (!result) return false;
+    this.sourceElement.value = result.value;
+    this.sourceElement.setSelectionRange(result.start, result.end);
+    this.sourceElement.scrollTo(result.start, 'nearest');
+    this.sourceElement.focus();
+    this.recordHistoryChange({ force: true });
+    return true;
+  }
+
   // Visual/Hybrid could not open the document: keep Source (authoritative, still saveable) and
   // report a coded error. Lines count from the top of the file, front matter included.
   fallBackToSource(error, mode, source) {
@@ -211,7 +197,6 @@ export class MarkdownEditor {
     this.cachedVisualDoc = null;
     this.cachedVisualBody = null;
     this.clearVisualLineNumbers();
-    this.clearSourceLineNumbers();
     this.linkPicker?.close();
     this.properties?.detach();
     this.path = path;
@@ -235,7 +220,7 @@ export class MarkdownEditor {
     this.hybridView = null;
     this.editor?.destroy();
     this.editor = null;
-    this.sourceElement.value = source;
+    this.sourceElement.load(source);
     this.mode = mode;
     let warning = '';
     if (mode === 'hybrid') {
@@ -379,18 +364,15 @@ export class MarkdownEditor {
     }
     this.hybridElement.hidden = this.mode !== 'hybrid';
     this.visualElement.hidden = this.mode !== 'visual';
-    if (this.sourceWrap) this.sourceWrap.hidden = this.mode !== 'source';
-    this.sourceElement.hidden = this.mode !== 'source';
-    if (this.mode !== 'source') this.clearSourceSearchHighlights();
-    if (this.lineNumbersEnabled) {
-      if (this.mode === 'source') this.syncSourceLineNumbers({ immediate: true });
-      else if (this.mode === 'visual') this.syncVisualLineNumbers({ immediate: true });
-    }
+    this.sourceHost.hidden = this.mode !== 'source';
+    if (this.mode === 'source') this.sourceElement.show();
+    else this.sourceElement.hide();
+    if (this.lineNumbersEnabled && this.mode === 'visual') this.syncVisualLineNumbers({ immediate: true });
     this.sourceElement.readOnly = this.readonly;
     if (this.documentSource && (this.documentSource.prefix || isMdbbcode(path))) this.showProperties();
     const savedScroll = this.tabHistory?.scrollByMode?.[this.mode];
     if (typeof savedScroll === 'number') {
-      const scroller = this.mode === 'source' ? this.sourceElement : this.mode === 'hybrid' ? this.hybridElement : this.visualElement;
+      const scroller = this.mode === 'source' ? this.sourceElement.scroller : this.mode === 'hybrid' ? this.hybridElement : this.visualElement;
       if (scroller) scroller.scrollTop = savedScroll;
     }
     this.lastRecordedSnapshot = this.captureSnapshot();
@@ -413,7 +395,7 @@ export class MarkdownEditor {
     if (!trigger) { this.linkPicker.close(); return; }
     void this.linkPicker.openOrUpdate({
       trigger,
-      anchorRect: getTextareaCaretRect(field, pos),
+      anchorRect: field.caretRect(pos),
       searchFiles: this.overlayCallbacks.searchLinkFiles,
       searchHeadings: this.overlayCallbacks.searchLinkHeadings,
       onChoose: (entry, activeTrigger, snapshot) => {
@@ -432,16 +414,7 @@ export class MarkdownEditor {
           inserted = `[${linkTitleFromFile(entry)}](${relativeMarkdownHref(this.path, entry.path, { isDir: Boolean(entry.isDir) })})`;
         }
         field.focus();
-        this.syncSnapshotSelection();
-        this.breakHistoryCoalescing();
-        field.setSelectionRange(replaceFrom, replaceTo);
-        let applied = false;
-        try { applied = document.execCommand('insertText', false, inserted); } catch { applied = false; }
-        if (!applied) field.setRangeText(inserted, replaceFrom, replaceTo, 'end');
-        else field.setSelectionRange(replaceFrom + inserted.length, replaceFrom + inserted.length);
-        this.recordHistoryChange({ force: true });
-        this.onChange();
-        this.onSelectionChange();
+        this.replaceSource(replaceFrom, replaceTo, inserted);
       },
     });
   }
@@ -550,7 +523,7 @@ export class MarkdownEditor {
       return this.editor.state.doc.content.size >= 40_000 || (this.documentSource?.body?.length ?? 0) >= 60_000;
     }
     if (this.mode === 'hybrid' && this.hybridView) return this.hybridView.body.length >= 60_000;
-    return this.sourceElement.value.length >= 60_000;
+    return this.sourceElement.length >= 60_000;
   }
 
   flushPendingVisualWork() {
@@ -637,7 +610,7 @@ export class MarkdownEditor {
   exportTabState() {
     if (!this.tabHistory) return;
     this.flushPendingVisualWork();
-    const scroller = this.sourceMode() ? this.sourceElement : this.mode === 'hybrid' ? this.hybridElement : this.visualElement;
+    const scroller = this.sourceMode() ? this.sourceElement.scroller : this.mode === 'hybrid' ? this.hybridElement : this.visualElement;
     if (scroller) this.tabHistory.scrollByMode[this.mode] = scroller.scrollTop;
     this.tabHistory.stack.breakCoalescing();
     if (this.mode === 'hybrid' && this.hybridView) {
@@ -649,6 +622,8 @@ export class MarkdownEditor {
 
   applyCrossModeSnapshot(snapshot) {
     if (!snapshot || typeof snapshot.content !== 'string') return false;
+    // Steps recorded in Source hold \n only; the document keeps its own line endings.
+    if (!this.sourceMode()) snapshot = { ...snapshot, content: keepLineEndings(this.val(), snapshot.content) };
     this.applyingHistory = true;
     try {
       if (this.sourceMode()) {
@@ -660,7 +635,6 @@ export class MarkdownEditor {
         field.setSelectionRange(start, end);
         if (typeof snapshot.scrollTop === 'number') field.scrollTop = snapshot.scrollTop;
         field.focus();
-        if (this.lineNumbersEnabled) this.syncSourceLineNumbers({ immediate: true });
       } else if (this.mode === 'hybrid' && this.hybridView && this.documentSource) {
         const parsed = readDocumentSource(snapshot.content, isMdbbcode(this.path));
         if (parsed.prefix !== this.documentSource.prefix) {
@@ -890,13 +864,7 @@ export class MarkdownEditor {
     if (this.mode === 'hybrid' && this.hybridView) return this.hybridView.duplicateActiveBlock();
     if (this.sourceMode()) {
       this.syncSnapshotSelection();
-      const result = duplicateSourceLines(this.sourceElement.value, this.sourceElement.selectionStart, this.sourceElement.selectionEnd);
-      if (!result) return false;
-      this.sourceElement.value = result.value;
-      this.sourceElement.setSelectionRange(result.start, result.end);
-      this.sourceElement.focus();
-      this.recordHistoryChange({ force: true });
-      return true;
+      return this.applySourceLines(duplicateSourceLines(this.sourceElement.value, this.sourceElement.selectionStart, this.sourceElement.selectionEnd));
     }
     return false;
   }
@@ -927,13 +895,7 @@ export class MarkdownEditor {
     if (this.mode === 'hybrid' && this.hybridView) return this.hybridView.deleteActiveBlock();
     if (this.sourceMode()) {
       this.syncSnapshotSelection();
-      const result = deleteSourceLines(this.sourceElement.value, this.sourceElement.selectionStart, this.sourceElement.selectionEnd);
-      if (!result) return false;
-      this.sourceElement.value = result.value;
-      this.sourceElement.setSelectionRange(result.start, result.end);
-      this.sourceElement.focus();
-      this.recordHistoryChange({ force: true });
-      return true;
+      return this.applySourceLines(deleteSourceLines(this.sourceElement.value, this.sourceElement.selectionStart, this.sourceElement.selectionEnd));
     }
     return false;
   }
@@ -943,13 +905,7 @@ export class MarkdownEditor {
     if (this.mode === 'hybrid' && this.hybridView) return this.hybridView.moveActiveBlock(direction);
     if (this.sourceMode()) {
       this.syncSnapshotSelection();
-      const result = moveSourceLines(this.sourceElement.value, this.sourceElement.selectionStart, this.sourceElement.selectionEnd, direction);
-      if (!result) return false;
-      this.sourceElement.value = result.value;
-      this.sourceElement.setSelectionRange(result.start, result.end);
-      this.sourceElement.focus();
-      this.recordHistoryChange({ force: true });
-      return true;
+      return this.applySourceLines(moveSourceLines(this.sourceElement.value, this.sourceElement.selectionStart, this.sourceElement.selectionEnd, direction));
     }
     return false;
   }
@@ -1028,7 +984,7 @@ export class MarkdownEditor {
   focus() { if (this.mode === 'hybrid') { this.hybridView.focus(); return; } if (this.sourceMode()) this.sourceElement.focus(); else this.editor.commands.focus(); }
   // The selected text (as shown in Visual, as Markdown elsewhere), including blocks selected as a whole; '' when nothing is.
   selectedText() {
-    if (this.sourceMode()) return this.sourceElement.value.slice(this.sourceElement.selectionStart, this.sourceElement.selectionEnd);
+    if (this.sourceMode()) return this.sourceElement.selectedText();
     if (this.mode === 'hybrid') return this.hybridView?.selectedText() ?? '';
     if (!this.editor || this.editor.isDestroyed) return '';
     const text = (node, from, to) => node.textBetween(from, to, '\n', leaf => (leaf.type.name === 'hardBreak' ? '\n' : ''));
@@ -1076,7 +1032,7 @@ export class MarkdownEditor {
   selectDocumentRange({ from, to = from }) {
     if (this.sourceMode()) {
       this.sourceElement.setSelectionRange(from, to);
-      this.sourceElement.focus({ preventScroll: true });
+      this.sourceElement.focus();
       return;
     }
     const body = this.mode === 'hybrid' ? this.hybridView.val() : this.visualBody();
@@ -1095,7 +1051,7 @@ export class MarkdownEditor {
   }
   // The caret's place on screen, or null when there is none.
   caretRect() {
-    if (this.sourceMode()) return getTextareaCaretRect(this.sourceElement, this.sourceElement.selectionStart);
+    if (this.sourceMode()) return this.sourceElement.caretRect();
     if (this.mode === 'hybrid') {
       const code = this.hybridView?.code;
       return code ? code.coordsAtPos(code.state.selection.main.from) || code.dom.getBoundingClientRect() : null;
@@ -1149,11 +1105,12 @@ export class MarkdownEditor {
       return;
     }
     const caret = this.caretRect();
-    const field = this.sourceElement.getBoundingClientRect();
+    const { scroller } = this.sourceElement;
+    const field = scroller.getBoundingClientRect();
     if (caret.bottom <= field.top || caret.top >= field.bottom) return;
     const line = document.createElement('div');
     line.className = 'landing-flash';
-    Object.assign(line.style, { left: `${field.left}px`, width: `${this.sourceElement.clientWidth}px`, top: `${caret.top}px`, height: `${caret.bottom - caret.top}px` });
+    Object.assign(line.style, { left: `${field.left}px`, width: `${scroller.clientWidth}px`, top: `${caret.top}px`, height: `${caret.bottom - caret.top}px` });
     document.body.append(line);
     line.animate(frames, timing).finished.finally(() => line.remove());
   }
@@ -1183,8 +1140,7 @@ export class MarkdownEditor {
       this.syncSnapshotSelection();
       this.breakHistoryCoalescing();
       const { selectionStart, selectionEnd, selectionDirection } = field;
-      field.setSelectionRange(edit.from, edit.to ?? edit.from + 1);
-      if (!document.execCommand('insertText', false, edit.insert)) field.setRangeText(edit.insert);
+      field.replaceRange(edit.from, edit.to ?? edit.from + 1, edit.insert);
       field.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
       this.recordHistoryChange({ force: true });
       this.onChange();
@@ -1317,23 +1273,8 @@ export class MarkdownEditor {
   pastePlainText(rawText) {
     if (this.readonly || typeof rawText !== 'string' || !rawText) return false;
     if (this.sourceMode()) {
-      const field = this.sourceElement;
-      const useCrLf = field.value.includes('\r\n') || this.visualEol === '\r\n';
-      let plain = stripMarkdownFormatting(rawText);
-      if (useCrLf) plain = plain.replace(/\r?\n/g, '\r\n');
-      field.focus();
-      this.syncSnapshotSelection();
-      this.breakHistoryCoalescing();
-      const start = field.selectionStart;
-      const end = field.selectionEnd;
-      const expected = field.value.slice(0, start) + plain + field.value.slice(end);
-      let applied = false;
-      try { applied = document.execCommand('insertText', false, plain); } catch { applied = false; }
-      if (!applied || field.value !== expected) field.setRangeText(plain, start, end, 'end');
-      else field.setSelectionRange(start + plain.length, start + plain.length);
-      this.recordHistoryChange({ force: true });
-      this.onChange();
-      this.onSelectionChange();
+      this.sourceElement.focus();
+      this.replaceSource(this.sourceElement.selectionStart, this.sourceElement.selectionEnd, stripMarkdownFormatting(rawText));
       return true;
     }
     if (this.mode === 'hybrid' && this.hybridView) {
@@ -1386,128 +1327,19 @@ export class MarkdownEditor {
     const next = Boolean(enabled);
     if (this.lineNumbersEnabled === next) return;
     this.lineNumbersEnabled = next;
+    this.sourceElement.setLineNumbers(next);
     if (!next) {
-      this.clearSourceLineNumbers();
       this.clearVisualLineNumbers();
       this.hybridView?.setLineNumbers?.(false);
       return;
     }
-    if (this.sourceMode()) this.syncSourceLineNumbers({ immediate: true });
-    else if (this.mode === 'visual') this.syncVisualLineNumbers({ immediate: true });
+    if (this.mode === 'visual') this.syncVisualLineNumbers({ immediate: true });
     else if (this.mode === 'hybrid') this.hybridView?.setLineNumbers?.(true);
   }
 
   refreshLineNumbers() {
     if (!this.lineNumbersEnabled) return;
-    if (this.sourceMode()) this.syncSourceLineNumbers({ immediate: true });
-    else if (this.mode === 'visual') this.positionVisualLineNumbers();
-  }
-
-  refreshSourceLineNumbers() {
-    if (!this.lineNumbersEnabled || !this.sourceMode()) return;
-    this.syncSourceLineNumbers({ immediate: true });
-  }
-
-  clearSourceLineNumbers() {
-    clearTimeout(this.sourceLineTimer);
-    this.sourceLineTimer = null;
-    this.sourceLineCache = [];
-    if (this.sourceLineGutter) {
-      this.sourceLineGutter.replaceChildren();
-      this.sourceLineGutter.style.width = '';
-    }
-  }
-
-  scheduleSourceLineNumbers() {
-    if (!this.lineNumbersEnabled || !this.sourceMode()) return;
-    if (this.sourceElement.value.length >= 60_000) {
-      clearTimeout(this.sourceLineTimer);
-      this.sourceLineTimer = setTimeout(() => {
-        this.sourceLineTimer = null;
-        this.syncSourceLineNumbers({ immediate: true });
-      }, 80);
-      return;
-    }
-    this.syncSourceLineNumbers({ immediate: true });
-  }
-
-  syncSourceLineScroll() {
-    if (!this.lineNumbersEnabled || !this.sourceMode() || !this.sourceLineGutter) return;
-    this.sourceLineGutter.scrollTop = this.sourceElement.scrollTop;
-    this.sourceLineGutter.scrollLeft = this.sourceElement.scrollLeft;
-  }
-
-  syncSourceLineLayout() {
-    if (!this.lineNumbersEnabled || !this.sourceMode() || !this.sourceLineGutter) return;
-    this.sourceLineGutter.style.width = `${this.sourceElement.clientWidth}px`;
-    this.syncSourceLineScroll();
-  }
-
-  buildSourceLineRow(lineText, lineNumber) {
-    const row = document.createElement('div');
-    row.className = 'source-ln-row';
-    row.dataset.line = String(lineNumber);
-    const num = document.createElement('span');
-    num.className = 'source-ln-num';
-    num.textContent = String(lineNumber);
-    row.append(document.createTextNode(lineText || '\u200B'), num);
-    return row;
-  }
-
-  syncSourceLineNumbers({ immediate = false } = {}) {
-    if (!this.lineNumbersEnabled || !this.sourceMode() || !this.sourceLineGutter) return;
-    if (!immediate && this.sourceElement.value.length >= 60_000) {
-      this.scheduleSourceLineNumbers();
-      return;
-    }
-    clearTimeout(this.sourceLineTimer);
-    this.sourceLineTimer = null;
-    const lines = this.sourceElement.value.replace(/\r\n/g, '\n').split('\n');
-    if (this.editorPrimary) {
-      this.editorPrimary.style.setProperty('--ln-digits', String(gutterDigits(lines.length)));
-    }
-    const prev = this.sourceLineCache;
-    const gutter = this.sourceLineGutter;
-    let start = 0;
-    const minLen = Math.min(prev.length, lines.length);
-    while (start < minLen && prev[start] === lines[start]) start++;
-    let suffix = 0;
-    while (suffix < (minLen - start) && prev[prev.length - 1 - suffix] === lines[lines.length - 1 - suffix]) {
-      suffix++;
-    }
-    if (prev.length === lines.length && gutter.children.length === lines.length) {
-      const end = lines.length - suffix;
-      for (let i = start; i < end; i++) {
-        const row = gutter.children[i];
-        if (row?.firstChild) row.firstChild.nodeValue = lines[i] || '\u200B';
-      }
-    } else if (gutter.children.length !== prev.length) {
-      const fragment = document.createDocumentFragment();
-      for (let i = 0; i < lines.length; i++) {
-        fragment.append(this.buildSourceLineRow(lines[i], i + 1));
-      }
-      gutter.replaceChildren(fragment);
-    } else {
-      const prevEnd = prev.length - suffix;
-      const nextEnd = lines.length - suffix;
-      const anchor = gutter.children[prevEnd] || null;
-      for (let i = prevEnd - 1; i >= start; i--) gutter.children[i]?.remove();
-      const fragment = document.createDocumentFragment();
-      for (let i = start; i < nextEnd; i++) {
-        fragment.append(this.buildSourceLineRow(lines[i], i + 1));
-      }
-      gutter.insertBefore(fragment, anchor);
-      if (prev.length !== lines.length) {
-        for (let i = nextEnd; i < lines.length; i++) {
-          const row = gutter.children[i];
-          if (!row) break;
-          row.dataset.line = String(i + 1);
-          if (row.lastChild) row.lastChild.textContent = String(i + 1);
-        }
-      }
-    }
-    this.sourceLineCache = lines;
-    this.syncSourceLineLayout();
+    if (this.mode === 'visual') this.positionVisualLineNumbers();
   }
 
   clearVisualLineNumbers() {
@@ -1595,24 +1427,9 @@ export class MarkdownEditor {
     }
   }
 
-  replaceSourceSpan(from, to, text) {
-    const field = this.sourceElement;
-    const expected = field.value.slice(0, from) + text + field.value.slice(to);
-    this.applyingSourceLigature = true;
-    try {
-      field.setSelectionRange(from, to);
-      let applied = false;
-      try { applied = document.execCommand('insertText', false, text); } catch { applied = false; }
-      if (!applied || field.value !== expected) field.setRangeText(text, from, to, 'end');
-      else field.setSelectionRange(from + text.length, from + text.length);
-    } finally {
-      this.applyingSourceLigature = false;
-    }
-  }
-
-  applySourceInputLigature(event) {
+  applySourceInputLigature(typed) {
     if (!this.sourceMode() || this.readonly || this.ligaturesMode !== 'replace') return false;
-    if (event?.inputType !== 'insertText' || event?.data?.length !== 1) return false;
+    if (!typed) return false;
     const field = this.sourceElement;
     if (field.selectionStart !== field.selectionEnd) return false;
     const pos = field.selectionStart;
@@ -1624,7 +1441,7 @@ export class MarkdownEditor {
     if (isMarkdownLigatureExcludedAt(value, pos - 1)) return false;
     const from = pos - rule.match.length;
     if (from < lineStart) return false;
-    this.replaceSourceSpan(from, pos, rule.out);
+    field.replaceRange(from, pos, rule.out);
     this.sourceLigatureUndo = { from, out: rule.out, orig: rule.orig };
     return true;
   }
@@ -1638,89 +1455,16 @@ export class MarkdownEditor {
     if (end !== undo.from + undo.out.length) return false;
     if (field.value.slice(undo.from, end) !== undo.out) return false;
     this.sourceLigatureUndo = null;
-    this.replaceSourceSpan(undo.from, end, undo.orig);
+    field.replaceRange(undo.from, end, undo.orig);
     return true;
   }
 
-  syncSourceBackdropScroll() {
-    if (!this.sourceBackdrop || !this.sourceSearchState.matches.length) return;
-    this.sourceBackdrop.scrollTop = this.sourceElement.scrollTop;
-    this.sourceBackdrop.scrollLeft = this.sourceElement.scrollLeft;
-  }
-
-  syncSourceBackdropLayout() {
-    if (!this.sourceBackdrop || !this.sourceSearchState.matches.length) return;
-    this.sourceBackdrop.style.width = `${this.sourceElement.clientWidth}px`;
-    this.syncSourceBackdropScroll();
-  }
-
-  clearSourceSearchHighlights() {
-    this.sourceSearchState = { matches: [], activeIndex: -1 };
-    this.sourceElement.classList.remove('source-search-active');
-    if (this.sourceBackdrop) {
-      this.sourceBackdrop.replaceChildren();
-      this.sourceBackdrop.style.width = '';
-    }
-  }
-
   setSourceSearchHighlights(matches = [], activeIndex = -1, { navigate = false } = {}) {
-    if (!this.sourceMode() || !matches?.length) {
-      this.clearSourceSearchHighlights();
-      return;
-    }
-    this.sourceSearchState = { matches, activeIndex };
-    if (this.sourceBackdrop) {
-      const value = this.sourceElement.value;
-      let renderMatches = matches;
-      let renderActive = activeIndex;
-      if (matches.length > 2000) {
-        const center = Math.max(0, activeIndex);
-        const startIdx = Math.max(0, center - 400);
-        const endIdx = Math.min(matches.length, center + 400);
-        renderMatches = matches.slice(startIdx, endIdx);
-        renderActive = activeIndex >= startIdx && activeIndex < endIdx ? activeIndex - startIdx : -1;
-      }
-      const segments = buildSearchHighlightSegments(value, renderMatches, renderActive);
-      const fragment = document.createDocumentFragment();
-      for (const seg of segments) {
-        if (seg.type === 'plain') {
-          fragment.append(document.createTextNode(seg.text));
-          continue;
-        }
-        const mark = document.createElement('mark');
-        mark.className = [
-          'search-match',
-          seg.active ? 'search-match-active' : '',
-          seg.hasGroups ? 'search-match-has-groups' : '',
-        ].filter(Boolean).join(' ');
-        for (const part of seg.parts) {
-          if (!part.group) {
-            mark.append(document.createTextNode(part.text));
-          } else {
-            const span = document.createElement('span');
-            span.className = `search-group search-group-${part.group}${seg.active ? ' search-group-active' : ''}`;
-            span.textContent = part.text;
-            mark.append(span);
-          }
-        }
-        fragment.append(mark);
-      }
-      if (value.endsWith('\n')) fragment.append(document.createTextNode(' '));
-      this.sourceBackdrop.replaceChildren(fragment);
-      this.sourceElement.classList.add('source-search-active');
-      this.syncSourceBackdropLayout();
-      if (navigate && activeIndex >= 0) {
-        const activeMark = this.sourceBackdrop.querySelector('.search-match-active');
-        if (activeMark) {
-          const targetTop = Math.max(0, activeMark.offsetTop - this.sourceElement.clientHeight / 2 + activeMark.offsetHeight / 2);
-          this.sourceElement.scrollTop = targetTop;
-          this.syncSourceBackdropScroll();
-        }
-      }
-    }
-    if (navigate && activeIndex >= 0 && matches[activeIndex]) {
-      this.sourceElement.setSelectionRange(matches[activeIndex].from, matches[activeIndex].to);
-    }
+    if (!this.sourceMode()) return;
+    this.sourceElement.setSearchMatches(matches, activeIndex);
+    if (!navigate || !matches[activeIndex]) return;
+    this.sourceElement.setSelectionRange(matches[activeIndex].from, matches[activeIndex].to);
+    this.sourceElement.scrollTo(matches[activeIndex].from);
   }
 
   formatSource(command, value) {
@@ -1728,7 +1472,7 @@ export class MarkdownEditor {
     this.syncSnapshotSelection();
     const change = formatMarkdownSelection(textarea.value, textarea.selectionStart, textarea.selectionEnd, command, value);
     if (!change) return false;
-    textarea.setRangeText(change.insert, change.from, change.to);
+    textarea.replaceRange(change.from, change.to, change.insert);
     textarea.setSelectionRange(change.start, change.end);
     textarea.focus();
     this.recordHistoryChange({ force: true });

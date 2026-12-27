@@ -1,5 +1,6 @@
 // ==> Section 1 - Isolated Desktop Fixture <==
-import { test, expect } from '@playwright/test';
+import { test } from '@playwright/test';
+import { expect } from './source-field.js';
 
 async function openDocument(page, source, mode = 'hybrid', filePath = 'C:\\Hybrid Test.md') {
   await page.addInitScript(({ source, mode, filePath }) => {
@@ -139,7 +140,7 @@ test('editing a heading marker preserves frontmatter and all untouched whitespac
   expect(saved).toContain('# Change Me');
   expect(saved).not.toContain('## Change Me');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue(saved.replaceAll('\r\n', '\n'));
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource(saved.replaceAll('\r\n', '\n'));
   await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
   // The caret keeps its place, so the heading comes back as the active block.
   await expect(page.locator('.hybrid-block.active')).toContainText('# Change Me');
@@ -1047,13 +1048,13 @@ for (const [ending, newline] of [['Unix', '\n'], ['Windows', '\r\n']]) test(`the
   const field = page.getByLabel('Markdown Source', { exact: true });
   const mode = name => page.getByRole('button', { name, exact: true }).click();
   const lines = source.replaceAll('\r\n', '\n');
-  const sourceCaret = () => field.evaluate(element => ({ before: element.value.slice(0, element.selectionStart), focused: document.activeElement === element }));
+  const sourceCaret = () => field.evaluate(element => ({ before: element.sourceField.value.slice(0, element.sourceField.selectionStart), focused: document.activeElement === element }));
   const expected = lines.slice(0, lines.indexOf('bold41') + 6);
 
   await mode('Source');
   await expect.poll(async () => (await sourceCaret()).focused).toBe(true);
   expect((await sourceCaret()).before).toBe(expected);
-  expect(await field.evaluate(element => element.scrollTop)).toBeGreaterThan(200);
+  expect(await field.evaluate(element => element.sourceField.scrollTop)).toBeGreaterThan(200);
 
   await mode('Hybrid');
   await expect(page.locator('.hybrid-block.active')).toContainText('Paragraph 41');
@@ -1069,7 +1070,7 @@ for (const [ending, newline] of [['Unix', '\n'], ['Windows', '\r\n']]) test(`the
   await page.locator('.tiptap a', { hasText: 'link' }).nth(40).dblclick();
   await page.locator('.bubble-menu').getByRole('button', { name: 'View Selection In Source', exact: true }).click();
   await expect(field).toBeVisible();
-  expect(await field.evaluate(element => element.value.slice(element.selectionStart, element.selectionEnd))).toBe('link');
+  expect(await field.evaluate(element => element.sourceField.value.slice(element.sourceField.selectionStart, element.sourceField.selectionEnd))).toBe('link');
 
   await mode('Hybrid');
   const block = page.locator('.hybrid-block.active');
@@ -1155,7 +1156,7 @@ test('Visual shows Mermaid diagrams, opens their code to edit, and zooms them', 
   await page.keyboard.type(' C[More]');
   await expect(page.locator('#visual-editor .mermaid-error')).toHaveCount(0);
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.locator('#markdown-source')).toHaveValue(mermaidMarkdown.replace('B[Finish]', 'B[Finish] --> C[More]'));
+  await expect(page.locator('#markdown-source')).toHaveSource(mermaidMarkdown.replace('B[Finish]', 'B[Finish] --> C[More]'));
 });
 
 test('Hybrid previews show Mermaid diagrams and the slash menus add one', async ({ page }) => {
@@ -1171,7 +1172,7 @@ test('Hybrid previews show Mermaid diagrams and the slash menus add one', async 
   await page.keyboard.press('Enter');
   await expect.poll(() => diagramWidth(page, '#visual-editor')).toBeGreaterThan(80);
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.locator('#markdown-source')).toHaveValue(/^```mermaid\nflowchart LR\n[^]*```\n?$/);
+  await expect(page.locator('#markdown-source')).toHaveSource(/^```mermaid\nflowchart LR\n[^]*```\n?$/);
 });
 
 // ==> Math <==
@@ -1203,7 +1204,7 @@ test('Visual draws equations and edits them in place', async ({ page }) => {
   await page.keyboard.press('Control+End');
   await page.keyboard.type(' with $a+b$ and $5 or 10$ in');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.locator('#markdown-source')).toHaveValue('The value $y_1$! costs $5.\n\n$$\nE = mc^2\n+ 1\n$$\n\nEnd with $a+b$ and $5 or 10$ in\n');
+  await expect(page.locator('#markdown-source')).toHaveSource('The value $y_1$! costs $5.\n\n$$\nE = mc^2\n+ 1\n$$\n\nEnd with $a+b$ and $5 or 10$ in\n');
 });
 
 test('new equations open for typing, and Hybrid previews draw them', async ({ page }) => {
@@ -1217,7 +1218,7 @@ test('new equations open for typing, and Hybrid previews draw them', async ({ pa
   await page.keyboard.press('Escape');
   await expect.poll(() => drawnMath(page, '#visual-editor .math-block')).toBe('a2');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.locator('#markdown-source')).toHaveValue(/^\$\$\na\^2\n\$\$\n?$/);
+  await expect(page.locator('#markdown-source')).toHaveSource(/^\$\$\na\^2\n\$\$\n?$/);
 
   await openDocument(page, '', 'visual');
   await page.locator('#visual-editor .tiptap').click();
@@ -1255,7 +1256,7 @@ test('Visual footnotes: jump both ways, edit, and add from the Bubble Bar and sl
   await expect(definition).toHaveCount(3);
   await page.keyboard.type('New one');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  const source = await page.locator('#markdown-source').inputValue();
+  const source = await page.locator('#markdown-source').evaluate(element => element.sourceField.value);
   expect(source).toContain('First[^1][^2] and again[^1]! and named[^note].');
   expect(source).toMatch(/\[\^1\]: Edited\. The \*first\* note\n\[\^note\]: Another\n\[\^2\]: New one\n$/);
 });
@@ -1272,7 +1273,7 @@ test('/footnote adds a footnote in Visual, and typing its marker makes a referen
   await page.keyboard.type(' again[^1] not[^9]');
   await expect(page.locator('#visual-editor .footnote-reference')).toHaveCount(2);
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.locator('#markdown-source')).toHaveValue('Start [^1] again[^1] not\\[^9\\]\n\n[^1]: Note\n');
+  await expect(page.locator('#markdown-source')).toHaveSource('Start [^1] again[^1] not\\[^9\\]\n\n[^1]: Note\n');
 });
 
 test('Hybrid footnotes: jump both ways without opening a block, and add one', async ({ page }) => {
@@ -1292,7 +1293,7 @@ test('Hybrid footnotes: jump both ways without opening a block, and add one', as
   await page.getByRole('button', { name: 'Add Footnote' }).click();
   await page.keyboard.type('New one');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  const source = await page.locator('#markdown-source').inputValue();
+  const source = await page.locator('#markdown-source').evaluate(element => element.sourceField.value);
   expect(source).toMatch(/^First\[\^2\]\[\^1\]/);
   expect(source).toMatch(/\[\^note\]: Another\n\[\^2\]: New one\n$/);
 });
@@ -1324,7 +1325,7 @@ test('Visual opens a document with reference links, and the arrow keys go in and
   await expect(code).toHaveCount(0);
   await page.keyboard.type('!');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.locator('#markdown-source')).toHaveValue('See [a][r] and [other](https://b.c).!\n\n[r]: https://x.y/new\n[q]: https://q.q\n\nThe End\n');
+  await expect(page.locator('#markdown-source')).toHaveSource('See [a][r] and [other](https://b.c).!\n\n[r]: https://x.y/new\n[q]: https://q.q\n\nThe End\n');
 });
 
 test('raw Markdown edited into a paragraph becomes one, and links outlive their definition', async ({ page }) => {
@@ -1337,5 +1338,133 @@ test('raw Markdown edited into a paragraph becomes one, and links outlive their 
   await expect(code).toHaveCount(0);
   await expect(page.locator('#visual-editor .tiptap strong')).toHaveText('bold');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(page.locator('#markdown-source')).toHaveValue('See [a](https://x.y).\n\nNow **bold**\n');
+  await expect(page.locator('#markdown-source')).toHaveSource('See [a](https://x.y).\n\nNow **bold**\n');
+});
+
+const sourceDocument = `---
+title: Notes # kept
+---
+# First
+
+- a list item that is long enough to wrap onto a second row when the window is narrow, which it is here because this goes on
+
+> quoted **bold** text with [a link](https://x.y)
+
+## Second
+
+Inside second
+
+\`\`\`js
+const a = 1;
+\`\`\`
+
+# Third
+
+End
+`;
+
+test('Source colors Markdown, folds sections and code, and lines wrapped list rows up', async ({ page }) => {
+  await page.setViewportSize({ width: 760, height: 900 });
+  await openDocument(page, sourceDocument, 'source');
+  const field = page.locator('#markdown-source');
+  const line = text => field.locator('.cm-line', { hasText: text }).first();
+  const weight = locator => locator.evaluate(element => Number(getComputedStyle(element).fontWeight));
+  // Front matter reads as YAML, not as a heading.
+  expect(await weight(line('title: Notes').locator('span').first())).toBe(400);
+  expect(await weight(line('# First').locator('span').last())).toBe(600);
+  expect(await weight(line('quoted').locator('span', { hasText: 'bold' }))).toBe(700);
+
+  const rows = await line('a list item').evaluate(element => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const lefts = [...range.getClientRects()].filter(rect => rect.width > 1);
+    const text = element.firstChild.textContent.startsWith('- ') ? null : element;
+    return { first: Math.min(...lefts.map(rect => rect.left)), last: lefts.at(-1).left, count: new Set(lefts.map(rect => Math.round(rect.top))).size, text: Boolean(text) };
+  });
+  expect(rows.count).toBeGreaterThan(1);
+  expect(rows.last - rows.first).toBeGreaterThan(12);
+  expect(rows.last - rows.first).toBeLessThan(22);
+
+  const foldAt = async text => {
+    const box = await line(text).boundingBox();
+    await page.locator('#source-editor-wrap .cm-foldGutter').hover();
+    const marks = page.locator('#source-editor-wrap .source-fold');
+    for (const mark of await marks.all()) {
+      const place = await mark.boundingBox();
+      if (Math.abs(place.y - box.y) < 6) return mark.click();
+    }
+    throw new Error(`No fold at ${text}`);
+  };
+  await foldAt('## Second');
+  await expect(line('Inside second')).toHaveCount(0);
+  await expect(line('# Third')).toBeVisible();
+  await expect(field).toHaveSource(sourceDocument);
+  await page.getByRole('button', { name: 'Unfold', exact: true }).click();
+  await expect(line('Inside second')).toBeVisible();
+  await foldAt('```js');
+  await expect(line('const a')).toHaveCount(0);
+});
+
+test('Source closes brackets, edits with several cursors as one step, and pastes over a whole large file', async ({ page }) => {
+  await openDocument(page, 'one\ntwo\nthree\n', 'source');
+  const field = page.locator('#markdown-source');
+  await field.press('Control+Home');
+  await page.keyboard.press('End');
+  await page.keyboard.type('[x](y');
+  await expect(field).toHaveSource('one[x](y)\ntwo\nthree\n');
+  await page.keyboard.type(')');
+  await expect(field).toHaveSource('one[x](y)\ntwo\nthree\n');
+  await page.waitForTimeout(600);
+
+  await page.keyboard.press('Control+Alt+ArrowDown');
+  await page.keyboard.press('Control+Alt+ArrowDown');
+  await expect(page.locator('#source-editor-wrap .cm-cursor')).toHaveCount(3);
+  await page.keyboard.type('!?');
+  await expect(field).toHaveSource('one[x](y)!?\ntwo!?\nthree!?\n');
+  await page.keyboard.press('Control+z');
+  await expect(field).toHaveSource('one[x](y)\ntwo\nthree\n');
+  await page.keyboard.press('Control+y');
+  await expect(field).toHaveSource('one[x](y)!?\ntwo!?\nthree!?\n');
+
+  const long = Array.from({ length: 4000 }, (_, index) => `Line ${index}`).join('\n');
+  await field.evaluate((element, text) => { element.sourceField.value = text; }, long);
+  await page.keyboard.press('Control+a');
+  const copied = await field.evaluate(element => {
+    const data = new DataTransfer();
+    element.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true }));
+    return data.getData('text/plain');
+  });
+  expect(copied).toBe(long);
+  await page.keyboard.type('x');
+  await expect(field).toHaveSource('x');
+});
+
+test('Source keeps the line endings of a file it edits, and undoes across modes without changing them', async ({ page }) => {
+  await openDocument(page, 'First\r\n\r\nSecond\r\n', 'source');
+  const saved = () => page.evaluate(() => window.hybridDesktop.files[window.hybridDesktop.path].content);
+  const field = page.locator('#markdown-source');
+  await field.press('Control+Home');
+  await page.keyboard.press('End');
+  await page.keyboard.type('!');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('new');
+  await expect.poll(saved).toBe('First!\r\nnew\r\n\r\nSecond\r\n');
+  await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  await page.keyboard.press('Control+z');
+  await expect.poll(saved).toBe('First\r\n\r\nSecond\r\n');
+});
+
+test('a lint fix in Source works on a file with Windows line endings and keeps them', async ({ page }) => {
+  await openDocument(page, '# Title\r\n\r\nIntro\r\n\r\n##Bad\r\n\r\n##Other\r\n', 'source');
+  await page.getByRole('button', { name: 'Dock', exact: true }).click();
+  await page.getByRole('tab', { name: 'Lint' }).click();
+  await page.getByRole('button', { name: 'Enable Linting', exact: true }).click();
+  const saved = () => page.evaluate(() => window.hybridDesktop.files[window.hybridDesktop.path].content);
+  await page.locator('#lint-list .lint-row', { hasText: 'MD018' }).click();
+  await page.getByRole('button', { name: 'Fix MD018 On Line 5' }).click();
+  await expect.poll(saved).toBe('# Title\r\n\r\nIntro\r\n\r\n## Bad\r\n\r\n##Other\r\n');
+  await page.getByRole('button', { name: 'Fix MD018 On Line 7' }).click();
+  await expect.poll(saved).toBe('# Title\r\n\r\nIntro\r\n\r\n## Bad\r\n\r\n## Other\r\n');
+  await page.locator('#markdown-source').press('Control+z');
+  await expect.poll(saved).toBe('# Title\r\n\r\nIntro\r\n\r\n## Bad\r\n\r\n##Other\r\n');
 });
