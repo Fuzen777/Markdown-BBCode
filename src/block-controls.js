@@ -9,14 +9,15 @@ import { shortcutKey, isTurnIntoShortcut } from './shortcuts.js';
 import { firstLineCenter } from './first-line.js';
 import { calloutExpandPluginKey, STANDARD_CALLOUT_TYPES } from './callout.js';
 import { NEW_DIAGRAM_SOURCE } from './mermaid.js';
+import { insertMathBlock } from './math.js';
 import { toggleExpandPluginKey } from './toggle-details.js';
-import { insertHtmlComment, isHtmlNodeType, openHtmlNodeEditor } from './html-block.js';
+import { insertHtmlComment, isRawBlockType, openHtmlNodeEditor } from './html-block.js';
 import { isFormatFeatureVisible } from './format-capabilities.js';
 import { buildInlineCommands } from './inline-commands.js';
 
 export const preserveBlockSelectionMeta = 'preserveBlockSelection';
 // Blocks Turn Into leaves alone: a divider, and raw HTML or comments (edited as source instead).
-const isFixedBlock = node => node?.type.name === 'horizontalRule' || isHtmlNodeType(node?.type.name);
+const isFixedBlock = node => node?.type.name === 'horizontalRule' || isRawBlockType(node?.type.name);
 const blockHistoryActionMeta = 'blockHistoryAction';
 // A block a style preset can apply to: a heading or paragraph with text, or a container holding one.
 const isStyleableNode = node => ['heading', 'paragraph'].includes(node.type.name) && node.textContent.trim().length > 0;
@@ -54,6 +55,7 @@ const blockTypes = [
   { key: 'emoji', label: 'Emoji', aliases: ['emoticon', 'smiley', 'symbol'], insertOnly: true },
   { key: 'table', label: 'Table', aliases: ['grid'], insertOnly: true },
   { key: 'mermaid', label: 'Mermaid Diagram', aliases: ['flowchart', 'chart', 'graph'], insertOnly: true },
+  { key: 'mathBlock', label: 'Math', aliases: ['latex', 'katex', 'equation', 'formula'], insertOnly: true },
   { key: 'properties', label: 'Properties', aliases: ['yaml', 'frontmatter', 'metadata', 'meta', 'tags'], insertOnly: true },
 ];
 
@@ -810,7 +812,7 @@ export class BlockControls {
     if (!unit || this.editor.isDestroyed) return;
     this.clearMultiSelection();
     const doc = this.editor.state.doc;
-    if (isHtmlNodeType(unit.node.type.name)) {
+    if (isRawBlockType(unit.node.type.name)) {
       openHtmlNodeEditor(this.editor, unit.position);
       return;
     }
@@ -1758,11 +1760,11 @@ export class BlockControls {
       this.callbacks.onAddProperties?.();
       return;
     }
-    if (type === 'htmlComment') {
+    if (type === 'htmlComment' || type === 'mathBlock') {
       if (slash && this.slashRange) this.editor.chain().focus().deleteRange(this.slashRange).run();
       const current = insert && !slash ? this.currentUnit() : null;
       this.closeMenu();
-      insertHtmlComment(this.editor, { afterPosition: current ? current.position : null });
+      (type === 'mathBlock' ? insertMathBlock : insertHtmlComment)(this.editor, { afterPosition: current ? current.position : null });
       return;
     }
     if (type === 'emoji') {

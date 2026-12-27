@@ -1173,3 +1173,72 @@ test('Hybrid previews show Mermaid diagrams and the slash menus add one', async 
   await page.getByRole('button', { name: 'Source', exact: true }).click();
   await expect(page.locator('#markdown-source')).toHaveValue(/^```mermaid\nflowchart LR\n[^]*```\n?$/);
 });
+
+// ==> Math <==
+const mathMarkdown = 'The value $x^2$ costs $5.\n\n$$\nE = mc^2\n$$\n\nEnd\n';
+const drawnMath = (page, selector) => page.locator(selector).evaluate(element => element.shadowRoot?.querySelector('.katex-html')?.textContent ?? null);
+
+test('Visual draws equations and edits them in place', async ({ page }) => {
+  await openDocument(page, mathMarkdown, 'visual');
+  const block = '#visual-editor .math-block';
+  await expect.poll(() => drawnMath(page, block)).toContain('E');
+  await expect.poll(() => drawnMath(page, '#visual-editor .math-inline')).toBe('x2');
+  await page.locator('#visual-editor .math-inline').click();
+  const input = page.getByRole('textbox', { name: 'LaTeX' });
+  await expect(input).toHaveValue('x^2');
+  await input.fill('\\frac{');
+  await expect.poll(() => page.locator('#visual-editor .math-inline').evaluate(element => element.shadowRoot.textContent)).toContain('$\\frac{$');
+  await input.fill('y_1');
+  await expect.poll(() => drawnMath(page, '#visual-editor .math-inline')).toContain('y');
+  await input.press('Enter');
+  await expect(input).toHaveCount(0);
+  await page.keyboard.type('!');
+
+  await page.locator(block).click();
+  await expect(input).toHaveValue('E = mc^2');
+  await input.press('End');
+  await input.press('Enter');
+  await page.keyboard.type('+ 1');
+  await input.press('Escape');
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type(' with $a+b$ and $5 or 10$ in');
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.locator('#markdown-source')).toHaveValue('The value $y_1$! costs $5.\n\n$$\nE = mc^2\n+ 1\n$$\n\nEnd with $a+b$ and $5 or 10$ in\n');
+});
+
+test('new equations open for typing, and Hybrid previews draw them', async ({ page }) => {
+  await openDocument(page, '', 'visual');
+  await page.locator('#visual-editor .tiptap').click();
+  await page.keyboard.type('/latex');
+  await page.keyboard.press('Enter');
+  const input = page.getByRole('textbox', { name: 'LaTeX' });
+  await expect(input).toBeFocused();
+  await page.keyboard.type('a^2');
+  await page.keyboard.press('Escape');
+  await expect.poll(() => drawnMath(page, '#visual-editor .math-block')).toBe('a2');
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.locator('#markdown-source')).toHaveValue(/^\$\$\na\^2\n\$\$\n?$/);
+
+  await openDocument(page, '', 'visual');
+  await page.locator('#visual-editor .tiptap').click();
+  await page.keyboard.type('$$');
+  await page.keyboard.press('Enter');
+  await expect(input).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#visual-editor .math-block')).toHaveCount(0);
+
+  await openDocument(page, mathMarkdown, 'hybrid');
+  await expect.poll(() => drawnMath(page, '#hybrid-editor .math-inline')).toBe('x2');
+  await page.locator('#hybrid-editor .math-block').click();
+  await expect(page.locator('#hybrid-editor .cm-content')).toContainText('E = mc^2');
+});
+
+test('zz-shot', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 700 });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await openDocument(page, '# The $x^2$ rule\n\nInline $\\frac{a}{b}$ and $\\sum_{i=1}^n i$ sit in a line, and **bold $z$ text**. Broken: $\\frac{a$ here.\n\n$$\n\\int_0^\\infty e^{-x^2}\\,dx = \\frac{\\sqrt{\\pi}}{2}\n$$\n\nAfter\n', 'visual');
+  await page.waitForTimeout(1500);
+  await page.locator('#visual-editor .math-block').click();
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: `${process.env.SHOT}/math.png` });
+});

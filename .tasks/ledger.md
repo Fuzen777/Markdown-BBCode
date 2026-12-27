@@ -6,6 +6,7 @@
 
 ### Features
 
+- **MDBB-065** - **Math** - LaTeX between dollar signs shows as equations in Visual and Hybrid, with click-to-edit and live updates
 - **MDBB-064** - **Mermaid Diagrams** - Mermaid code blocks show as diagrams in Visual and Hybrid, with click-to-edit code and a zoomable large view
 - **MDBB-067** - **Highlights And Emoji** - Highlight text with `==text==`, Ctrl+Shift+H or the toolbar, and insert emoji by typing `:` and a word or using `/emoji`.
 - **MDBB-049** - **Sort Table** - In Visual, a column's menu can sort the table's rows by that column, ascending or descending, with the header row kept on top.

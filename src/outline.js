@@ -3,6 +3,9 @@ import { setButtonIcon } from './icons.js';
 import { matchOpeningFence, isClosingFence } from './code-fence.js';
 import { cleanHeadingLabel, slugifyHeading, extractMarkdownHeadings, enrichOutlineHeadings } from './heading-links.js';
 
+// Equations have no text of their own.
+const headingText = node => node.textBetween(0, node.content.size, '', leaf => (leaf.type.name === 'mathInline' ? leaf.attrs.raw : '')).trim();
+
 export function extractOutlineHeadings(editor, { includeLineIndices = false } = {}) {
   if (!editor) return [];
   if (editor.mode === 'visual' && editor.editor) {
@@ -11,14 +14,14 @@ export function extractOutlineHeadings(editor, { includeLineIndices = false } = 
       if (node.type.name === 'heading') {
         headings.push({
           level: node.attrs.level || 1,
-          text: node.textContent.trim() || `Heading ${node.attrs.level || 1}`,
+          text: headingText(node) || `Heading ${node.attrs.level || 1}`,
           pos,
         });
       } else if (node.type.name === 'toggleSummary' && Number(node.attrs.headingLevel) > 0) {
         const level = Number(node.attrs.headingLevel);
         headings.push({
           level,
-          text: node.textContent.trim() || `Heading ${level}`,
+          text: headingText(node) || `Heading ${level}`,
           pos,
         });
       }

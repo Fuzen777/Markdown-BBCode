@@ -5,9 +5,9 @@ import { segmentMarkdown } from './markdown.js';
 
 // Markup that a reader doesn't see, skipped as a whole where the visible text doesn't continue with it.
 const HIDDEN_MARKUP = /!\[[^\]\n]*\]\([^)\n]*\)|\]\((?:[^()\n]|\([^()\n]*\))*\)|\[\[[^\]|\n]*\||\[![\w-]+\][^\n]*|<!--[\s\S]*?-->|<\/?[a-z][^>\n]*>|&#?\w+;/iy;
-// Stands for an image in a node's text.
+// Stands for an image or an equation in a node's text.
 const OBJECT = '\uFFFC';
-const OBJECT_MARKUP = /[^\p{L}\p{N}]*?(!\[[^\]\n]*\]\([^)\n]*\)|<img[^>\n]*>)/iuy;
+const OBJECT_MARKUP = /[^\p{L}\p{N}]*?(!\[[^\]\n]*\]\([^)\n]*\)|<img[^>\n]*>|\$\$?(?:\\.|[^\\$\n])+\$\$?)/iuy;
 const SPACE_AFTER_MARKUP = /[^\p{L}\p{N}\s]*\s/uy;
 
 const NODE_KINDS = { bulletList: 'list', orderedList: 'list', codeBlock: 'code', htmlBlock: 'html', htmlComment: 'html', horizontalRule: 'hr', image: 'paragraph', toggleBlock: 'toggle' };

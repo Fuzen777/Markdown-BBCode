@@ -51,6 +51,8 @@ With linting enabled, the active block or list item defers MD009 trailing-space 
 
 **Same place in every mode.** Switching between Visual, Hybrid and Source keeps the caret on the same word and at the same height on screen, and briefly tints the block or line it is in. When the caret is scrolled out of view, the view itself is kept instead. `View In Source` in the selection bar and in the block menu opens Source with that passage selected.
 
+**Math.** LaTeX between dollar signs shows as an equation in Visual and Hybrid: `$x^2$` in a line, or a `$$` block of its own. In Visual, click an equation to edit its LaTeX, with the equation updating as you type; one that has a mistake shows its source in red, with the reason on hover. Typing the closing `$`, `$$` and Enter, `/math` or the **+** menu adds one. Prices such as "$5 and $10" stay text. The file keeps the plain LaTeX, and BBCode export writes it as text with a warning.
+
 **Mermaid diagrams.** A ` ```mermaid ` code block shows as its diagram in Visual and Hybrid, in the colors of the current theme. Click the diagram to edit its code, with the diagram updating as you type; a diagram that can't be drawn shows its code and the reason. **Zoom Diagram** opens it large, to zoom with the wheel and drag around. `/mermaid` and the **+** menu insert a starter diagram. The file keeps the plain code block, and BBCode export writes it as a code block with a warning.
 
 **Tall and wide tables.** A table's header row stays at the top of the view while you scroll through it, in Visual and Hybrid. In Page width, a table with many columns grows into the empty margins beside the page, and scrolls sideways in place once the window has no more room.

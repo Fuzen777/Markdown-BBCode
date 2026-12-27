@@ -7,6 +7,7 @@ import { markdown } from '@codemirror/lang-markdown';
 import { generateHTML } from '@tiptap/core';
 import { layOutPreviewTables } from './table-layout.js';
 import { NEW_DIAGRAM_SOURCE, showPreviewDiagrams } from './mermaid.js';
+import { showPreviewMath } from './math.js';
 import { editorExtensions, parseMarkdown, segmentMarkdown, isHttpUrl, isImageUrl, richClipboardMarkdown } from './markdown.js';
 import { installBlockClipboard } from './block-clipboard.js';
 import { sourceToggleTarget } from './toggle-block.js';
@@ -196,6 +197,7 @@ export const blockTemplates = {
   divider: '---',
   comment: '<!-- Comment -->',
   mermaid: `\`\`\`mermaid\n${NEW_DIAGRAM_SOURCE}\n\`\`\``,
+  math: '$$\nE = mc^2\n$$',
   table: '| Column 1 | Column 2 |\n| --- | --- |\n| Text | Text |',
 };
 
@@ -229,6 +231,7 @@ const hybridBlockItems = [
   { key: 'emoji', label: 'Emoji', aliases: ['emoticon', 'smiley', 'symbol'] },
   { key: 'table', label: 'Table', aliases: ['grid'] },
   { key: 'mermaid', label: 'Mermaid Diagram', aliases: ['flowchart', 'chart', 'graph'] },
+  { key: 'math', label: 'Math', aliases: ['latex', 'katex', 'equation', 'formula'] },
   { key: 'properties', label: 'Properties', aliases: ['yaml', 'frontmatter', 'metadata', 'meta', 'tags'] },
 ];
 
@@ -1170,6 +1173,7 @@ export class HybridEditor {
       this.highlightPreviewElement(preview);
       layOutPreviewTables(preview);
       showPreviewDiagrams(preview);
+      showPreviewMath(preview);
       for (const img of preview.querySelectorAll('img:not(.ProseMirror-separator)')) {
         if (img.complete && img.naturalWidth === 0 && img.getAttribute('src')) {
           this.handlePreviewBrokenImage(img);

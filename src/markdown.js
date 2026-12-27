@@ -27,7 +27,8 @@ import { HIGHLIGHT_SPAN, HIGHLIGHT_WARNING } from './highlight-syntax.js';
 import { INTERNAL_LINK_WARNING, isInternalAnchorHref } from './heading-links.js';
 import { isCdnImageUrl } from './image-loader.js';
 import { Marked } from 'marked';
-import { HtmlComment, HtmlBlock, isHtmlNodeType } from './html-block.js';
+import { HtmlComment, HtmlBlock, isRawBlockType } from './html-block.js';
+import { MATH_WARNING, MathBlock, MathInline, containsMath, escapeMathInText, isMathNode, withoutMath } from './math.js';
 import { isStandaloneHtmlComment } from './html-sanitize.js';
 import { normalizeFontName, normalizeFontStack, FONT_SPAN_OPENING, fontSpanOpening } from './fonts.js';
 import { parseCssColor } from './colors.js';
@@ -727,6 +728,7 @@ function extractPlainTextFromJson(node) {
   if (node.type === 'text') return node.text || '';
   if (node.type === 'hardBreak') return '\n';
   if (node.type === 'image') return node.attrs?.alt || '';
+  if (isMathNode(node)) return node.attrs?.raw || '';
   if (node.type === 'horizontalRule') return '---';
   if (node.type === 'tableRow') {
     return (node.content || []).map(cell => extractPlainTextFromJson(cell).replace(/\n+/g, ' ')).filter(Boolean).join('\t');
@@ -929,7 +931,7 @@ function markTightHeadings(tokens) {
       ? trailingSeparatorNewlines(token) + leadingSeparatorNewlines(next)
       : 0;
     const isTightNext = Boolean(next && next.type !== 'space' && gapNewlines < 2);
-    if (token.type === 'html' && token.block) {
+    if ((token.type === 'html' && token.block) || token.type === 'mathBlock') {
       const previous = tokens[index - 1];
       const gapBefore = previous && previous.type !== 'space'
         ? trailingSeparatorNewlines(previous) + leadingSeparatorNewlines(token)
@@ -1375,7 +1377,7 @@ const BoundedTaskList = TaskList.extend({
 
 export const editorExtensions = [
   EditorStarterKit.configure({ trailingNode: false, link: { openOnClick: false, autolink: false } }),
-  Image.configure({ inline: true, allowBase64: false, HTMLAttributes: { referrerpolicy: 'no-referrer' } }), RawInlineHtml, HtmlComment, HtmlBlock, WikiLink, Highlight, InlineSpoiler, SpoilerBlock, CenterBlock, RightBlock, TextColor, FontFamily, Callout, ToggleSummary, ToggleBlock,
+  Image.configure({ inline: true, allowBase64: false, HTMLAttributes: { referrerpolicy: 'no-referrer' } }), RawInlineHtml, HtmlComment, HtmlBlock, MathInline, MathBlock, WikiLink, Highlight, InlineSpoiler, SpoilerBlock, CenterBlock, RightBlock, TextColor, FontFamily, Callout, ToggleSummary, ToggleBlock,
   BoundedTaskList, TaskItem.configure({ nested: true }), EditorTable, TableRow, TableCell, TableHeader, SearchHighlight, Ligatures, CodeHighlight, BlockHighlight, ActivePlaceholder, SmartUrlPaste, MarkdownPaste, EditingCraft, ListIndentShortcuts, VisualListItems, UniversalBlockInputRules,
 ];
 // The upstream serializer does not know that literal pipes delimit our custom spoiler marks.
@@ -1397,13 +1399,13 @@ function htmlBlockToken(token) {
 // Two blocks written with a single newline between them instead of a blank line.
 function isTightBoundary(previous, next) {
   return endsWithTightHeading(previous)
-    || (isHtmlNodeType(previous?.type) && Boolean(previous.attrs?.tightAfter))
-    || (isHtmlNodeType(next?.type) && Boolean(next.attrs?.tightBefore));
+    || (isRawBlockType(previous?.type) && Boolean(previous.attrs?.tightAfter))
+    || (isRawBlockType(next?.type) && Boolean(next.attrs?.tightBefore));
 }
 
 class EditorMarkdownManager extends MarkdownManager {
   // Literal equals signs are escaped only where they would read as a highlight, so `a == b` stays as typed.
-  escapeMarkdownSyntax(text) { return super.escapeMarkdownSyntax(text).replaceAll('|', '\\|').replace(new RegExp(HIGHLIGHT_SPAN.source, 'g'), '\\==$1=='); }
+  escapeMarkdownSyntax(text) { return escapeMathInText(super.escapeMarkdownSyntax(text)).replaceAll('|', '\\|').replace(new RegExp(HIGHLIGHT_SPAN.source, 'g'), '\\==$1=='); }
   parseValidated(markdown, validateTokenFn) {
     if (!this.hasMarked()) throw new Error('No marked instance available for parsing');
     const previousParseLexer = this.activeParseLexer;
@@ -1424,13 +1426,14 @@ class EditorMarkdownManager extends MarkdownManager {
     markTightHeadings(tokens);
     return super.parseTokens(tokens.map(htmlBlockToken), parseImplicitEmptyParagraphs);
   }
+  encodeTextForMarkdown(text, node, parentNode) { return node.isMath ? text : super.encodeTextForMarkdown(text, node, parentNode); }
   parseInlineTokens(tokens) {
     return super.parseInlineTokens(tokens.map(token => (token.type === 'html' && !token.block ? { type: 'rawInlineHtml', raw: token.raw } : token)));
   }
   applyMarkToContent(markType, content, attrs) {
     const mapped = super.applyMarkToContent(markType, content, attrs);
     return mapped.map(node => {
-      if (node.type !== 'image') return node;
+      if (node.type !== 'image' && node.type !== 'mathInline') return node;
       const existingMarks = node.marks || [];
       const newMark = attrs ? { type: markType, attrs } : { type: markType };
       return { ...node, marks: [...existingMarks, newMark] };
@@ -1440,7 +1443,7 @@ class EditorMarkdownManager extends MarkdownManager {
     if (
       Array.isArray(nodeOrNodes)
       && separator === '\n\n'
-      && nodeOrNodes.some(node => endsWithTightHeading(node) || isHtmlNodeType(node?.type))
+      && nodeOrNodes.some(node => endsWithTightHeading(node) || isRawBlockType(node?.type))
     ) {
       let result = '';
       for (let i = 0; i < nodeOrNodes.length; i++) {
@@ -1451,6 +1454,10 @@ class EditorMarkdownManager extends MarkdownManager {
         result += rendered;
       }
       return result;
+    }
+    // An equation inside formatting is written like text, or the formatting would close and reopen around it.
+    if (Array.isArray(nodeOrNodes) && nodeOrNodes.some(node => node?.type === 'mathInline')) {
+      nodeOrNodes = nodeOrNodes.map(node => (node.type === 'mathInline' ? { type: 'text', text: node.attrs.raw, marks: node.marks, isMath: true } : node));
     }
     return super.renderNodes(nodeOrNodes, parentNode, separator, index, level);
   }
@@ -1994,7 +2001,8 @@ export function markdownToBBCodeWithWarnings(source, target = 'nexus') {
 }
 
 function convertMarkdownToBBCode(source, target) {
-  const documentModel = parseMarkdown(source);
+  const parsed = parseMarkdown(source);
+  const documentModel = withoutMath(parsed);
   const content = documentModel.content || [];
   if (target === 'steam') {
     const steam = steamDocumentToBBCodeParts(documentModel);
@@ -2012,6 +2020,7 @@ function convertMarkdownToBBCode(source, target) {
     node.content?.forEach(inspect);
   };
   inspect(documentModel);
+  if (containsMath(parsed)) warnings.add(MATH_WARNING(target));
   const chunks = content.map(node => bbcodeNode(withoutNestedHtmlComments(node)));
   const headingRuns = headingBlankRuns(content);
   const separatorNewlines = (prevIdx, nextIdx) => nexusSeparatorNewlines(content[prevIdx], content[nextIdx]) + (headingRuns.blankLines.get(prevIdx) || 0);

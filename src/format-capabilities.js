@@ -12,11 +12,12 @@ const FEATURE_ALIASES = {
   chooseColor: 'color',
   clearColor: 'color',
   clearFont: 'font',
+  mathBlock: 'math',
 };
 
 export const HIDDEN_FEATURES_BY_FORMAT = Object.freeze({
-  steam: new Set(['heading4', 'heading5', 'heading6', 'color', 'font', 'center', 'right', 'task', 'callout', 'inlineCode', 'highlight', 'mermaid']),
-  nexus: new Set(['task', 'callout', 'highlight', 'mermaid']),
+  steam: new Set(['heading4', 'heading5', 'heading6', 'color', 'font', 'center', 'right', 'task', 'callout', 'inlineCode', 'highlight', 'mermaid', 'math']),
+  nexus: new Set(['task', 'callout', 'highlight', 'mermaid', 'math']),
 });
 
 export function readExplicitBBCodeFormat(source, path = '') {

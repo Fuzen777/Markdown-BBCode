@@ -2,13 +2,14 @@
 import { calloutTitle } from './callout.js';
 import { HIGHLIGHT_WARNING } from './highlight-syntax.js';
 import { MERMAID_WARNING, isMermaidBlock } from './mermaid.js';
+import { MATH_WARNING as mathWarning } from './math.js';
 import { INTERNAL_LINK_WARNING, isInternalAnchorHref } from './heading-links.js';
 
 const YOUTUBE_HOSTS = new Set(['youtube.com', 'm.youtube.com', 'youtu.be']);
 
 const HEADING_DOWNGRADE_WARNING = 'Headings below level 3 were written as [h3].';
 const FOOTNOTE_WARNING = 'Footnotes have no Steam tag; the marker was kept as text.';
-const MATH_WARNING = 'Math has no Steam tag; the expression was kept as text.';
+const MATH_WARNING = mathWarning('steam');
 const CALLOUT_WARNING = 'Callouts are exported as titled quotes; collapsible callouts use spoilers.';
 const TASK_LIST_WARNING = 'Task checkboxes are exported as text, not interactive controls.';
 const COLOR_WARNING = 'Text color has no Steam BBCode tag; color formatting was removed.';

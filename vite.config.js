@@ -2,8 +2,24 @@
 import { defineConfig } from 'vite';
 import { fileURLToPath } from 'node:url';
 import { fuzenChangelogIcons } from '@fuzen/ui/vite';
+// WebView2 reads woff2; KaTeX's older font formats would only add to the app's size.
+const katexWoff2Only = {
+  name: 'katex-woff2-only',
+  enforce: 'pre',
+  transform(code, id) {
+    if (id.includes('katex.min.css')) return code.replace(/,\s*url\([^)]*\.(?:woff|ttf)\)\s*format\("[^"]*"\)/g, '');
+  },
+};
+
+// The lint worker imports the Markdown converter, which would bring a second copy of the drawing code that only a page can use.
+const noDrawingInWorkers = {
+  name: 'no-drawing-in-workers',
+  enforce: 'pre',
+  load: id => (/\/src\/(?:mermaid-diagram|math-view)\.js$/.test(id) ? 'export {};' : undefined),
+};
+
 export default defineConfig({
-  plugins: [fuzenChangelogIcons({ changelog: './CHANGELOG.md' })],
+  plugins: [fuzenChangelogIcons({ changelog: './CHANGELOG.md' }), katexWoff2Only],
   resolve: {
     alias: {
       // micromark (inside the markdownlint worker) would otherwise pick the DOM-based entity decoder, which needs `document`.
@@ -12,10 +28,10 @@ export default defineConfig({
       'markdownlint-config-schema': fileURLToPath(new URL('./node_modules/markdownlint/schema/markdownlint-config-schema.json', import.meta.url)),
     },
   },
-  worker: { format: 'es' },
+  worker: { format: 'es', plugins: () => [noDrawingInWorkers] },
   // Pre-bundle the worker's dependency so the first lint in dev does not trigger a dependency re-optimization reload.
-  // The same applies to `markdownlint` (applyFixes for Fix All) and the lazy marker chunk's ProseMirror imports.
-  optimizeDeps: { include: ['markdownlint/sync', 'markdownlint', '@tiptap/pm/state', '@tiptap/pm/view'] },
+  // The same applies to `markdownlint` (applyFixes for Fix All), the lazy marker chunk's ProseMirror imports, KaTeX and Mermaid.
+  optimizeDeps: { include: ['markdownlint/sync', 'markdownlint', '@tiptap/pm/state', '@tiptap/pm/view', 'katex', 'mermaid'] },
   server: {
     // Portable WebView2 caches contain locked files and are not frontend inputs.
     watch: { ignored: ['**/release/**', '**/portable-data/**', '**/data/**', '**/test-results/**', '**/src-tauri/target/**'] },

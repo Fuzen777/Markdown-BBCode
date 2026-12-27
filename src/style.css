@@ -594,6 +594,13 @@ button.table-col-handle.icon-button { width: 22px; height: 14px; padding: 0; cur
 .tiptap ul:not([data-type=taskList]) > li > p:last-child, .tiptap ol > li > p:last-child { margin-bottom: 0; }
 .tiptap ul:not([data-type=taskList]) > li > p:has(+ :is(ul, ol)), .tiptap ol > li > p:has(+ :is(ul, ol)) { margin-bottom: 0.35em; }
 .tiptap table { width: 100%; border-collapse: collapse; table-layout: fixed; margin: 14px 0; }
+.math-inline, .math-block { border-radius: 4px; cursor: pointer; }
+.math-inline { display: inline-block; } /* One box to click, with no gaps between its parts. */
+.math-block { margin: 14px 0; padding: 6px 0; overflow-x: auto; overflow-y: hidden; text-align: center; }
+:is(.math-inline, .math-block):hover { background: var(--control); }
+:is(.math-inline, .math-block).ProseMirror-selectednode { outline: 2px solid var(--accent); }
+.math-editor { position: fixed; z-index: 60; width: min(420px, calc(100vw - 16px)); padding: 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: var(--shadow-float); }
+.math-editor textarea { display: block; width: 100%; min-height: 30px; padding: 5px 8px; resize: none; font: 400 13px/1.5 var(--font-mono); }
 .mermaid-block { margin: 14px 0; }
 .mermaid-block > pre { margin: 8px 0 0; }
 .mermaid-block.is-drawn:not(.is-editing) > pre { display: none; }

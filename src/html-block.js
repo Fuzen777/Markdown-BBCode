@@ -15,10 +15,15 @@ import { sanitizedHtmlSpecs } from './html-sanitize.js';
 
 export const HTML_NODE_TYPES = new Set(['htmlComment', 'htmlBlock']);
 export const NEW_COMMENT_SOURCE = '<!-- Comment -->';
-const EDIT_EVENT = 'html-block-edit';
+export const EDIT_EVENT = 'html-block-edit';
 
 export function isHtmlNodeType(name) {
   return HTML_NODE_TYPES.has(name);
+}
+
+// Atom blocks that keep their Markdown in `raw`, with their spacing, and open an editor for it.
+export function isRawBlockType(name) {
+  return isHtmlNodeType(name) || name === 'mathBlock';
 }
 
 function rawAttributes() {
@@ -128,7 +133,7 @@ function rawHtmlNodeView(kind) {
 }
 
 // Enter on a selected HTML node opens its source editor.
-function enterOpensEditor(name) {
+export function enterOpensEditor(name) {
   return ({ editor }) => {
     const { selection } = editor.state;
     if (!(selection instanceof NodeSelection) || selection.node.type.name !== name || !editor.isEditable) return false;
@@ -170,21 +175,25 @@ export const HtmlBlock = Node.create({
 // Selects an HTML node and opens its source editor (Enter in block selection mode).
 export function openHtmlNodeEditor(editor, position) {
   const node = editor.state.doc.nodeAt(position);
-  if (!node || !isHtmlNodeType(node.type.name)) return false;
+  if (!node || !isRawBlockType(node.type.name)) return false;
   editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, position)).scrollIntoView());
   editor.view.focus();
   editor.view.nodeDOM(position)?.dispatchEvent(new CustomEvent(EDIT_EVENT));
   return true;
 }
 
-// Inserts a new comment at the caret's block (replacing it when it is an empty paragraph, else
-// after it, at the deepest level that accepts a block) and opens its editor with "Comment" selected.
+// Inserts a new comment and opens its editor with "Comment" selected.
+export function insertHtmlComment(editor, options) {
+  return insertEditableBlock(editor, editor.schema.nodes.htmlComment.create({ raw: NEW_COMMENT_SOURCE }), options, { selectRange: [5, 12] });
+}
+
+// Inserts a block at the caret's block (replacing it when it is an empty paragraph, else
+// after it, at the deepest level that accepts a block) and opens its editor.
 // With `afterPosition` (a block's start, from the Insert menu) it goes right after that block.
-export function insertHtmlComment(editor, { afterPosition = null } = {}) {
+export function insertEditableBlock(editor, node, { afterPosition = null } = {}, detail = null) {
   const { state } = editor;
-  const type = state.schema.nodes.htmlComment;
+  const { type } = node;
   const { $from } = state.selection;
-  const node = type.create({ raw: NEW_COMMENT_SOURCE });
   let insertAt = null;
   let replaceTo = null;
   if (afterPosition !== null) {
@@ -210,7 +219,7 @@ export function insertHtmlComment(editor, { afterPosition = null } = {}) {
   const tr = replaceTo === null ? state.tr.insert(insertAt, node) : state.tr.replaceWith(insertAt, replaceTo, node);
   tr.setSelection(NodeSelection.create(tr.doc, insertAt)).scrollIntoView();
   editor.view.dispatch(tr);
-  const open = () => editor.view.nodeDOM(insertAt)?.dispatchEvent(new CustomEvent(EDIT_EVENT, { detail: { selectRange: [5, 12] } }));
+  const open = () => editor.view.nodeDOM(insertAt)?.dispatchEvent(new CustomEvent(EDIT_EVENT, { detail }));
   if (typeof requestAnimationFrame === 'function') requestAnimationFrame(open);
   else open();
   return true;
