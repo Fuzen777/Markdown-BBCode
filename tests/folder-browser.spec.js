@@ -1179,3 +1179,22 @@ test('MDBB-033: Navigator Delete moves files and folders to Recycle Bin with con
   await dialog.getByRole('button', { name: 'Move To Recycle Bin', exact: true }).click();
   await expect(rowByPath(page, 'C:\\Trash\\Sub')).toHaveCount(0);
 });
+
+test('the document path is a breadcrumb whose folders open in the Folder Browser', async ({ page }) => {
+  await installFilesystemBridge(page, {
+    dirs: ['C:\\Mods', 'C:\\Mods\\Pack', 'C:\\Mods\\Pack\\docs', 'C:\\Mods\\Pack\\docs\\guides'],
+    files: { 'C:\\Mods\\Pack\\docs\\guides\\setup.md': '# Setup', 'C:\\Mods\\top.md': '# Top' },
+  });
+  const open = path => page.evaluate(target => { window.fsMock.pendingPaths.push(target); window.fsMock.emit('open-files'); }, path);
+  const path = page.locator('#document-path');
+  await open('C:\\Mods\\top.md');
+  await expect(path).toHaveText('Mods›top.md');
+  await open('C:\\Mods\\Pack\\docs\\guides\\setup.md');
+  await expect(path).toHaveText('Mods›…›guides›setup.md');
+  await path.locator('.document-crumb-current').hover();
+  await expect(page.locator('#button-tooltip')).toHaveText('C:\\Mods\\Pack\\docs\\guides\\setup.md');
+  await path.getByRole('button', { name: 'Show Hidden Folders' }).click();
+  await page.getByRole('menuitem', { name: 'Pack', exact: true }).click();
+  await expect(rowByPath(page, 'C:\\Mods\\Pack')).toHaveAttribute('aria-expanded', 'true');
+  await expect(rowByPath(page, 'C:\\Mods\\Pack')).toHaveClass(/selected/);
+});

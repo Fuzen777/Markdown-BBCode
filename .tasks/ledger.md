@@ -27,6 +27,7 @@
 
 ### Improved
 
+- **MDBB-063** - **Path, Counts And Heading Links** - The document path is now a trail of clickable folders, the footer counts the selected words and characters, and hovering a heading offers a button that copies its link.
 - **MDBB-057** - **Smoother Visual Editing** - Web addresses and typed `[label](address)` become links as you type, Enter moves down a table column, and the arrow keys step out of inline code and past line breaks beside images.
 - **MDBB-051** - **Table Numeric Sorting** - Sorting Visual table columns now orders negative numbers, decimals (including decimal commas), currency, percentages, thousands separators, and simple units by value while keeping version columns in natural order.
 - **MDBB-048** - **Table Row Shortcut** - Ctrl+Enter in a table cell now adds a row below the current one in Visual mode and moves you into it.

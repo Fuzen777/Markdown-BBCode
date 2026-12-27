@@ -1000,6 +1000,17 @@ export class MarkdownEditor {
     return false;
   }
   focus() { if (this.mode === 'hybrid') { this.hybridView.focus(); return; } if (this.sourceMode()) this.sourceElement.focus(); else this.editor.commands.focus(); }
+  // The selected text (as shown in Visual, as Markdown elsewhere), including blocks selected as a whole; '' when nothing is.
+  selectedText() {
+    if (this.sourceMode()) return this.sourceElement.value.slice(this.sourceElement.selectionStart, this.sourceElement.selectionEnd);
+    if (this.mode === 'hybrid') return this.hybridView?.selectedText() ?? '';
+    if (!this.editor || this.editor.isDestroyed) return '';
+    const text = (node, from, to) => node.textBetween(from, to, '\n', leaf => (leaf.type.name === 'hardBreak' ? '\n' : ''));
+    const blocks = this.blockControls?.selectedTopUnits() || [];
+    if (blocks.length) return blocks.map(({ unit }) => text(unit.node, 0, unit.node.content.size)).join('\n');
+    const { doc, selection } = this.editor.state;
+    return selection.empty ? '' : text(doc, selection.from, selection.to);
+  }
   // Puts the caret in the n-th top-level block (Hybrid: n-th non-blank block) without scrolling, so a mode switch keeps the view.
   focusBlock(index) {
     if (this.mode === 'hybrid' && this.hybridView) { this.hybridView.focusContentBlock(index); return; }

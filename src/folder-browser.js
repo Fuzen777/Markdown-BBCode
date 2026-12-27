@@ -660,6 +660,7 @@ export class FolderBrowser {
   }
 
   updateHeaderControls() {
+    this.callbacks.onRootShown?.();
     const state = this.state();
     const { activePath } = this.callbacks.getOpenDocuments();
     const hasRoot = Boolean(state.rootPath);

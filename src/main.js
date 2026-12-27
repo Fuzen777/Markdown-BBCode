@@ -37,6 +37,8 @@ import { getToastHost, showToast } from './toasts.js';
 import { hiddenDrafts, removeDocuments, restoreDocuments } from './drafts.js';
 import { FileLinkIndex, normalizeLinkSearchSettings, linkTitleFromFile, resolveLocalLinkPath, resolveWikiLinkTarget } from './file-link-index.js';
 import { TabHistoryStore } from './tab-history.js';
+import { documentCrumbs, documentStatsText } from './document-chrome.js';
+import { installHeadingAnchor } from './heading-anchor.js';
 import '@fuzen/ui/styles.css';
 import './style.css';
 import { initializeIcons, setButtonIcon, createIcon } from './icons.js';
@@ -122,6 +124,7 @@ let lastEditTimestamp = 0;
 let lastTabsSignature = '';
 let cachedWordSource = null;
 let cachedWordCount = 0;
+let statsUpdateQueued = false;
 const closedTabs = [];
 const tabActivationHistory = [];
 const tabHistoryStore = new TabHistoryStore();
@@ -243,9 +246,15 @@ function countWords(source) {
       }
     }
   }
+  cachedWordSource = source;
+  cachedWordCount = countWordsFrom(source, bodyStart);
+  return cachedWordCount;
+}
+
+function countWordsFrom(source, start = 0) {
   let words = 0;
   let inWord = false;
-  for (let i = bodyStart; i < source.length; i++) {
+  for (let i = start; i < source.length; i++) {
     const code = source.charCodeAt(i);
     const space = code <= 160 ? isWhitespaceChar(code) : /\s/.test(source[i]);
     if (space) {
@@ -255,9 +264,72 @@ function countWords(source) {
       words++;
     }
   }
-  cachedWordSource = source;
-  cachedWordCount = words;
   return words;
+}
+
+function renderDocumentStats() {
+  const activeDocument = store.active;
+  if (!activeDocument) { elements['document-stats'].textContent = ''; return; }
+  const selected = loadingDocument ? '' : editor.selectedText();
+  elements['document-stats'].textContent = documentStatsText(
+    { words: countWords(activeDocument.content), characters: activeDocument.content.length },
+    selected ? { words: countWordsFrom(selected), characters: selected.length } : null,
+  );
+}
+
+// Selection changes arrive several times per keystroke or drag step; one count per frame is enough.
+function queueDocumentStats() {
+  if (statsUpdateQueued) return;
+  statsUpdateQueued = true;
+  requestAnimationFrame(() => {
+    statsUpdateQueued = false;
+    renderDocumentStats();
+  });
+}
+
+function renderDocumentPath() {
+  const host = elements['document-path'];
+  const path = store.active?.path?.replace(/^\\\\\?\\/, '');
+  const crumbs = path ? documentCrumbs(path, store.folderBrowser.rootPath) : null;
+  const signature = JSON.stringify(crumbs);
+  if (host.dataset.crumbs === signature) return;
+  host.dataset.crumbs = signature;
+  if (!crumbs) { host.textContent = 'Recoverable Markdown Draft — Save To Choose A File'; return; }
+  const parts = [];
+  const addButton = (label, tooltip, onClick) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'document-crumb';
+    button.textContent = label;
+    button.dataset.tooltip = tooltip;
+    button.onclick = onClick;
+    parts.push(button);
+    return button;
+  };
+  const focusFolder = folder => runAction(() => folderBrowser.focusFolder(folder.path));
+  if (crumbs.first) addButton(crumbs.first.name, crumbs.first.path, () => focusFolder(crumbs.first));
+  if (crumbs.hidden.length) {
+    const more = addButton('…', 'Show Hidden Folders', () => {
+      const { left, bottom } = more.getBoundingClientRect();
+      openPopupMenu(left, bottom + 4, crumbs.hidden.map(folder => ({ icon: 'folder', label: folder.name, action: () => focusFolder(folder) })));
+    });
+    more.setAttribute('aria-label', 'Show Hidden Folders');
+    more.setAttribute('aria-haspopup', 'menu');
+  }
+  if (crumbs.parent) addButton(crumbs.parent.name, crumbs.parent.path, () => focusFolder(crumbs.parent));
+  const name = document.createElement('span');
+  name.className = 'document-crumb-current';
+  name.textContent = crumbs.name;
+  name.dataset.tooltip = path;
+  parts.push(name);
+  host.replaceChildren(...parts.flatMap((part, index) => {
+    if (!index) return [part];
+    const separator = document.createElement('span');
+    separator.className = 'document-crumb-separator';
+    separator.setAttribute('aria-hidden', 'true');
+    separator.textContent = '›';
+    return [separator, part];
+  }));
 }
 
 function updateBBCodePreview() {
@@ -672,8 +744,7 @@ function render() {
   draftsPanel?.refresh();
   elements.recovered.hidden = store.pendingImports.length === 0;
   setButtonIcon(elements.recovered, 'history', `Recovered BBCode (${store.pendingImports.length})`);
-  elements['document-path'].textContent = activeDocument?.path?.replace(/^\\\\\?\\/, '') || 'Recoverable Markdown Draft — Save To Choose A File';
-  elements['document-path'].title = elements['document-path'].textContent;
+  renderDocumentPath();
   const sourceMode = editor.sourceMode();
   elements.visual.setAttribute('aria-pressed', String(editor.mode === 'visual'));
   elements.hybrid.setAttribute('aria-pressed', String(editor.mode === 'hybrid'));
@@ -728,8 +799,7 @@ function render() {
     elements['save-status'].textContent = 'Markdown Saved';
     elements['save-status'].removeAttribute('title');
   }
-  const words = activeDocument ? countWords(activeDocument.content) : 0;
-  elements['document-stats'].textContent = activeDocument ? `${words.toLocaleString()} ${words === 1 ? 'Word' : 'Words'} · ${activeDocument.content.length.toLocaleString()} Characters` : '';
+  renderDocumentStats();
   renderBBCodeTarget();
   updateBBCodePreview();
   documentOutline?.refresh();
@@ -2786,7 +2856,7 @@ async function initialize() {
     elements['visual-editor'],
     elements['markdown-source'],
     capture,
-    () => { renderFormatting(); queueEditingBlockUpdate(); },
+    () => { renderFormatting(); queueEditingBlockUpdate(); queueDocumentStats(); },
     (command, value) => {
       if (command === 'color') return runAction(() => applyColor(store.preferences.lastColor));
       if (command === 'setColor') return runAction(() => applyColor(value));
@@ -2867,6 +2937,7 @@ async function initialize() {
   folderBrowser = new FolderBrowser(elements, backend, {
     getState: () => store.folderBrowser,
     persistState: () => persist(),
+    onRootShown: renderDocumentPath,
     onSetCollapseSiblings: enabled => runAction(() => setCollapseSiblings(enabled)),
     getOpenDocuments: () => ({
       activePath: store.active?.path || null,
@@ -3036,7 +3107,8 @@ async function initialize() {
   elements['bbcode-preview-output'].addEventListener('scroll', syncScrollFromPreview);
   elements.new.onclick = () => runAction(newDocument);
   document.addEventListener('focusin', queueEditingBlockUpdate);
-  elements['markdown-source'].addEventListener('selectionchange', queueEditingBlockUpdate);
+  elements['markdown-source'].addEventListener('selectionchange', () => { queueEditingBlockUpdate(); queueDocumentStats(); });
+  installHeadingAnchor(elements['editor-primary'], text => navigator.clipboard.writeText(text));
   elements.open.onclick = () => runAction(async () => {
     const paths = await open({ multiple: true, filters: [{ name: 'Editor Documents', extensions: ['mdbbcode', 'md', 'markdown', 'txt'] }] });
     if (paths) await openPaths(Array.isArray(paths) ? paths : [paths]);

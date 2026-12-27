@@ -1605,7 +1605,7 @@ test('nearest project .markdownlint.jsonc with extends uses project as base and 
     window.testDesktop.openPaths = ['C:\\Repo\\docs\\Page.md'];
   });
   await page.getByRole('button', { name: 'Open', exact: true }).click();
-  await expect(page.locator('#document-path')).toHaveText('C:\\Repo\\docs\\Page.md');
+  await expect(page.locator('.document-crumb-current')).toHaveAttribute('data-tooltip', 'C:\\Repo\\docs\\Page.md');
   await page.getByRole('button', { name: 'Dock', exact: true }).click();
   await page.getByRole('tab', { name: 'Lint' }).click();
   await page.getByRole('button', { name: 'Enable Linting', exact: true }).click();
@@ -1883,7 +1883,7 @@ test('BBCode warnings default to .mdbbcode files and the per-file switch writes 
     window.testDesktop.openPaths = ['C:\\Guide.mdbbcode'];
   });
   await page.getByRole('button', { name: 'Open', exact: true }).click();
-  await expect(page.locator('#document-path')).toHaveText('C:\\Guide.mdbbcode');
+  await expect(page.locator('.document-crumb-current')).toHaveAttribute('data-tooltip', 'C:\\Guide.mdbbcode');
   await expect(list.locator('.lint-section-heading')).toHaveText('BBCode (Nexus)');
   await expect(toggle).toBeChecked();
   await expect(page.locator('#lint-bbcode-file')).toHaveAttribute('title', 'On by the global setting (Only .mdbbcode Files).');
@@ -1939,7 +1939,7 @@ test('Folder scope audits Markdown files under the Folder Browser root on demand
   await folder.locator('.lint-audit-file-row', { hasText: 'a.md' }).click();
   await page.screenshot({ path: 'test-results/lint-folder-audit.png' });
   await folder.locator('.lint-child', { hasText: 'MD018' }).click();
-  await expect(page.locator('#document-path')).toHaveText('C:\\Audit\\a.md');
+  await expect(page.locator('.document-crumb-current')).toHaveAttribute('data-tooltip', 'C:\\Audit\\a.md');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
   await folder.locator('.lint-child', { hasText: 'MD018' }).click();
   expect(await page.getByRole('textbox', { name: 'Markdown Source' }).evaluate(textarea => textarea.value.slice(0, textarea.selectionStart).split('\n').length)).toBe(3);
@@ -2117,7 +2117,7 @@ test('editing in Visual mode preserves trailing newlines and CRLF so MD047 does 
     window.testDesktop.openPaths = ['C:\\CRLF.md'];
   });
   await page.getByRole('button', { name: 'Open', exact: true }).click();
-  await expect(page.locator('#document-path')).toHaveText('C:\\CRLF.md');
+  await expect(page.locator('.document-crumb-current')).toHaveAttribute('data-tooltip', 'C:\\CRLF.md');
   await page.getByRole('button', { name: 'Visual', exact: true }).click();
   await page.locator('.tiptap h1').click();
   await page.keyboard.press('End');
@@ -2166,7 +2166,7 @@ test('MD033 never reports in .mdbbcode files, and .md files accept the editor ce
     window.testDesktop.openPaths = ['C:\\Guide.md'];
   }, content);
   await page.getByRole('button', { name: 'Open', exact: true }).click();
-  await expect(page.locator('#document-path')).toHaveText('C:\\Guide.md');
+  await expect(page.locator('.document-crumb-current')).toHaveAttribute('data-tooltip', 'C:\\Guide.md');
   await page.getByRole('button', { name: 'Dock', exact: true }).click();
   await page.getByRole('tab', { name: 'Lint' }).click();
   await page.getByRole('button', { name: 'Enable Linting', exact: true }).click();
@@ -2177,7 +2177,7 @@ test('MD033 never reports in .mdbbcode files, and .md files accept the editor ce
 
   await page.evaluate(() => { window.testDesktop.openPaths = ['C:\\Guide.mdbbcode']; });
   await page.getByRole('button', { name: 'Open', exact: true }).click();
-  await expect(page.locator('#document-path')).toHaveText('C:\\Guide.mdbbcode');
+  await expect(page.locator('.document-crumb-current')).toHaveAttribute('data-tooltip', 'C:\\Guide.mdbbcode');
   await expect(list).toContainText('No problems in this document.');
   await expect(list.locator('.lint-code', { hasText: 'MD033' })).toHaveCount(0);
 
@@ -2207,7 +2207,7 @@ test('regression: a workspace .markdownlint.json with default: true reports no M
 
   await page.evaluate(() => { window.testDesktop.openPaths = ['C:\\Coding\\Mods\\Nexus Page.mdbbcode']; });
   await page.getByRole('button', { name: 'Open', exact: true }).click();
-  await expect(page.locator('#document-path')).toHaveText('C:\\Coding\\Mods\\Nexus Page.mdbbcode');
+  await expect(page.locator('.document-crumb-current')).toHaveAttribute('data-tooltip', 'C:\\Coding\\Mods\\Nexus Page.mdbbcode');
   await expect(list).toContainText('No problems in this document.');
   await expect(list.locator('.lint-code', { hasText: /MD033|MD041/ })).toHaveCount(0);
 });
@@ -3393,7 +3393,7 @@ test('Quick Command Palette (F1) loads on demand and jumps headings, switches ta
     window.testDesktop.openPaths = ['C:\\Guide.md', 'C:\\Notes.md'];
   });
   await page.getByRole('button', { name: 'Open', exact: true }).click();
-  await expect(page.locator('#document-path')).toHaveText('C:\\Notes.md');
+  await expect(page.locator('.document-crumb-current')).toHaveAttribute('data-tooltip', 'C:\\Notes.md');
   await expect(page.getByRole('button', { name: 'Off', exact: true })).toHaveAttribute('aria-pressed', 'true');
   expect(await paletteRequested()).toBe(false);
 
@@ -3414,7 +3414,7 @@ test('Quick Command Palette (F1) loads on demand and jumps headings, switches ta
   await expect(palette.locator('[role="option"]').first()).toContainText('Guide.md');
   await input.press('Enter');
   await expect(palette).toBeHidden();
-  await expect(page.locator('#document-path')).toHaveText('C:\\Guide.md');
+  await expect(page.locator('.document-crumb-current')).toHaveAttribute('data-tooltip', 'C:\\Guide.md');
 
   // Jump to heading with # scope while Outline is Off (Visual -> Hybrid -> Source).
   await page.keyboard.press('F1');
@@ -5328,4 +5328,43 @@ test('Enter goes down a table column and adds a row at the end, and Tab adds one
   await page.keyboard.press('Tab');
   await page.keyboard.type('tab');
   await expect(rows).toHaveText(['AB', '1x2', 'tab']);
+});
+
+// ==> Editor Chrome <==
+test('footer counts the selection in every mode', async ({ page }) => {
+  const stats = page.locator('#document-stats');
+  await setSource(page, 'One **two** three\n\nfour');
+  await expect(stats).toHaveText('4 Words · 23 Characters');
+  await page.getByLabel('Markdown Source', { exact: true }).evaluate(field => field.setSelectionRange(0, 11));
+  await expect(stats).toHaveText('2 of 4 Words · 11 of 23 Characters');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await expect(stats).toHaveText('4 Words · 23 Characters');
+  await page.locator('.tiptap strong').dblclick();
+  await expect(stats).toHaveText('1 of 4 Words · 3 of 23 Characters');
+  await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  await page.locator('.hybrid-preview', { hasText: 'four' }).click();
+  await page.getByLabel('Active Block Markdown', { exact: true }).press('Control+a');
+  await expect(stats).toHaveText('1 of 4 Words · 4 of 23 Characters');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.multi-selected')).toHaveCount(1);
+  await page.keyboard.press('Shift+ArrowUp');
+  await expect(stats).toHaveText('4 of 4 Words · 22 of 23 Characters');
+});
+
+test('hovering a heading offers a button that copies its link', async ({ page }) => {
+  await page.evaluate(() => { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.copiedText = text; } } }); });
+  await setSource(page, '# Load Order & Rules\n\nText\n\n## Second');
+  const button = page.getByRole('button', { name: 'Copy Heading Link', exact: true });
+  for (const mode of ['Visual', 'Hybrid']) {
+    await page.getByRole('button', { name: mode, exact: true }).click();
+    await page.locator('#editor-primary p:visible', { hasText: 'Text' }).click();
+    await expect(button).toBeHidden();
+    await page.locator('#editor-primary h1:visible').hover();
+    await button.click();
+    await expect.poll(() => page.evaluate(() => window.copiedText)).toBe('#load-order-rules');
+    await expect(button).toHaveClass(/copied/);
+    await page.evaluate(() => { window.copiedText = ''; });
+    await page.locator('#format-toolbar').hover();
+    await expect(button).toBeHidden();
+  }
 });

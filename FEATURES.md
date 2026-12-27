@@ -37,6 +37,12 @@ With linting enabled, the active block or list item defers MD009 trailing-space 
 
 **Leaving inline code.** In Visual, Right Arrow at the end of inline code steps out of it, so what you type next is normal text; Left Arrow steps back in. Text typed after pasted inline code or a pasted link is normal text too.
 
+**Document path.** The path above the editor is a trail of folders, starting at the Folder Browser's root when the file is inside it. Click a folder to show it in the Folder Browser; `…` lists the folders in between. Hover the document's name for its full path.
+
+**Counting a selection.** While text or blocks are selected in any mode, the footer shows the selection's words and characters beside the document's totals.
+
+**Heading links.** Hover a heading in Visual, or in a Hybrid preview, and click the `#` beside it to copy a link to that heading (`#load-order`).
+
 **Table sorting.** In Visual, click a column's drag handle (or right-click a column edge) and pick Sort Ascending or Sort Descending to order the rows by that column. Whole rows move together and the header row stays on top. Negative numbers, decimals (including decimal commas like `1,5`), currency, percentages, thousands separators, and simple units sort by numeric value, while columns containing version tokens (`v1.2`, `1.2.0`) keep dotted values in natural version order. Text and numbers inside text sort naturally (Item 2 before Item 10), case and accents are ignored, numeric cells group before text cells, and empty cells go last in both directions. The table isn't re-sorted as you type, and one Undo restores the previous order.
 
 **Block clipboard.** In Visual and Hybrid, Ctrl+C and Ctrl+X copy the selected blocks as Markdown. Ctrl+V replaces them once at the first selection, preserving gaps and nested children. Cut and paste support Undo.

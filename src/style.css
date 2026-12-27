@@ -216,7 +216,15 @@ button.primary:hover, .primary:hover { background: var(--signature-fill); color:
 }
 main { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface); border-top: 1px solid var(--border); }
 .document-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 12px 20px; }
-#document-path { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-secondary); font-size: 12px; }
+#document-path { display: flex; align-items: center; min-height: 24px; overflow: hidden; white-space: nowrap; color: var(--text-secondary); font-size: 12px; }
+.document-crumb { flex: 0 1 auto; min-width: 20px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; border: 0; padding: 3px 5px; border-radius: 4px; background: transparent; color: var(--muted); font-size: 12px; }
+.document-crumb:hover { background: var(--control); color: var(--text); }
+.document-crumb-separator { flex: 0 0 auto; color: var(--muted); }
+.document-crumb-current { flex: 0 1 auto; min-width: 40px; overflow: hidden; text-overflow: ellipsis; padding: 3px 5px; color: var(--text); }
+.heading-anchor.icon-button { position: fixed; z-index: 21; width: 24px; height: 24px; padding: 3px; border-color: transparent; border-radius: 4px; background: transparent; color: var(--muted); }
+.heading-anchor.icon-button:hover { background: var(--control); color: var(--text); border-color: transparent; }
+.heading-anchor.icon-button.copied { color: var(--success-text); }
+.heading-anchor .material-icon { width: 16px; height: 16px; }
 .document-location { flex: 1; min-width: 0; }
 #output-path { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; margin-top: 4px; color: var(--muted); }
 .mode-switch { display: flex; gap: 3px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 3px; }

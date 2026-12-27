@@ -1016,6 +1016,13 @@ export class HybridEditor {
 
   val() { return this.body; }
 
+  selectedText() {
+    const blocks = this.selectedTopUnits();
+    if (blocks.length) return blocks.map(({ unit }) => this.body.slice(unit.start, unit.end)).join('').trimEnd();
+    const selection = this.code?.state.selection.main;
+    return selection && !selection.empty ? this.code.state.sliceDoc(selection.from, selection.to) : '';
+  }
+
   captureHistorySnapshot(meta = {}) {
     const selected = this.selectedTopUnits().filter(({ unit }) => unit.type !== 'space');
     const selectedRange = selected.length
@@ -3165,6 +3172,7 @@ export class HybridEditor {
   }
 
   syncSelectionUI() {
+    this.onSelection();
     for (const shell of this.host.children) {
       shell.classList.remove('multi-selected');
       for (const li of shell.querySelectorAll('.hybrid-preview li.block-multi-selected')) {
