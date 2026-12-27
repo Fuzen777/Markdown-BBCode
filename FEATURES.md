@@ -31,6 +31,12 @@ With linting enabled, the active block or list item defers MD009 trailing-space 
 
 **Table row shortcut.** In Visual, Ctrl+Enter in a table cell inserts a row below the current one and moves the caret into it, keeping the column. Inside a table it takes precedence over toggling a surrounding callout or collapsible block.
 
+**Moving through tables.** In Visual, Enter in a table cell moves to the same column of the next row and adds a row after the last one. Tab moves to the next cell and also adds a row after the last cell.
+
+**Links while typing.** In Visual, a web address (`https://…` or `www.…`) becomes a link when you type a space after it, and a typed `[label](address)` becomes a link at its closing parenthesis. Ctrl+Z removes only the link and keeps the text you typed. Code is left alone.
+
+**Leaving inline code.** In Visual, Right Arrow at the end of inline code steps out of it, so what you type next is normal text; Left Arrow steps back in. Text typed after pasted inline code or a pasted link is normal text too.
+
 **Table sorting.** In Visual, click a column's drag handle (or right-click a column edge) and pick Sort Ascending or Sort Descending to order the rows by that column. Whole rows move together and the header row stays on top. Negative numbers, decimals (including decimal commas like `1,5`), currency, percentages, thousands separators, and simple units sort by numeric value, while columns containing version tokens (`v1.2`, `1.2.0`) keep dotted values in natural version order. Text and numbers inside text sort naturally (Item 2 before Item 10), case and accents are ignored, numeric cells group before text cells, and empty cells go last in both directions. The table isn't re-sorted as you type, and one Undo restores the previous order.
 
 **Block clipboard.** In Visual and Hybrid, Ctrl+C and Ctrl+X copy the selected blocks as Markdown. Ctrl+V replaces them once at the first selection, preserving gaps and nested children. Cut and paste support Undo.

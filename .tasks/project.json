@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "Markdown BBCode",
   "prefix": "MDBB",
-  "next_id": 52,
+  "next_id": 74,
   "default_template": null,
   "types": [
     {
@@ -118,9 +118,14 @@
     {
       "id": "milestone",
       "label": "Milestone"
+    },
+    {
+      "id": "ongoing",
+      "label": "Ongoing"
     }
   ],
   "templates": [],
+  "icon": "file:folder-icon.ico",
   "color": "orange",
   "changelog_publishes": [
     {

@@ -5219,3 +5219,113 @@ test('MDBB-042: Settings Auto-Sync .mdbbcode To .txt defaults off, persists, and
   await page.locator('#dismiss-sync').click();
   await expect(page.locator('#notice')).toBeHidden();
 });
+
+// ==> Visual Editing Fixes <==
+test('arrow keys step out of inline code and back in', async ({ page }) => {
+  await setSource(page, 'Use `code`');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await page.locator('.tiptap code').click();
+  await page.keyboard.press('End');
+  await expect(page.locator('.code-exit-caret')).toHaveCount(0);
+  await page.keyboard.type('X');
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('.code-exit-caret')).toHaveCount(1);
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.type('Y');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.type(' out');
+  await expect(page.locator('.code-exit-caret')).toHaveCount(0);
+  await expect(page.locator('.tiptap code')).toHaveText('codeXY');
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.getByLabel('Markdown Source', { exact: true })).toHaveValue('Use `codeXY` out');
+});
+
+test('typed addresses and Markdown links become links in their own undo step', async ({ page }) => {
+  await setSource(page, 'Start');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  const paragraph = page.locator('.tiptap p').first();
+  await paragraph.click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' https://example.com/a. ');
+  await expect(page.locator('.tiptap a')).toHaveText('https://example.com/a');
+  await page.keyboard.press('Control+z');
+  await expect(page.locator('.tiptap a')).toHaveCount(0);
+  await expect(paragraph).toHaveText('Start https://example.com/a.');
+  await page.keyboard.type('[label](page.md)');
+  await expect(page.locator('.tiptap a')).toHaveText('label');
+  await expect(page.locator('.tiptap a')).toHaveAttribute('href', 'page.md');
+  await page.keyboard.type(' after');
+  await expect(page.locator('.tiptap a')).toHaveText('label');
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+  await expect(page.locator('.tiptap a')).toHaveCount(0);
+  await expect(paragraph).toHaveText('Start https://example.com/a. [label](page.md)');
+  await page.keyboard.press('Control+z');
+
+  await setSource(page, '```\ncode\n```');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await page.locator('.tiptap pre').click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' https://example.com ');
+  await expect(page.locator('.tiptap a')).toHaveCount(0);
+});
+
+test('typing after pasted inline code or a pasted link stays plain', async ({ page }) => {
+  await setSource(page, 'Start');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await page.locator('.tiptap p').first().click();
+  await page.keyboard.press('End');
+  const paste = text => page.locator('.tiptap').evaluate((element, value) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', value);
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  }, text);
+  await paste('`pasted`');
+  await page.keyboard.type('x');
+  await expect(page.locator('.tiptap code')).toHaveText('pasted');
+  await paste('[site](https://example.com)');
+  await page.keyboard.type('y');
+  await expect(page.locator('.tiptap a')).toHaveText('site');
+  await expect(page.locator('.tiptap p').first()).toHaveText('Startpastedxsitey');
+});
+
+test('ArrowDown and ArrowUp cross line breaks beside an image', async ({ page }) => {
+  const pixel = 'https://example.com/pixel.png';
+  await page.route(pixel, route => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"/>' }));
+  await setSource(page, `![a](${pixel})  \n![b](${pixel})  \nlast`);
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await expect(page.locator('.tiptap img[src]')).toHaveCount(2);
+  await page.locator('.tiptap').press('Control+Home');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.type('2');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Home');
+  await page.keyboard.type('3');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('Home');
+  await page.keyboard.type('1');
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.getByLabel('Markdown Source', { exact: true })).toHaveValue(`1![a](${pixel})  \n2![b](${pixel})  \n3last`);
+});
+
+test('Enter goes down a table column and adds a row at the end, and Tab adds one after the last cell', async ({ page }) => {
+  const rows = page.locator('.tiptap tr');
+  await setSource(page, '| A | B |\n| --- | --- |\n| 1 | 2 |');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await page.locator('.tiptap th').nth(1).click();
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('x');
+  await expect(rows).toHaveText(['AB', '1x2']);
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('new');
+  await expect(rows).toHaveText(['AB', '1x2', 'new']);
+  await expect(rows.nth(2).locator('td').nth(1)).toHaveText('new');
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+  await expect(rows).toHaveText(['AB', '1x2']);
+  await page.locator('.tiptap td').nth(1).click();
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('tab');
+  await expect(rows).toHaveText(['AB', '1x2', 'tab']);
+});

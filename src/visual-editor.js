@@ -2,7 +2,8 @@
 import { readDocumentSource, isMdbbcode, withBBCodeFormatProperty } from './document-format.js';
 import { HybridEditor } from './hybrid-editor.js';
 import { BlockControls } from './block-controls.js';
-import { TableEdgeControls, insertRowBelow } from './table-controls.js';
+import { TableEdgeControls } from './table-controls.js';
+import { insertRowBelow } from './editing-craft.js';
 import { BubbleMenu } from './bubble-menu.js';
 import { InlineOverlays } from './inline-overlays.js';
 import { Editor } from '@tiptap/core';

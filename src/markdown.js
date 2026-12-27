@@ -13,6 +13,7 @@ import { Callout, calloutTitle } from './callout.js';
 import { ToggleSummary, ToggleBlock } from './toggle-details.js';
 import { SearchHighlight } from './find-replace.js';
 import { Ligatures } from './ligatures.js';
+import { EditingCraft, PASTED_CONTENT_META } from './editing-craft.js';
 import { getCodeHighlighter, loadCodeHighlighter } from './code-highlight-loader.js';
 import { steamDocumentToBBCodeParts, RAW_HTML_WARNING, WIKI_LINK_WARNING, isRawInlineHtml, withoutRawInlineHtml, isWikiLink, withoutWikiLink, isInlineHtmlComment, withoutNestedHtmlComments } from './steam-bbcode.js';
 import { codeFenceFor, matchOpeningFence, isClosingFence } from './code-fence.js';
@@ -774,7 +775,7 @@ const MarkdownPaste = Extension.create({
               || (parsedDoc.lastChild.type.name === 'paragraph' && $to.parent.content.size > 0 && $to.parentOffset < $to.parent.content.size)
               ? 1 : 0;
             const slice = new Slice(parsedDoc.content, openStart, openEnd);
-            view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView());
+            view.dispatch(view.state.tr.replaceSelection(slice).setMeta(PASTED_CONTENT_META, true).scrollIntoView());
             return true;
           },
         },
@@ -1291,7 +1292,7 @@ const EditorTable = Table.extend({
 export const editorExtensions = [
   EditorStarterKit.configure({ trailingNode: false, link: { openOnClick: false, autolink: false } }),
   Image.configure({ inline: true, allowBase64: false, HTMLAttributes: { referrerpolicy: 'no-referrer' } }), RawInlineHtml, HtmlComment, HtmlBlock, WikiLink, InlineSpoiler, SpoilerBlock, CenterBlock, RightBlock, TextColor, FontFamily, Callout, ToggleSummary, ToggleBlock,
-  TaskList, TaskItem.configure({ nested: true }), EditorTable, TableRow, TableCell, TableHeader, SearchHighlight, Ligatures, CodeHighlight, BlockHighlight, ActivePlaceholder, SmartUrlPaste, MarkdownPaste, ListIndentShortcuts, VisualListItems, UniversalBlockInputRules,
+  TaskList, TaskItem.configure({ nested: true }), EditorTable, TableRow, TableCell, TableHeader, SearchHighlight, Ligatures, CodeHighlight, BlockHighlight, ActivePlaceholder, SmartUrlPaste, MarkdownPaste, EditingCraft, ListIndentShortcuts, VisualListItems, UniversalBlockInputRules,
 ];
 // The upstream serializer does not know that literal pipes delimit our custom spoiler marks.
 // Inline HTML tags become RawInlineHtml text instead of going through Tiptap's HTML parsing,
