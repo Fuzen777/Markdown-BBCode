@@ -1387,7 +1387,9 @@ fn validateRemoteImageUrl(raw: &str) -> Result<reqwest::Url, StorageError> {
     let cleanHost = hostStr.trim_start_matches('[').trim_end_matches(']');
     if let Ok(ip) = cleanHost.parse::<std::net::IpAddr>() {
         if isUnsafeRemoteIp(ip) {
-            return Err(StorageError::io("Private or loopback image hosts are blocked."));
+            return Err(StorageError::io(
+                "Private or loopback image hosts are blocked.",
+            ));
         }
     } else {
         let lower = cleanHost.to_ascii_lowercase();
@@ -1413,7 +1415,9 @@ async fn fetch_remote_image(url: String) -> Result<RemoteImagePayload, StorageEr
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(12))
         .redirect(redirectPolicy)
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 MarkdownBBCode/0.2")
+        .user_agent(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 MarkdownBBCode/0.2",
+        )
         .build()
         .map_err(StorageError::io)?;
     let mut response = client
@@ -1435,18 +1439,24 @@ async fn fetch_remote_image(url: String) -> Result<RemoteImagePayload, StorageEr
         .trim()
         .to_ascii_lowercase();
     if !contentType.starts_with("image/") {
-        return Err(StorageError::io("Remote resource did not return an image content type."));
+        return Err(StorageError::io(
+            "Remote resource did not return an image content type.",
+        ));
     }
     if response
         .content_length()
         .is_some_and(|len| len > MAX_REMOTE_IMAGE_BYTES as u64)
     {
-        return Err(StorageError::io("Remote image exceeds the 15 MB size limit."));
+        return Err(StorageError::io(
+            "Remote image exceeds the 15 MB size limit.",
+        ));
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(StorageError::io)? {
         if bytes.len() + chunk.len() > MAX_REMOTE_IMAGE_BYTES {
-            return Err(StorageError::io("Remote image exceeds the 15 MB size limit."));
+            return Err(StorageError::io(
+                "Remote image exceeds the 15 MB size limit.",
+            ));
         }
         bytes.extend_from_slice(&chunk);
     }
@@ -1625,10 +1635,14 @@ fn save_style_presets(
 #[tauri::command]
 fn app_runtime_info(state: tauri::State<AppState>) -> RuntimeInfo {
     let (installStatus, isPortable, canUseLocalData, readOnlyReason) = if cfg!(debug_assertions) {
-        (state.installStatus, state.isPortable, state.canUseLocalData, None)
+        (
+            state.installStatus,
+            state.isPortable,
+            state.canUseLocalData,
+            None,
+        )
     } else if let Some(appRoot) = state.executablePath.parent() {
-        let resolved =
-            fuzen_launch::resolve_data_location(appRoot, &state.otherDataDirectory, &[]);
+        let resolved = fuzen_launch::resolve_data_location(appRoot, &state.otherDataDirectory, &[]);
         let writable = resolved.can_use_local_data;
         let reason = (!writable)
             .then(|| fuzen_launch::probe_writable(appRoot).err())
@@ -1640,7 +1654,12 @@ fn app_runtime_info(state: tauri::State<AppState>) -> RuntimeInfo {
             reason,
         )
     } else {
-        (state.installStatus, state.isPortable, state.canUseLocalData, None)
+        (
+            state.installStatus,
+            state.isPortable,
+            state.canUseLocalData,
+            None,
+        )
     };
     RuntimeInfo {
         version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -1818,7 +1837,9 @@ where
         .collect();
     fuzen_launch::should_attempt_deelevate(&collected, &deelevateOptions(), |name| match name {
         "MBB_NO_DEELEVATE" if noDeelevateEnv => Some("1".into()),
-        "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS" if cdpEnv => Some("--remote-debugging-port=1".into()),
+        "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS" if cdpEnv => {
+            Some("--remote-debugging-port=1".into())
+        }
         _ => None,
     })
 }
@@ -2029,84 +2050,92 @@ fn main() {
         let _startupArgs = tauri_plugin_fuzen_updater::handle_startup_args();
     }
     let realAppDataDir = realRoamingAppDataDir(&executableDir);
-    let (dataDirectory, otherDataDirectory, dataLocation, installStatus, canUseLocalData, isPortable) =
-        if cfg!(debug_assertions) {
-            let localDir = executableDir.join(fuzen_launch::DATA_FOLDER_NAME);
-            (
-                localDir,
-                realAppDataDir,
-                fuzen_launch::DataLocationKind::Local,
-                fuzen_launch::InstallStatus::Portable,
-                true,
-                true,
-            )
-        } else {
-            if !gracefulCloseRequested {
-                let moveOptions = moveDataOptions();
-                if let Err(error) = fuzen_launch::migrate_legacy_portable_markers(&executableDir) {
-                    startupNotes.push(format!("legacy marker migration failed: {error}"));
-                }
-                if let Err(error) = fuzen_launch::migrate_legacy_data_folder(
+    let (
+        dataDirectory,
+        otherDataDirectory,
+        dataLocation,
+        installStatus,
+        canUseLocalData,
+        isPortable,
+    ) = if cfg!(debug_assertions) {
+        let localDir = executableDir.join(fuzen_launch::DATA_FOLDER_NAME);
+        (
+            localDir,
+            realAppDataDir,
+            fuzen_launch::DataLocationKind::Local,
+            fuzen_launch::InstallStatus::Portable,
+            true,
+            true,
+        )
+    } else {
+        if !gracefulCloseRequested {
+            let moveOptions = moveDataOptions();
+            if let Err(error) = fuzen_launch::migrate_legacy_portable_markers(&executableDir) {
+                startupNotes.push(format!("legacy marker migration failed: {error}"));
+            }
+            if let Err(error) = fuzen_launch::migrate_legacy_data_folder(
+                &executableDir,
+                LEGACY_DATA_FOLDERS,
+                &moveOptions,
+            ) {
+                startupNotes.push(format!("legacy data migration failed: {error}"));
+            }
+            if let Some(moveRequest) = fuzen_launch::DataMoveRequest::parse_args(&rawArgs) {
+                if let Err(error) = fuzen_launch::move_data_for_restart(
                     &executableDir,
-                    LEGACY_DATA_FOLDERS,
+                    &realAppDataDir,
+                    moveRequest,
                     &moveOptions,
                 ) {
-                    startupNotes.push(format!("legacy data migration failed: {error}"));
+                    startupNotes.push(format!("data move failed: {error}"));
                 }
-                if let Some(moveRequest) = fuzen_launch::DataMoveRequest::parse_args(&rawArgs) {
-                    if let Err(error) = fuzen_launch::move_data_for_restart(
-                        &executableDir,
-                        &realAppDataDir,
-                        moveRequest,
-                        &moveOptions,
-                    ) {
-                        startupNotes.push(format!("data move failed: {error}"));
-                    }
-                }
-                let companionPaths: Vec<String> = COMPANION_PATHS
+            }
+            let companionPaths: Vec<String> = COMPANION_PATHS
+                .iter()
+                .map(|path| (*path).to_owned())
+                .collect();
+            if let Some(exeName) = executablePath.file_name().and_then(|name| name.to_str()) {
+                tauri_plugin_fuzen_updater::cleanup_stale_files(
+                    &executableDir,
+                    exeName,
+                    &companionPaths,
+                );
+            }
+        }
+        let resolved = fuzen_launch::resolve_data_location(&executableDir, &realAppDataDir, &[]);
+        if !gracefulCloseRequested {
+            let updatesDir = resolved.data_dir.join("updates");
+            let copyKind = tauri_plugin_fuzen_updater::detect_copy_kind(&executableDir, &[]);
+            let swapConfig = tauri_plugin_fuzen_updater::PortableSwapConfig {
+                companion_paths: COMPANION_PATHS
                     .iter()
                     .map(|path| (*path).to_owned())
-                    .collect();
-                if let Some(exeName) = executablePath.file_name().and_then(|name| name.to_str()) {
-                    tauri_plugin_fuzen_updater::cleanup_stale_files(
-                        &executableDir,
-                        exeName,
-                        &companionPaths,
-                    );
-                }
+                    .collect(),
+                ..Default::default()
+            };
+            if tauri_plugin_fuzen_updater::apply_staged_on_startup(
+                &updatesDir,
+                &executablePath,
+                env!("CARGO_PKG_VERSION"),
+                copyKind,
+                &swapConfig,
+            ) {
+                std::process::exit(0);
             }
-            let resolved = fuzen_launch::resolve_data_location(&executableDir, &realAppDataDir, &[]);
-            if !gracefulCloseRequested {
-                let updatesDir = resolved.data_dir.join("updates");
-                let copyKind = tauri_plugin_fuzen_updater::detect_copy_kind(&executableDir, &[]);
-                let swapConfig = tauri_plugin_fuzen_updater::PortableSwapConfig {
-                    companion_paths: COMPANION_PATHS.iter().map(|path| (*path).to_owned()).collect(),
-                    ..Default::default()
-                };
-                if tauri_plugin_fuzen_updater::apply_staged_on_startup(
-                    &updatesDir,
-                    &executablePath,
-                    env!("CARGO_PKG_VERSION"),
-                    copyKind,
-                    &swapConfig,
-                ) {
-                    std::process::exit(0);
-                }
-            }
-            let portable = resolved.install_status == fuzen_launch::InstallStatus::Portable;
-            (
-                resolved.data_dir,
-                resolved.other_data_dir,
-                resolved.data_location,
-                resolved.install_status,
-                resolved.can_use_local_data,
-                portable,
-            )
-        };
+        }
+        let portable = resolved.install_status == fuzen_launch::InstallStatus::Portable;
+        (
+            resolved.data_dir,
+            resolved.other_data_dir,
+            resolved.data_location,
+            resolved.install_status,
+            resolved.can_use_local_data,
+            portable,
+        )
+    };
     if !gracefulCloseRequested {
-        fs::create_dir_all(&dataDirectory).expect(
-            "Application data folder must be writable. Move the app to a writable folder.",
-        );
+        fs::create_dir_all(&dataDirectory)
+            .expect("Application data folder must be writable. Move the app to a writable folder.");
         for note in &startupNotes {
             appendDiagnosticLog(&dataDirectory, note);
         }
@@ -2150,10 +2179,8 @@ fn main() {
                     }
                     return;
                 }
-                let resolved = argumentPaths(
-                    arguments.into_iter().skip(1),
-                    Path::new(&workingDirectory),
-                );
+                let resolved =
+                    argumentPaths(arguments.into_iter().skip(1), Path::new(&workingDirectory));
                 let state = app.state::<PendingState>();
                 if let Ok(mut pendingPaths) = state.pendingPaths.lock() {
                     pendingPaths.extend(resolved.iter().cloned());
@@ -3285,7 +3312,9 @@ mod tests {
     #[test]
     fn validates_remote_image_urls() {
         assert!(validateRemoteImageUrl("https://images.steamusercontent.com/ugc/123/456/").is_ok());
-        assert!(validateRemoteImageUrl("http://staticdelivery.nexusmods.com/mods/1/images/2").is_ok());
+        assert!(
+            validateRemoteImageUrl("http://staticdelivery.nexusmods.com/mods/1/images/2").is_ok()
+        );
         assert!(validateRemoteImageUrl("file:///C:/secret.png").is_err());
         assert!(validateRemoteImageUrl("data:image/png;base64,AAA").is_err());
         assert!(validateRemoteImageUrl("https://user:pass@example.com/pic.png").is_err());
