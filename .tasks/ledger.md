@@ -53,6 +53,7 @@
 
 ### Fixed
 
+- **MDBB-076** - **Window On Startup** - The window appears again the first time you open the app.
 - **MDBB-050** - **Blank Lines Around Tables** - Editing in Visual no longer doubles the blank lines around tables, and lines doubled earlier shrink back on the next edit.
 - **MDBB-002** - Added Collapse Sibling Folders toggle in the Folder Browser header and Settings > General, plus 210px sidebar min-width.
 - **MDBB-003** - Added drag-to-reorder for pinned folders in the Folder Browser switcher dropdown and empty launch view.
