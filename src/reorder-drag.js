@@ -3,6 +3,7 @@ export function installReorderDrag(host, selector, locate, drop, options = {}) {
   const axis = options.axis === 'x' ? 'x' : 'y';
   const sameGroup = typeof options.sameGroup === 'function' ? options.sameGroup : null;
   const isChildRow = typeof options.isChildRow === 'function' ? options.isChildRow : null;
+  const onDragStart = typeof options.onDragStart === 'function' ? options.onDragStart : null;
   const onDragEnd = typeof options.onDragEnd === 'function' ? options.onDragEnd : null;
   const ignoreSelector = typeof options.ignoreSelector === 'string' && options.ignoreSelector ? options.ignoreSelector : '';
   let gesture = null;
@@ -95,6 +96,7 @@ export function installReorderDrag(host, selector, locate, drop, options = {}) {
     gesture.ghost = buildGhost(gesture.row, gesture.sourceRect);
     host.classList.add('reorder-dragging');
     gesture.row.classList.add('reorder-source');
+    onDragStart?.(gesture.row);
   }
 
   function snapshotHit(event) {

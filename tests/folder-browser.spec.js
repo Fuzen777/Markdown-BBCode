@@ -418,7 +418,7 @@ test('auto-follows active file, climbs breadcrumbs to monorepo, pins folders, fi
   await page.getByLabel('Filter Folder Files', { exact: true }).fill('install');
   await expect(page.locator('.folder-search-row .folder-entry-name')).toHaveText('install');
   await page.locator('.folder-search-row').click();
-  await expect(page.getByRole('tab', { name: 'install.markdown', exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Preview: install.markdown', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Clear File Filter', exact: true }).click();
 
   // Opening outside file keeps locked Monorepo root until Reveal Active File is clicked
@@ -454,7 +454,7 @@ test('smart .txt auto-detects BBCode vs Markdown, and Explorer supports New File
 
   // .txt with Markdown opens directly as editable file
   await rowByPath(page, 'C:\\Mods\\Workspace\\readme.txt').click();
-  await expect(page.getByRole('tab', { name: 'readme.txt', exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Preview: readme.txt', exact: true })).toBeVisible();
   await expect(page.locator('.tiptap h1')).toHaveText('Direct Markdown');
 
   // .txt with BBCode triggers one-time BBCode import protecting the original .txt
@@ -509,7 +509,7 @@ test('Folder Browser shows linked subfolders and opens extensionless readable sy
   await expect(aliasRow).toBeVisible();
   await aliasRow.click();
 
-  await expect(page.getByRole('tab', { name: 'README', exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Preview: README', exact: true })).toBeVisible();
   await expect(page.locator('.tiptap h1')).toHaveText('Symlinked Alias');
   await expect(aliasRow).toHaveClass(/active/);
   await expect(aliasRow.locator('.folder-open-dot')).toBeVisible();
@@ -1199,4 +1199,98 @@ test('the document path is a breadcrumb whose folders open in the Folder Browser
   await page.getByRole('menuitem', { name: 'Pack', exact: true }).click();
   await expect(rowByPath(page, 'C:\\Mods\\Pack')).toHaveAttribute('aria-expanded', 'true');
   await expect(rowByPath(page, 'C:\\Mods\\Pack')).toHaveClass(/selected/);
+});
+
+test('preview tabs reuse a single italic tab, promote on edit/double-click/pin, show duplicate hints, and wheel-scroll', async ({ page }) => {
+  const root = 'C:\\TabLab';
+  await installFilesystemBridge(page, {
+    dirs: [root, `${root}\\docs`, `${root}\\api`, `${root}\\guides`],
+    files: {
+      [`${root}\\alpha.md`]: 'Alpha body',
+      [`${root}\\beta.md`]: 'Beta body',
+      [`${root}\\gamma.md`]: 'Gamma body',
+      [`${root}\\docs\\README.md`]: '# Docs Readme',
+      [`${root}\\api\\README.md`]: '# Api Readme',
+      [`${root}\\guides\\README.md`]: '# Guides Readme',
+      [`${root}\\one.md`]: 'One',
+      [`${root}\\two.md`]: 'Two',
+      [`${root}\\three.md`]: 'Three',
+      [`${root}\\four.md`]: 'Four',
+      [`${root}\\five.md`]: 'Five',
+    },
+  });
+  await page.evaluate(r => { window.fsMock.pendingPaths.push(r); window.fsMock.emit('open-files'); }, root);
+  const tabGroup = name => page.locator('#tabs .tab-group', { has: page.locator('.tab-title', { hasText: name }) });
+  const tabs = page.locator('#tabs [role="tab"]');
+
+  // Single-click opens a preview tab with eye icon and tooltip; next single-click reuses it.
+  await rowByPath(page, `${root}\\alpha.md`).click();
+  await expect(tabs).toHaveCount(1);
+  await expect(tabGroup('alpha.md')).toHaveClass(/preview-tab/);
+  await expect(tabGroup('alpha.md').locator('.tab-preview-icon')).toBeVisible();
+  await expect(tabGroup('alpha.md').locator('.tab')).toHaveAttribute('data-tooltip', /Preview Tab/);
+
+  await rowByPath(page, `${root}\\beta.md`).click();
+  await expect(tabs).toHaveCount(1);
+  await expect(tabGroup('beta.md')).toHaveClass(/preview-tab/);
+
+  // Double-click promotes preview tab so subsequent single-click opens a new preview tab beside it.
+  await tabGroup('beta.md').locator('.tab').dblclick();
+  await expect(tabGroup('beta.md')).not.toHaveClass(/preview-tab/);
+  await rowByPath(page, `${root}\\gamma.md`).click();
+  await expect(tabs).toHaveCount(2);
+  await expect(tabGroup('gamma.md')).toHaveClass(/preview-tab/);
+
+  // Editing promotes the preview tab immediately.
+  await page.locator('.tiptap').click();
+  await page.keyboard.type('!');
+  await expect(tabGroup('gamma.md')).not.toHaveClass(/preview-tab/);
+
+  // Pinning a preview tab promotes it immediately.
+  await rowByPath(page, `${root}\\alpha.md`).click();
+  await expect(tabGroup('alpha.md')).toHaveClass(/preview-tab/);
+  await tabGroup('alpha.md').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Pin Tab', exact: true }).click();
+  await expect(tabGroup('alpha.md')).not.toHaveClass(/preview-tab/);
+  await expect(tabGroup('alpha.md')).toHaveAttribute('data-pinned', 'true');
+
+  // Colliding filenames show shortest disambiguating folder hints (1A inline, cascading to 1C stacked when crowded).
+  await page.evaluate(r => {
+    window.fsMock.pendingPaths.push(`${r}\\docs\\README.md`, `${r}\\api\\README.md`);
+    window.fsMock.emit('open-files');
+  }, root);
+  await expect(page.locator('#tabs .tab-folder-hint', { hasText: 'docs' })).toBeVisible();
+  await expect(page.locator('#tabs .tab-folder-hint', { hasText: 'api' })).toBeVisible();
+
+  await page.setViewportSize({ width: 720, height: 480 });
+  await page.evaluate(r => {
+    window.fsMock.pendingPaths.push(`${r}\\guides\\README.md`, `${r}\\one.md`, `${r}\\two.md`, `${r}\\three.md`, `${r}\\four.md`, `${r}\\five.md`);
+    window.fsMock.emit('open-files');
+  }, root);
+  await expect(page.locator('.header-content')).toHaveClass(/tabs-stacked-hints/);
+
+  // Vertical mouse wheel pans the overflowing horizontal tab strip.
+  const scrollMetrics = await page.evaluate(() => {
+    const strip = document.getElementById('tabs');
+    const before = strip.scrollLeft;
+    strip.dispatchEvent(new WheelEvent('wheel', { deltaY: 180, bubbles: true, cancelable: true }));
+    return { before, after: strip.scrollLeft, overflows: strip.scrollWidth > strip.clientWidth };
+  });
+  expect(scrollMetrics.overflows).toBe(true);
+  expect(scrollMetrics.after).toBeGreaterThan(scrollMetrics.before);
+});
+
+test('Preview Tabs setting Off restores replace-in-place single-click behavior', async ({ page }) => {
+  const root = 'C:\\NoPreview';
+  await installFilesystemBridge(page, {
+    dirs: [root],
+    files: { [`${root}\\a.md`]: 'A', [`${root}\\b.md`]: 'B' },
+    session: { version: 2, preferences: { previewTabs: false }, documents: [], activeId: null },
+  });
+  await page.evaluate(r => { window.fsMock.pendingPaths.push(r); window.fsMock.emit('open-files'); }, root);
+  await rowByPath(page, `${root}\\a.md`).click();
+  await expect(page.locator('#tabs .tab-group').first()).not.toHaveClass(/preview-tab/);
+  await rowByPath(page, `${root}\\b.md`).click();
+  await expect(page.locator('#tabs [role="tab"]')).toHaveCount(1);
+  await expect(page.locator('#tabs .tab-title').first()).toHaveText('b.md');
 });

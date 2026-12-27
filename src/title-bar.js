@@ -21,7 +21,7 @@ export function installTitleBar(bar, { onThemeChange }) {
 function keepOneRow(content) {
   const tabs = content.querySelector('#tabs');
   const updateButton = content.querySelector('#update-app');
-  const steps = ['update-as-icon', 'hide-name'];
+  const steps = ['tabs-stacked-hints', 'update-as-icon', 'hide-name'];
   let fitted = null;
 
   const isCrowded = () => (
@@ -31,13 +31,15 @@ function keepOneRow(content) {
 
   function fit() {
     const tabCount = tabs ? tabs.children.length : 0;
+    const hintCount = tabs ? tabs.querySelectorAll('.tab-folder-hint').length : 0;
     const updateLabel = updateButton && !updateButton.hidden ? updateButton.textContent : '';
-    const current = `${window.innerWidth}|${tabCount}|${updateLabel}`;
+    const current = `${window.innerWidth}|${tabCount}|${hintCount}|${updateLabel}`;
     if (current === fitted) return;
     fitted = current;
     for (const className of steps) content.classList.remove(className);
     for (const className of steps) {
       if (!isCrowded()) break;
+      if (className === 'tabs-stacked-hints' && hintCount === 0) continue;
       if (className === 'update-as-icon' && (!updateButton || updateButton.hidden)) continue;
       content.classList.add(className);
     }

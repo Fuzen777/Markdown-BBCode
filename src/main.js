@@ -3,7 +3,8 @@ import { keepLineEndings } from './line-endings.js';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
-import { DocumentStore, documentName, pathKey, outputPath, normalizeViewportWidth, normalizeBBCodeTarget, normalizeOutlineMode, normalizeLineNumbers, normalizeAutoSyncMdbbcodeTxt, normalizePropertiesPanel, normalizeTabCloseButton, normalizeLigaturesMode, normalizeWhatsNewPreferences, normalizeUpdateMode, propertiesPanelCollapsed } from './documents.js';
+import { DocumentStore, documentName, pathKey, outputPath, normalizeViewportWidth, normalizeBBCodeTarget, normalizeOutlineMode, normalizeLineNumbers, normalizeAutoSyncMdbbcodeTxt, normalizePropertiesPanel, normalizeTabCloseButton, normalizePreviewTabs, normalizeLigaturesMode, normalizeWhatsNewPreferences, normalizeUpdateMode, propertiesPanelCollapsed } from './documents.js';
+import { computeTabFolderHints, resolvePreviewOpenPlan, wheelScrollDelta } from './tab-strip-model.js';
 import { createWhatsNewController } from './whats-new.js';
 import { createUpdaterController } from '@fuzen/ui/tauri/vanilla';
 // Settings dialog, rule browser and project config discovery are dynamically imported on demand.
@@ -670,10 +671,19 @@ function visibleTabs() {
   return store.documents.filter(record => record.open).sort((left, right) => Number(Boolean(right.pinned)) - Number(Boolean(left.pinned)));
 }
 
-async function reorderTab(source, target, after) {
+async function reorderTab(source, target, after, { promote = true } = {}) {
   if (!source?.open || !target?.open || source === target || Boolean(source.pinned) !== Boolean(target.pinned)) return;
+  if (promote && source.preview) source.preview = false;
   store.documents.splice(store.documents.indexOf(source), 1);
   store.documents.splice(store.documents.indexOf(target) + Number(after), 0, source);
+  render();
+  await persist();
+}
+
+async function promotePreviewTab(documentRecord) {
+  if (!documentRecord?.preview) return;
+  documentRecord.preview = false;
+  lastTabsSignature = '';
   render();
   await persist();
 }
@@ -701,19 +711,25 @@ function render() {
   } else {
     pendingTabRender = false;
     const tabs = visibleTabs();
+    const folderHints = computeTabFolderHints(tabs);
     const nextSignature = `${tabCloseMode}|${store.activeId}|` + tabs.map(documentRecord => {
       const changed = documentRecord.content !== documentRecord.savedContent;
-      return `${documentRecord.id}:${documentName(documentRecord)}:${documentRecord.path || ''}:${Boolean(documentRecord.pinned)}:${Boolean(changed)}:${documentRecord.error ? '!' : ''}`;
+      const hint = folderHints.get(documentRecord.id) || '';
+      return `${documentRecord.id}:${documentName(documentRecord)}:${documentRecord.path || ''}:${Boolean(documentRecord.pinned)}:${Boolean(documentRecord.preview)}:${hint}:${Boolean(changed)}:${documentRecord.error ? '!' : ''}`;
     }).join('|');
     if (nextSignature !== lastTabsSignature) {
       lastTabsSignature = nextSignature;
       elements.tabs.replaceChildren();
       for (const documentRecord of tabs) {
+        const hint = folderHints.get(documentRecord.id) || '';
         const tabGroup = document.createElement('div');
         tabGroup.className = 'tab-group';
         tabGroup.dataset.tabId = documentRecord.id;
         tabGroup.dataset.pinned = String(Boolean(documentRecord.pinned));
+        tabGroup.dataset.preview = String(Boolean(documentRecord.preview));
         tabGroup.classList.toggle('active', documentRecord.id === store.activeId);
+        tabGroup.classList.toggle('preview-tab', Boolean(documentRecord.preview));
+        tabGroup.classList.toggle('has-folder-hint', Boolean(hint));
         tabGroup.onmousedown = event => { if (event.button === 1) event.preventDefault(); };
         tabGroup.onauxclick = event => {
           if (event.button !== 1) return;
@@ -729,19 +745,49 @@ function render() {
         tab.role = 'tab';
         tab.setAttribute('aria-selected', String(documentRecord.id === store.activeId));
         const changed = documentRecord.content !== documentRecord.savedContent;
-        tab.textContent = `${documentName(documentRecord)}${documentRecord.error ? ' !' : changed ? ' •' : ''}`;
-        if (documentRecord.pinned) {
-          tab.prepend(createIcon('push_pin'));
-          tab.setAttribute('aria-label', `Pinned: ${tab.textContent}`);
+        const baseName = documentName(documentRecord);
+        const titleText = `${baseName}${documentRecord.error ? ' !' : changed ? ' •' : ''}`;
+        const label = document.createElement('span');
+        label.className = 'tab-label';
+        const titleSpan = document.createElement('span');
+        titleSpan.className = 'tab-title';
+        titleSpan.textContent = titleText;
+        label.append(titleSpan);
+        if (hint) {
+          const hintSpan = document.createElement('span');
+          hintSpan.className = 'tab-folder-hint';
+          hintSpan.textContent = hint;
+          label.append(hintSpan);
         }
-        tab.title = documentRecord.path || 'Recoverable Draft';
+        if (documentRecord.pinned) {
+          tab.append(createIcon('push_pin'), label);
+          tab.setAttribute('aria-label', `Pinned: ${titleText}${hint ? ` (${hint})` : ''}`);
+        } else if (documentRecord.preview) {
+          const eye = createIcon('visibility');
+          eye.classList.add('tab-preview-icon');
+          tab.append(eye, label);
+          tab.setAttribute('aria-label', `Preview: ${titleText}${hint ? ` (${hint})` : ''}`);
+        } else {
+          tab.append(label);
+        }
+        const locationLabel = documentRecord.path || 'Recoverable Draft';
+        if (documentRecord.preview) {
+          tab.dataset.tooltip = `${locationLabel}\nPreview Tab — edit or double-click to keep open`;
+          tab.removeAttribute('title');
+        } else {
+          tab.title = locationLabel;
+          delete tab.dataset.tooltip;
+        }
         tab.onclick = () => runAction(() => activate(documentRecord.id));
+        tab.ondblclick = () => {
+          if (documentRecord.preview) void runAction(() => promotePreviewTab(documentRecord));
+        };
         tabGroup.append(tab);
         if (!documentRecord.pinned && tabCloseMode !== 'off') {
           const closeButton = document.createElement('button');
           closeButton.className = 'close-tab';
-          setButtonIcon(closeButton, 'close', `Close ${documentName(documentRecord)}`);
-          closeButton.setAttribute('aria-label', `Close ${documentName(documentRecord)}`);
+          setButtonIcon(closeButton, 'close', `Close ${baseName}`);
+          closeButton.setAttribute('aria-label', `Close ${baseName}`);
           closeButton.onclick = () => runAction(() => closeTab(documentRecord));
           tabGroup.append(closeButton);
         }
@@ -828,15 +874,24 @@ function render() {
 function markActiveTabDirty() {
   const activeDocument = store.active;
   if (!activeDocument) return;
+  if (activeDocument.preview) {
+    activeDocument.preview = false;
+    lastTabsSignature = '';
+    render();
+    void persist();
+    return;
+  }
   const tabEl = elements.tabs.querySelector(`.tab-group[data-tab-id="${CSS.escape(activeDocument.id)}"] > .tab`);
   if (tabEl && !activeDocument.error) {
     const labelText = `${documentName(activeDocument)} •`;
-    if (activeDocument.pinned) {
-      const textNode = [...tabEl.childNodes].find(node => node.nodeType === 3);
-      if (textNode) textNode.nodeValue = labelText;
-      tabEl.setAttribute('aria-label', `Pinned: ${labelText}`);
+    const titleSpan = tabEl.querySelector('.tab-title');
+    if (titleSpan) {
+      if (titleSpan.textContent !== labelText) titleSpan.textContent = labelText;
     } else if (tabEl.textContent !== labelText) {
       tabEl.textContent = labelText;
+    }
+    if (activeDocument.pinned) {
+      tabEl.setAttribute('aria-label', `Pinned: ${labelText}`);
     }
     lastTabsSignature = '';
   }
@@ -866,6 +921,7 @@ function capture({ typing = false } = {}) {
   const currentValue = editor.val();
   if (currentValue === baselineValue) return;
   store.active.content = editor.sourceMode() ? keepLineEndings(store.active.content, currentValue) : currentValue;
+  if (store.active.preview) store.active.preview = false;
   baselineValue = currentValue;
   queueEditingBlockUpdate();
   render();
@@ -1705,6 +1761,7 @@ function settingsHost() {
       lineNumbers: normalizeLineNumbers(store.lineNumbers),
       propertiesPanel: store.propertiesPanel.behavior,
       tabCloseButton: normalizeTabCloseButton(store.preferences.tabCloseButton),
+      previewTabs: normalizePreviewTabs(store.preferences.previewTabs),
       ligatures: normalizeLigaturesMode(store.preferences.ligatures),
       collapseSiblings: Boolean(store.folderBrowser.collapseSiblings),
       linkSearch: normalizeLinkSearchSettings(store.preferences.linkSearch),
@@ -1741,6 +1798,11 @@ function settingsHost() {
     setTabCloseButton: mode => runAction(async () => {
       store.preferences.tabCloseButton = normalizeTabCloseButton(mode);
       render();
+      settingsDialog?.sync();
+      await persist();
+    }),
+    setPreviewTabs: enabled => runAction(async () => {
+      store.preferences.previewTabs = normalizePreviewTabs(enabled);
       settingsDialog?.sync();
       await persist();
     }),
@@ -2079,6 +2141,7 @@ function tabMenuItems(documentRecord) {
   const items = [{ icon: 'close', label: 'Close', action: () => runAction(() => closeTab(documentRecord)) }];
   items.push({ icon: 'push_pin', label: documentRecord.pinned ? 'Unpin Tab' : 'Pin Tab', action: () => runAction(async () => {
     documentRecord.pinned = !documentRecord.pinned;
+    if (documentRecord.pinned) documentRecord.preview = false;
     render();
     await persist();
   }) });
@@ -2454,7 +2517,7 @@ async function reopenClosedTab() {
     capture();
     if (!record && previous.path) record = await store.open(previous.path, { knownKind: 'txt' });
     if (!record) { record = store.add(previous.emptyContent); record.name = previous.name; }
-    Object.assign(record, { open: true, mode: previous.mode, pinned: previous.pinned });
+    Object.assign(record, { open: true, mode: previous.mode, pinned: previous.pinned, preview: false });
     closedTabs.pop();
     await activate(record.id);
     return;
@@ -3014,16 +3077,41 @@ async function initialize() {
         canonicalPath: info?.canonicalPath,
         includeImported: !options?.explicitReimport,
       });
-      if (existing) {
-        await activate(existing.id);
+      const plan = resolvePreviewOpenPlan({
+        openTabs: visibleTabs(),
+        activeDoc: previous,
+        existingDoc: existing,
+        hasContentFn: hasDocumentContent,
+        previewTabsEnabled: normalizePreviewTabs(store.preferences.previewTabs),
+        requestedPreview: Boolean(options?.preview),
+        replaceCurrent: Boolean(options?.replaceCurrent),
+      });
+      if (plan.action === 'activate') {
+        if (plan.promote && existing.preview) {
+          existing.preview = false;
+          lastTabsSignature = '';
+        }
+        await activate(plan.targetId);
+        if (plan.promote) await persist();
         editor.focus();
         return;
       }
       await openPaths([resolvedPath], options);
       const opened = store.active;
-      if (options?.replaceCurrent && previous?.open && !previous.pinned && opened !== previous) {
-        await reorderTab(opened, previous, false);
-        await closeTab(previous);
+      if (opened && opened !== previous) {
+        if (plan.asPreview && opened.content === opened.savedContent && !opened.pinned) {
+          opened.preview = true;
+        }
+        if (plan.replaceId) {
+          const toReplace = store.documents.find(record => record.id === plan.replaceId);
+          if (toReplace?.open && !toReplace.pinned && toReplace !== opened) {
+            await reorderTab(opened, toReplace, false, { promote: false });
+            await closeTab(toReplace);
+          }
+        }
+        lastTabsSignature = '';
+        render();
+        await persist();
       }
       editor.focus();
     }),
@@ -3100,8 +3188,24 @@ async function initialize() {
     }, {
       axis: 'x',
       sameGroup: (source, row) => source.dataset.pinned === row.dataset.pinned,
+      onDragStart: row => {
+        const record = store.documents.find(item => item.id === row.dataset.tabId);
+        if (record?.preview) {
+          record.preview = false;
+          lastTabsSignature = '';
+          pendingTabRender = true;
+          void persist();
+        }
+      },
       onDragEnd: () => { if (pendingTabRender) { pendingTabRender = false; render(); } },
     });
+  elements.tabs.addEventListener('wheel', event => {
+    if (elements.tabs.scrollWidth <= elements.tabs.clientWidth + 1) return;
+    const delta = wheelScrollDelta(event);
+    if (!delta) return;
+    event.preventDefault();
+    elements.tabs.scrollLeft += delta;
+  }, { passive: false });
   installContextMenuGuard(document);
   elements['find-toggle'].onclick = () => findReplace.isOpen() ? findReplace.close() : findReplace.open(false, selectedSearchText());
   elements['preview-bbcode'].onclick = () => toggleBBCodePreview();

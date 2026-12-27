@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-070",
+  "aliases": [],
+  "title": "Polish Tab Strip With Preview Tabs, Folder Hints, And Wheel Scroll",
+  "description": "## Current\n\nSingle-clicking a file in the Folder Browser replaces the current unpinned tab in place (`DESIGN.md`), duplicate filenames across folders look identical in the tab strip, and scrolling a crowded tab strip requires a scrollbar or keyboard shortcuts.\n\n## Proposed\n\nAdopt OpenKnowledge / VS Code tab strip ergonomics (`preview-tab-promotion.ts`, `editor-tab-folder-hints`, `tab-strip-wheel.ts`): (1) single-clicking a file opens or reuses a single italicized Preview Tab (leaving existing permanent tabs open) that promotes to a permanent tab on edit or double-click, (2) show muted disambiguating folder hints when two open tabs share a filename, and (3) support mouse-wheel horizontal scrolling over the tab strip.",
+  "type": "improvement",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "design",
+    "agent-ready"
+  ],
+  "order": 19000.0,
+  "parent": null,
+  "blocked_by": [
+    "MDBB-078"
+  ],
+  "comments": [
+    {
+      "id": "27860021-b9ea-4d83-84ea-c7ea125dc862",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-27 — Partial)\n\n**Decided**:\n1. **Scope (Split from `@MDBB-056`)**: Adopt VS Code-style italicized Preview Tabs on single-click in the Folder Browser (reusing one preview tab and promoting on edit or double-click), muted disambiguating folder hints for duplicate open filenames, and mouse-wheel horizontal scrolling on the tab strip modeled on `inkeep/openknowledge` (`preview-tab-promotion.ts`, `editor-tab-folder-hints`, `tab-strip-wheel.ts`).\n\n**Open (needs grill / `ui-lab` mockup before building)**:\n1. Whether preview-tab behavior needs a Settings toggle or should replace the old behavior unconditionally.\n2. Exact italicized preview-tab and duplicate-filename folder-hint truncation styling inside the compact tab strip (alongside hover `×` close button).\n3. Interaction with pinned tabs, MRU close history (`tabActivationHistory`), and `src/reorder-drag.js` dragging.\n\n`agent-ready` was intentionally withheld until the UI choices above are confirmed.\n\n**Effort (`m`)**: Touches tab state model, Folder Browser click semantics, tab strip rendering, and wheel/drag interaction.",
+      "created_at": "2026-12-27T07:04:19Z",
+      "updated_at": "2026-12-27T07:04:19Z"
+    },
+    {
+      "id": "ffbf57ed-f9f5-40ab-91e5-3d76f91e6436",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-27)\n\n1. **Duplicate-Filename Folder Hints (Fuzen-Design `markdown-bbcode/tab-strip-polish` — 1A → 1C Responsive Cascade)**:\n   - Show the shortest disambiguating parent folder path only when 2+ open tabs share a filename (unique tabs stay clean).\n   - Default to **1A — Inline Muted Suffix** (`README.md  docs`) when the title-bar tab strip has room.\n   - **Crowding cascade**: When `#tabs` in the 38 px title bar (`@MDBB-078`) becomes crowded, **first** switch duplicate-hint tabs from `1A` (inline suffix) to **1C — Two-Line Stacked** (`README.md` over compact muted `docs`) to reclaim horizontal space; **then**, if still crowded, hide the `Markdown BBCode` brand name beside `#` (updating `@MDBB-078`'s crowding step order accordingly).\n2. **Preview Tab Visual Cue (2A + Icon Prefix)**:\n   - Single-clicking a file in the Folder Browser opens or reuses a single **Preview Tab** (leaving permanent tabs open) that promotes to a permanent tab on edit, double-click (on tab or Folder Browser row), drag (`drag-promotes: true`), or pin.\n   - Render preview tabs with an **italicized title AND a subtle muted preview icon prefix** (e.g. Material Symbols Rounded `visibility` eye icon, ~13 px, with a clear `data-tooltip` explaining `\"Preview Tab — edit or double-click to keep open\"`) for immediate discoverability.\n3. **Settings Toggle (`settings-toggle: true`)**:\n   - Add a `Preview Tabs` (`On | Off`, default `On`) toggle under `Settings > General` (persisted in `session.json`). When `Off`, single-clicking in the Folder Browser opens or replaces tabs without preview-tab reuse.\n4. **Mouse-Wheel Horizontal Scrolling**:\n   - Convert vertical mouse-wheel deltas (`deltaY`) over `#tabs` into smooth horizontal `scrollLeft` panning whenever tabs overflow horizontally, keeping scrollbars hidden.\n\n**Current state**: `src/main.js` (`renderTabs`, `tabActivationHistory`, `reorderTab`, `lastTabsSignature`), `src/folder-browser.js` (`onOpenFile`, `replaceCurrent`), and `src/reorder-drag.js` currently render flat tabs with replace-in-place single-click behavior. Blocked by `@MDBB-078` so these enhancements land directly on the new 38 px title-bar tab strip.\n\n**Assumed, not discussed**: Pinning a preview tab promotes it immediately and moves it into the pinned group. Middle-clicking a file in the Folder Browser opens a permanent tab directly. MRU close history (`tabActivationHistory`) tracks preview tabs identically to permanent tabs.\n\n**Effort (`m`)**: Tab preview state + promotion hooks, shortest-path duplicate folder hint helper, responsive `1A → 1C → hide brand name` title-bar crowding cascade, `Settings > General` toggle, wheel scroll handler, and unit/Playwright tests.",
+      "created_at": "2026-12-27T18:41:50Z",
+      "updated_at": "2026-12-27T18:41:50Z"
+    },
+    {
+      "id": "0cce3af8-7572-42ed-9d84-4b14b17a9469",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Implementation Summary (2026-12-27)\n\n> [!abstract] TL;DR\n> Single-clicking files in the Folder Browser now opens or reuses a single italicized Preview Tab (with a subtle eye icon prefix and tooltip) that promotes automatically on edit, double-click, drag, or pin. Colliding open filenames display muted disambiguating folder hints that stack cleanly onto two lines when the title bar gets crowded, and overflowing tab strips pan horizontally with the mouse wheel.\n\n- **What changed**:\n  - Added Preview Tabs (`On | Off`, default `On`) under `Settings > General`, reusing one preview tab across single-clicks while leaving permanent tabs open, and promoting on edit, double-click (tab or Folder Browser row), drag, or pin.\n  - Added shortest disambiguating parent folder hints for colliding filenames (`1A` inline muted suffix by default), updating the title-bar crowding cascade to switch duplicate hints to `1C` two-line stacked layout before collapsing the Update pill or hiding the brand name.\n  - Added vertical mouse-wheel horizontal scrolling over overflowing `#tabs` while keeping scrollbars hidden.\n- **Decided autonomously**:\n  - Preserved single-tab replacement when opening the first file over a sole untouched empty draft so initial launch stays clean.\n  - Added `aria-label=\"Preview: <name>\"` on preview tabs for screen-reader clarity and updated 3 Folder Browser Playwright tests accordingly.\n  - Added an optional `onDragStart` hook to `installReorderDrag` so dragging a preview tab promotes it immediately even if dropped back in place.\n\n> [!note]- Technical Details\n> - **Implementation**: `src/tab-strip-model.js`, `src/assets/icons/visibility.svg`, `src/documents.js`, `src/reorder-drag.js`, `src/folder-browser.js`, `src/title-bar.js`, `src/settings/settings-dialog.js`, `src/style.css`, `src/main.js`, `DESIGN.md`, `FEATURES.md`, `tests/tab-strip-model.test.js`, `tests/colors.test.js`, `tests/folder-browser.spec.js`, version files bumped to `0.3.21`.\n> - **Verification**: `npm test` (340/340 pass), `npm run lint` (0 errors), `npm run build` (clean), `npm run test:ui` (242/245 first pass; 3 preview-tab `aria-label` assertions updated and re-verified 3/3 pass).\n\n> [!tip] **Now:** Verified locally — marked Done.",
+      "created_at": "2026-12-27T20:28:54Z",
+      "updated_at": "2026-12-27T20:28:54Z"
+    }
+  ],
+  "effort": "m",
+  "template": "improvement",
+  "changelog_entry": "**Tab Strip Polish** - Added italic Preview Tabs with a subtle eye icon prefix on single-click in Files, shortest disambiguating folder hints for duplicate open filenames (stacking cleanly when the title bar gets crowded), a Settings toggle for Preview Tabs, and mouse-wheel horizontal scrolling on overflowing tabs.",
+  "created_at": "2026-12-27T07:04:02Z",
+  "updated_at": "2026-12-27T20:28:54Z",
+  "closed_at": "2026-12-27T20:28:54Z"
+}

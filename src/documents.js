@@ -6,7 +6,8 @@ import { mergeThreeWay } from './diff.js';
 import { normalizeLintSettings, normalizeRightPanelTab } from './lint/lint-config.js';
 import { normalizeLinkSearchSettings } from './file-link-index.js';
 import { normalizeLigaturesMode } from './ligatures.js';
-export { normalizeLigaturesMode };
+import { normalizePreviewTabs } from './tab-strip-model.js';
+export { normalizeLigaturesMode, normalizePreviewTabs };
 export function normalizeViewportWidth(value) { return value === 'full' ? 'full' : 'page'; }
 export function normalizeBBCodeTarget(value) { return value === 'steam' ? 'steam' : 'nexus'; }
 export function normalizeOutlineMode(value) { return value === 'floating' || value === 'docked' ? value : 'off'; }
@@ -34,7 +35,7 @@ export function pathKey(path) { return folderPathKey(path); }
 export function outputPath(path) { return path.replace(/\.(mdbbcode|md|markdown|txt)$/i, '.bbcode'); }
 export function documentName(documentRecord) { return documentRecord.path?.split(/[\\/]/).at(-1) || documentRecord.name || 'Untitled'; }
 export function createDocument(content = '') {
-  return { id: crypto.randomUUID(), name: 'Untitled', path: null, content, savedContent: '', revision: null, mode: 'visual', open: true, error: null, importedFrom: null };
+  return { id: crypto.randomUUID(), name: 'Untitled', path: null, content, savedContent: '', revision: null, mode: 'visual', open: true, preview: false, error: null, importedFrom: null };
 }
 
 // ==> Section 2 - Session And Import Recovery <==
@@ -45,7 +46,7 @@ export class DocumentStore {
     this.onExternalSync = onExternalSync;
     this.documents = [];
     this.pendingImports = [];
-    this.preferences = { ...colorPreferences(), dismissedPrompts: {}, findRegexSheet: false, linkSearch: normalizeLinkSearchSettings(), tabCloseButton: 'hover', ligatures: 'aesthetic', whatsNew: normalizeWhatsNewPreferences(), updateMode: 'notify' };
+    this.preferences = { ...colorPreferences(), dismissedPrompts: {}, findRegexSheet: false, linkSearch: normalizeLinkSearchSettings(), tabCloseButton: 'hover', previewTabs: true, ligatures: 'aesthetic', whatsNew: normalizeWhatsNewPreferences(), updateMode: 'notify' };
     this.viewportWidth = 'page';
     this.bbcodeTarget = 'nexus';
     this.outlineMode = 'off';
@@ -68,7 +69,7 @@ export class DocumentStore {
       this.pendingImports = session.documents.filter(documentRecord => documentRecord.content).map(documentRecord => ({ id: documentRecord.id, name: documentName(documentRecord), path: documentRecord.path, content: documentRecord.content }));
       return;
     }
-    this.preferences = { ...colorPreferences(session.preferences), dismissedPrompts: normalizeDismissedPrompts(session.preferences?.dismissedPrompts), findRegexSheet: Boolean(session.preferences?.findRegexSheet), linkSearch: normalizeLinkSearchSettings(session.preferences?.linkSearch), tabCloseButton: normalizeTabCloseButton(session.preferences?.tabCloseButton), ligatures: normalizeLigaturesMode(session.preferences?.ligatures), whatsNew: normalizeWhatsNewPreferences(session.preferences?.whatsNew), updateMode: normalizeUpdateMode(session.preferences?.updateMode) };
+    this.preferences = { ...colorPreferences(session.preferences), dismissedPrompts: normalizeDismissedPrompts(session.preferences?.dismissedPrompts), findRegexSheet: Boolean(session.preferences?.findRegexSheet), linkSearch: normalizeLinkSearchSettings(session.preferences?.linkSearch), tabCloseButton: normalizeTabCloseButton(session.preferences?.tabCloseButton), previewTabs: normalizePreviewTabs(session.preferences?.previewTabs), ligatures: normalizeLigaturesMode(session.preferences?.ligatures), whatsNew: normalizeWhatsNewPreferences(session.preferences?.whatsNew), updateMode: normalizeUpdateMode(session.preferences?.updateMode) };
     this.viewportWidth = normalizeViewportWidth(session.viewportWidth);
     this.bbcodeTarget = normalizeBBCodeTarget(session.bbcodeTarget);
     this.outlineMode = normalizeOutlineMode(session.outlineMode);
@@ -81,6 +82,7 @@ export class DocumentStore {
     this.pendingImports = session.pendingImports || [];
     this.documents = session.documents.map(documentRecord => {
       const restored = { ...createDocument(), ...documentRecord, error: null };
+      restored.preview = Boolean(restored.preview) && !restored.pinned && restored.content === restored.savedContent;
       // Old releases tracked automatic BBCode output. Its files are now independent exports.
       delete restored.outputError;
       delete restored.outputSource;

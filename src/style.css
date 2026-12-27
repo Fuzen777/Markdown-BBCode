@@ -191,6 +191,15 @@ button.primary:hover, .primary:hover { background: var(--signature-fill); color:
 .tab-group:hover button { color: var(--text); }
 .tab-group.active .tab { color: var(--text); font-weight: 500; }
 .tab { display: inline-flex; align-items: center; overflow: hidden; text-overflow: ellipsis; max-width: 238px; padding-right: 12px; }
+.tab-label { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; overflow: hidden; }
+.tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab-folder-hint { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--muted); opacity: .82; }
+.tab-group.preview-tab .tab-title { font-style: italic; }
+.tab .material-icon.tab-preview-icon { width: 13px; height: 13px; margin-right: 4px; color: var(--muted); flex-shrink: 0; opacity: .82; }
+.header-content.tabs-stacked-hints .tab-group.has-folder-hint .tab { padding-top: 2px; padding-bottom: 2px; }
+.header-content.tabs-stacked-hints .tab-group.has-folder-hint .tab-label { flex-direction: column; align-items: flex-start; gap: 0; line-height: 1.1; }
+.header-content.tabs-stacked-hints .tab-group.has-folder-hint .tab-title { font-size: 11.5px; max-width: 100%; }
+.header-content.tabs-stacked-hints .tab-group.has-folder-hint .tab-folder-hint { font-size: 9.5px; line-height: 1.1; max-width: 100%; opacity: .75; }
 #tabs[data-tab-close="hover"] button.close-tab.icon-button,
 #tabs[data-tab-close="hover"] .close-tab { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); z-index: 1; opacity: 0; pointer-events: none; width: 20px; height: 20px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; font-size: 16px; line-height: 1; transition: opacity .12s, background .12s, color .12s; }
 .close-tab .material-icon { width: 14px; height: 14px; }

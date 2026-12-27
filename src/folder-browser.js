@@ -1054,15 +1054,16 @@ export class FolderBrowser {
   }
 
   bindRowOpen(row, entry) {
-    const open = replaceCurrent => {
+    const open = ({ replaceCurrent = false, preview = false, promote = false } = {}) => {
       this.selectedPath = entry.path;
       if (entry.isDir) void this.toggleDirectory(entry.path);
-      else void this.callbacks.onOpenFile?.(entry.path, { forceImport: entry.kind === 'bbcode', knownKind: entry.kind, replaceCurrent });
+      else void this.callbacks.onOpenFile?.(entry.path, { forceImport: entry.kind === 'bbcode', knownKind: entry.kind, replaceCurrent, preview, promote });
     };
-    row.onclick = () => open(true);
+    row.onclick = () => open({ replaceCurrent: true, preview: true });
     if (!entry.isDir) {
+      row.ondblclick = () => open({ replaceCurrent: false, preview: false, promote: true });
       row.onmousedown = event => { if (event.button === 1) event.preventDefault(); };
-      row.onauxclick = event => { if (event.button === 1) { event.preventDefault(); open(false); } };
+      row.onauxclick = event => { if (event.button === 1) { event.preventDefault(); open({ replaceCurrent: false, preview: false }); } };
     }
   }
 
@@ -1440,7 +1441,7 @@ export class FolderBrowser {
       addOption(
         entry.kind === 'bbcode' ? 'file_open' : fileIconName(entry),
         entry.kind === 'bbcode' ? 'Import BBCode' : 'Open',
-        () => this.callbacks.onOpenFile?.(entry.path, { forceImport: entry.kind === 'bbcode', knownKind: entry.kind }),
+        () => this.callbacks.onOpenFile?.(entry.path, { forceImport: entry.kind === 'bbcode', knownKind: entry.kind, preview: false, promote: true }),
       );
       if (entry.kind === 'txt') {
         addOption('file_open', 'Import As BBCode', () => this.callbacks.onOpenFile?.(entry.path, { forceImport: true, knownKind: entry.kind, explicitReimport: true }));
