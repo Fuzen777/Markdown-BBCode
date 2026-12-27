@@ -39,6 +39,8 @@ export class MarkdownEditor {
     this.editorPrimary = document.getElementById('editor-primary');
     this.hybridElement = document.getElementById('hybrid-editor');
     this.hybridBlocks = document.getElementById('hybrid-blocks');
+    // Wide tables grow with the editor's width (style.css).
+    new ResizeObserver(() => visualElement.style.setProperty('--view-width', `${visualElement.clientWidth}px`)).observe(visualElement);
     this.properties = null;
     this.linkPicker = new FileLinkPicker();
     this.loadToken = 0;
@@ -276,6 +278,9 @@ export class MarkdownEditor {
           element: this.visualElement, extensions: editorExtensions, content,
           editable: !this.readonly,
           editorProps: {
+            // Room for a table's frozen header above the caret.
+            scrollThreshold: { top: 48, right: 0, bottom: 0, left: 0 },
+            scrollMargin: { top: 52, right: 5, bottom: 5, left: 5 },
             attributes: { 'aria-label': 'Visual Markdown Editor', role: 'textbox', spellcheck: 'true' },
             handleClick: (view, position, event) => {
               const anchor = event.target.closest('a');

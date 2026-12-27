@@ -20,6 +20,7 @@ import { codeFenceFor, matchOpeningFence, isClosingFence } from './code-fence.js
 import { MarkdownManager } from '@tiptap/markdown';
 import { VisualListItems, indentAcrossListBoundary } from './visual-list-items.js';
 import { localLinkKind, wikiLinkKind } from './file-link-index.js';
+import { tableNodeView } from './table-layout.js';
 import { cleanPastedHtml, detectPasteSource, vscodeCodeLanguage } from './paste-cleanup.js';
 import { HIGHLIGHT_SPAN, HIGHLIGHT_WARNING } from './highlight-syntax.js';
 import { INTERNAL_LINK_WARNING, isInternalAnchorHref } from './heading-links.js';
@@ -1340,6 +1341,8 @@ const UniversalBlockInputRules = Extension.create({
 // Tiptap's table serializer wraps its output in newlines of its own. Blocks are already joined with a blank line,
 // so they doubled the blank lines around every table (MD012).
 const EditorTable = Table.extend({
+  renderHTML: () => ['div', { class: 'table-block' }, ['div', { class: 'table-scroll' }, ['table', ['tbody', 0]]]],
+  addNodeView: () => tableNodeView,
   renderMarkdown(node, helpers) { return this.parent(node, helpers).replace(/^\n+|\n+$/g, ''); },
   // The stock check splits the whole rest of the document into lines and reads the first two.
   markdownTokenizer: {

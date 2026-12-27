@@ -1078,3 +1078,46 @@ for (const [ending, newline] of [['Unix', '\n'], ['Windows', '\r\n']]) test(`the
   await block.getByRole('menuitem', { name: 'View In Source', exact: true }).click();
   expect((await sourceCaret()).before.endsWith('.\n\n')).toBe(true);
 });
+
+// ==> Table Layout <==
+const tableMarkdown = (columns, rows) => {
+  const row = make => `| ${Array.from({ length: columns }, (_, index) => make(index + 1)).join(' | ')} |`;
+  return ['Intro', '', row(column => `Head ${column}`), row(() => '---'), ...Array.from({ length: rows }, (_, index) => row(column => `R${index + 1}C${column}`)), '', 'End', ''].join('\n');
+};
+
+for (const mode of ['visual', 'hybrid']) test(`table headers stay in view and wide tables use the page margins in ${mode}`, async ({ page }) => {
+  const scroller = page.locator(`#${mode}-editor`);
+  const read = () => scroller.evaluate(element => {
+    const table = element.querySelector('table');
+    const scroll = table.parentElement;
+    const top = element.getBoundingClientRect().top;
+    return {
+      header: Math.round(table.rows[0].cells[0].getBoundingClientRect().top - top) || 0, tableTop: Math.round(table.getBoundingClientRect().top - top),
+      visible: scroll.clientWidth, table: table.offsetWidth, scrolls: scroll.classList.contains('scrolls'),
+      page: element.querySelector('.tiptap > p')?.closest(element.id === 'visual-editor' ? 'p' : '.hybrid-block').offsetWidth,
+      sideways: element.scrollWidth > element.clientWidth,
+    };
+  });
+  await page.setViewportSize({ width: 1700, height: 700 });
+  await openDocument(page, tableMarkdown(3, 60), mode);
+  await page.locator('#editor-primary').evaluate(element => { element.dataset.viewport = 'page'; });
+  await expect.poll(async () => (await read()).page).toBeLessThanOrEqual(800);
+  expect((await read()).table).toBeLessThanOrEqual(800);
+  await scroller.evaluate(element => { element.scrollTop = 900; });
+  await expect.poll(async () => (await read()).header).toBe(0);
+  expect((await read()).tableTop).toBeLessThan(-500);
+
+  await openDocument(page, tableMarkdown(9, 60), mode);
+  await page.locator('#editor-primary').evaluate(element => { element.dataset.viewport = 'page'; });
+  await expect.poll(async () => (await read()).visible).toBe(1080);
+  expect(await read()).toMatchObject({ scrolls: false, sideways: false, table: 1080 });
+
+  // Too narrow for the table: it scrolls sideways in place, and its header still freezes.
+  await page.setViewportSize({ width: 900, height: 700 });
+  await expect.poll(async () => (await read()).scrolls).toBe(true);
+  expect((await read()).sideways).toBe(false);
+  await scroller.evaluate(element => { element.scrollTop = 900; });
+  await expect.poll(async () => (await read()).header).toBe(0);
+  await scroller.evaluate(element => { element.scrollTop = 0; });
+  await expect.poll(async () => { const { header, tableTop } = await read(); return header === tableTop; }).toBe(true);
+});

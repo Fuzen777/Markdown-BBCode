@@ -176,6 +176,16 @@ function cellAtHorizontal(row, clientX) {
   return cells[0] || null;
 }
 
+// The part of a table that shows inside its sideways scroller.
+function visibleTableRect(table) {
+  const rect = table.getBoundingClientRect();
+  const scroll = table.closest('.table-scroll.scrolls')?.getBoundingClientRect();
+  if (!scroll) return rect;
+  const left = Math.max(rect.left, scroll.left);
+  const right = Math.min(rect.right, scroll.right);
+  return { left, right, width: right - left, top: rect.top, bottom: rect.bottom, height: rect.height };
+}
+
 export function detectTableEdge(table, clientX, clientY, threshold = 6) {
   const tableRect = table.getBoundingClientRect();
   if (clientX < tableRect.left - threshold || clientX > tableRect.right + threshold || clientY < tableRect.top - threshold || clientY > tableRect.bottom + threshold) return null;
@@ -331,7 +341,7 @@ export class TableEdgeControls {
     const hostRect = this.host.getBoundingClientRect();
     if (clientX < hostRect.left || clientX > hostRect.right || clientY < hostRect.top || clientY > hostRect.bottom) return null;
     for (const table of this.host.querySelectorAll('.tiptap table')) {
-      const rect = table.getBoundingClientRect();
+      const rect = visibleTableRect(table);
       if (clientX >= rect.left - 24 && clientX <= rect.right + 28 && clientY >= rect.top - 24 && clientY <= rect.bottom + 28) return table;
     }
     return null;
@@ -349,7 +359,7 @@ export class TableEdgeControls {
     const table = onOverlay && this.hoveredTable?.isConnected ? this.hoveredTable : this.findHoveredTable(event.clientX, event.clientY);
     if (!table) { this.hoveredTable = null; this.hideOverlays(); return; }
     this.hoveredTable = table;
-    const rect = table.getBoundingClientRect();
+    const rect = visibleTableRect(table);
     const hostRect = this.host.getBoundingClientRect();
     const rows = [...table.rows];
     if (!rows.length) { this.hideOverlays(); return; }
@@ -386,9 +396,11 @@ export class TableEdgeControls {
       this.rowHandle.hidden = rRect.bottom < hostRect.top || rRect.top > hostRect.bottom;
 
       const colLeft = Math.max(hostRect.left + 2, Math.min(cRect.left + cRect.width / 2 - 10, hostRect.right - 22));
-      const colTop = Math.max(hostRect.top + 2, rect.top - 10);
+      // A frozen header is lower than the table's own top.
+      const headerTop = rows[0].getBoundingClientRect().top;
+      const colTop = Math.max(hostRect.top + 2, headerTop - 10);
       Object.assign(this.colHandle.style, { left: `${Math.round(colLeft)}px`, top: `${Math.round(colTop)}px` });
-      this.colHandle.hidden = cRect.right < hostRect.left || cRect.left > hostRect.right || rect.top > hostRect.bottom || rect.top < hostRect.top;
+      this.colHandle.hidden = cRect.right < rect.left || cRect.left > rect.right || headerTop > hostRect.bottom || rect.bottom < hostRect.top;
     }
 
     const showCol = onColRail || (event.clientX >= rect.right - 22 && event.clientX <= rect.right + 28 && event.clientY >= rect.top - 4 && event.clientY <= rect.bottom + 4);

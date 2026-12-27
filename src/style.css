@@ -69,6 +69,7 @@
   --tok-diff-del: #dc2626;
   --tok-diff-hunk: #1d4ed8;
   --editor-page-width: 800px;
+  --table-column-min: 120px;
   background: var(--page);
   color: var(--text);
 }
@@ -593,6 +594,14 @@ button.table-col-handle.icon-button { width: 22px; height: 14px; padding: 0; cur
 .tiptap ul:not([data-type=taskList]) > li > p:last-child, .tiptap ol > li > p:last-child { margin-bottom: 0; }
 .tiptap ul:not([data-type=taskList]) > li > p:has(+ :is(ul, ol)), .tiptap ol > li > p:has(+ :is(ul, ol)) { margin-bottom: 0.35em; }
 .tiptap table { width: 100%; border-collapse: collapse; table-layout: fixed; margin: 14px 0; }
+.table-block { position: relative; margin: 14px 0; }
+.table-scroll > table { margin: 0; width: max(100%, calc(var(--table-columns, 1) * var(--table-column-min))); }
+.table-scroll.scrolls { overflow-x: auto; overflow-y: hidden; }
+.table-scroll:focus-visible { outline: 2px solid var(--signature-fill); outline-offset: 2px; }
+/* The header row stays at the top of the view. Collapsed borders don't travel with sticky cells, so the lines are drawn as shadows. */
+.table-scroll > table > tbody > tr:first-child:not(:has(> td)) > th { position: sticky; top: 0; z-index: 2; box-shadow: inset 0 1px var(--border), inset 0 -1px var(--border); }
+#hybrid-editor .table-scroll:not(.scrolls) > table > tbody > tr:first-child > th { top: -18px; } /* The editor's top padding. */
+.table-scroll.scrolls > table > tbody > tr:first-child:not(:has(> td)) { position: relative; z-index: 2; }
 .tiptap td, .tiptap th { border: 1px solid var(--border); padding: 7px 10px; position: relative; min-width: 60px; vertical-align: top; }
 .tiptap th { background: var(--control); font-weight: 600; }
 .tiptap td p, .tiptap th p { margin: 0; }
@@ -770,6 +779,11 @@ button.icon-button { display: inline-flex; align-items: center; justify-content:
 #editor-primary { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; background: var(--surface); --ln-digits: 2; --ln-gutter-width: calc(var(--ln-digits) * 1ch + 16px); --source-gutter-width: calc(var(--ln-digits) * 1ch + 16px); }
 #editor-primary[data-viewport="page"] #visual-editor .tiptap { width: 100%; max-width: calc(var(--editor-page-width) + 96px); margin: 0 auto; }
 #editor-primary[data-viewport="page"] #hybrid-editor .hybrid-block { width: 100%; max-width: var(--editor-page-width); margin-left: auto; margin-right: auto; }
+/* In Page width, tables that need more room than the page grow into its margins, up to the gutters beside it. */
+#editor-primary[data-viewport="page"] #visual-editor { --page-gutters: 96px; }
+#editor-primary[data-viewport="page"][data-line-numbers="on"] #visual-editor { --page-gutters: calc(106px + var(--ln-gutter-width)); }
+#editor-primary[data-viewport="page"] #visual-editor .tiptap > .table-block { --table-width: clamp(100%, calc(var(--table-columns) * var(--table-column-min)), max(100%, calc(var(--view-width, 0px) - var(--page-gutters)))); width: var(--table-width); margin-left: calc((100% - var(--table-width)) / 2); }
+#editor-primary[data-viewport="page"] #hybrid-editor .hybrid-block { max-width: max(var(--editor-page-width), calc(var(--table-columns, 0) * var(--table-column-min) + 20px)); }
 #editor-primary[data-viewport="page"] #markdown-source, #editor-primary[data-viewport="page"] #source-search-backdrop { padding-left: max(22px, calc((100% - var(--editor-page-width)) / 2)); padding-right: max(22px, calc((100% - var(--editor-page-width)) / 2)); }
 #editor-primary[data-line-numbers="on"] #source-line-gutter { display: block; }
 #editor-primary[data-line-numbers="on"] #markdown-source,

@@ -5,6 +5,7 @@ import { EditorView, keymap, drawSelection, Decoration, lineNumbers } from '@cod
 import { defaultKeymap, selectAll, cursorLineDown, cursorLineUp } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
 import { generateHTML } from '@tiptap/core';
+import { layOutPreviewTables } from './table-layout.js';
 import { editorExtensions, parseMarkdown, segmentMarkdown, isHttpUrl, isImageUrl, richClipboardMarkdown } from './markdown.js';
 import { installBlockClipboard } from './block-clipboard.js';
 import { sourceToggleTarget } from './toggle-block.js';
@@ -1164,6 +1165,7 @@ export class HybridEditor {
       }
       if (this.ligaturesMode === 'aesthetic') this.applyPreviewLigatures(preview);
       this.highlightPreviewElement(preview);
+      layOutPreviewTables(preview);
       for (const img of preview.querySelectorAll('img:not(.ProseMirror-separator)')) {
         if (img.complete && img.naturalWidth === 0 && img.getAttribute('src')) {
           this.handlePreviewBrokenImage(img);

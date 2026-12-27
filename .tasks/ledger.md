@@ -28,6 +28,7 @@
 
 ### Improved
 
+- **MDBB-062** - **Tall and Wide Tables** - Table headers stay in view while you scroll, and tables with many columns use the empty page margins before scrolling sideways
 - **MDBB-059** - **Same Place In Every Mode** - Switching between Visual, Hybrid and Source keeps the caret on the same word, and View In Source opens the selected passage in Source.
 - **MDBB-058** - **Cleaner Pasting** - Text copied from Google Docs, Google Sheets, Word, Notion, Slack, GitHub, Gmail and Apple Notes now pastes with its lists, tables and checkboxes intact and without the app's own fonts and colors. Code from VS Code becomes a code block in Visual.
 - **MDBB-063** - **Path, Counts And Heading Links** - The document path is now a trail of clickable folders, the footer counts the selected words and characters, and hovering a heading offers a button that copies its link.

@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-062",
+  "aliases": [],
+  "title": "Add Frozen Table Headers And Wide-Table Margin Expansion",
+  "description": "## Current\n\nTall tables scroll their header row out of view, and wide tables in `Width: Page` (`800px`) mode are constrained to the `800px` column even when generous horizontal viewport margin is available around the page.\n\n## Proposed\n\nAdopt OpenKnowledge's table layout improvements (`frozen-table-headers.ts`, `frozen-header-geometry.ts`, `table-layout.ts`): (1) pin/freeze a table's header row at the top of the editor scrollport while scrolling through tall tables (in Visual and Hybrid previews, respecting `prefers-reduced-motion` and staying aligned with Visual's `+` rails, drag handles, and column sort controls), and (2) in `Width: Page` mode, allow wide tables to expand smoothly into unused left/right viewport margins (leaving room for block and table gutter controls) before falling back to horizontal scrolling inside a keyboard-accessible scroll wrapper.",
+  "type": "improvement",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 11000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "79a61491-0983-4871-9c01-1c281f81a43c",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-27)\n\n1. **Scope (Split from `@MDBB-056`)**: Pin/freeze table header rows while scrolling tall tables and allow wide tables in `Width: Page` (`800px`) mode to expand smoothly into unused viewport margins before horizontally scrolling, modeled on `inkeep/openknowledge` (`frozen-table-headers.ts`, `frozen-header-geometry.ts`, `table-layout.ts`).\n2. **Compatibility**: Preserve alignment with Visual's `+` rails, row/column drag handles, and column sorting (`src/table-controls.js`, `src/table-sort.js`), support Hybrid previews, keep keyboard-accessible horizontal scroll wrappers, and respect `prefers-reduced-motion`.\n\n**Current state**: Tall tables scroll headers out of view and wide tables remain clamped to the `800px` reading column in `Width: Page` mode.\n\n**Assumed, not discussed**: Margin expansion leaves clearance for left block/table gutter controls and respects the narrowest window width (`720px`).\n\n**Effort (`m`)**: Geometry/scroll pinning logic, wide-table wrapper sizing, Visual/Hybrid control alignment checks, and Playwright scroll/resize tests.",
+      "created_at": "2026-12-27T07:03:59Z",
+      "updated_at": "2026-12-27T07:03:59Z"
+    },
+    {
+      "id": "321e69d3-6e86-4aef-a1dd-e55a2a257e05",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "## Implementation Summary (2026-12-27)\n\n- **Changes**: Table header rows stay at the top of the view in Visual and in Hybrid previews. In Page width, tables that need more than the page (120 px per column) grow into the margins up to the block gutters, then scroll sideways in place. Column handles follow the frozen header, and the add rails stay within the visible part of the table.\n- **Verification**: 230/230 browser tests (2 new, covering scrolling and resizing in both modes), 320/320 unit tests, lint and build pass. Screenshots checked in both modes.\n- **Decided autonomously**: Only a full header row freezes. Width comes from the column count, so typing never changes a table's width. The header follows scrolling directly with no transition, so reduced motion needs no separate path.",
+      "created_at": "2026-12-27T09:02:46Z",
+      "updated_at": "2026-12-27T09:02:46Z"
+    }
+  ],
+  "effort": "m",
+  "template": "improvement",
+  "changelog_entry": "**Tall and Wide Tables** - Table headers stay in view while you scroll, and tables with many columns use the empty page margins before scrolling sideways",
+  "created_at": "2026-12-27T07:03:23Z",
+  "updated_at": "2026-12-27T09:02:46Z",
+  "closed_at": "2026-12-27T09:02:46Z"
+}
