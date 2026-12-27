@@ -594,6 +594,24 @@ button.table-col-handle.icon-button { width: 22px; height: 14px; padding: 0; cur
 .tiptap ul:not([data-type=taskList]) > li > p:last-child, .tiptap ol > li > p:last-child { margin-bottom: 0; }
 .tiptap ul:not([data-type=taskList]) > li > p:has(+ :is(ul, ol)), .tiptap ol > li > p:has(+ :is(ul, ol)) { margin-bottom: 0.35em; }
 .tiptap table { width: 100%; border-collapse: collapse; table-layout: fixed; margin: 14px 0; }
+.mermaid-block { margin: 14px 0; }
+.mermaid-block > pre { margin: 8px 0 0; }
+.mermaid-block.is-drawn:not(.is-editing) > pre { display: none; }
+.mermaid-diagram { position: relative; cursor: pointer; user-select: none; }
+.mermaid-picture { padding: 8px 0; }
+.mermaid-diagram > button { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; min-height: 0; padding: 3px; border-color: transparent; border-radius: 4px; background: var(--control); color: var(--muted); opacity: 0; }
+.mermaid-diagram > button:hover { color: var(--text); }
+.mermaid-diagram:hover > button, .mermaid-diagram > button:focus-visible { opacity: 1; }
+.tiptap .mermaid-error { margin: 0; padding: 9px 12px; border: 1px solid var(--error-border); border-radius: 8px; background: var(--error-fill); font-size: 12px; line-height: 1.5; white-space: pre-wrap; }
+.diagram-dialog { width: 94vw; height: 90vh; max-width: none; max-height: none; padding: 0; border-radius: 8px; overflow: hidden; }
+.diagram-stage { position: absolute; inset: 0; overflow: hidden; cursor: grab; touch-action: none; }
+.diagram-stage:active { cursor: grabbing; }
+.diagram-stage > img { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; user-select: none; }
+.diagram-bar { position: absolute; right: 12px; bottom: 12px; display: flex; align-items: center; gap: 4px; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.diagram-bar button { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 30px; min-height: 0; padding: 0 8px; border-color: transparent; border-radius: 6px; background: transparent; color: var(--text-secondary); font-size: 13px; }
+.diagram-bar button:hover { background: var(--control); color: var(--text); }
+.diagram-bar .material-icon { width: 18px; height: 18px; }
+.diagram-level { min-width: 44px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
 .table-block { position: relative; margin: 14px 0; }
 .table-scroll > table { margin: 0; width: max(100%, calc(var(--table-columns, 1) * var(--table-column-min))); }
 .table-scroll.scrolls { overflow-x: auto; overflow-y: hidden; }

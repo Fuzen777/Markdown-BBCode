@@ -1,6 +1,7 @@
 // ==> Section 1 - Steam BBCode Rules <==
 import { calloutTitle } from './callout.js';
 import { HIGHLIGHT_WARNING } from './highlight-syntax.js';
+import { MERMAID_WARNING, isMermaidBlock } from './mermaid.js';
 import { INTERNAL_LINK_WARNING, isInternalAnchorHref } from './heading-links.js';
 
 const YOUTUBE_HOSTS = new Set(['youtube.com', 'm.youtube.com', 'youtu.be']);
@@ -358,6 +359,7 @@ function steamBlockNode(node, warnings, allowEmbed = true) {
       return `[url=${safeSteamUrl(src)}]${escapeSteamBbcode(alt || src)}[/url]`;
     }
     case 'codeBlock': {
+      if (isMermaidBlock(node)) warnings.add(MERMAID_WARNING);
       const text = (node.content || []).map(child => child.text || '').join('');
       return `[code]${escapeSteamBbcode(text)}[/code]`;
     }

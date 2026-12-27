@@ -21,6 +21,7 @@ import { MarkdownManager } from '@tiptap/markdown';
 import { VisualListItems, indentAcrossListBoundary } from './visual-list-items.js';
 import { localLinkKind, wikiLinkKind } from './file-link-index.js';
 import { tableNodeView } from './table-layout.js';
+import { MERMAID_WARNING, isMermaidBlock, mermaidNodeView, mermaidPlugin } from './mermaid.js';
 import { cleanPastedHtml, detectPasteSource, vscodeCodeLanguage } from './paste-cleanup.js';
 import { HIGHLIGHT_SPAN, HIGHLIGHT_WARNING } from './highlight-syntax.js';
 import { INTERNAL_LINK_WARNING, isInternalAnchorHref } from './heading-links.js';
@@ -1146,6 +1147,8 @@ const EditorStarterKit = StarterKit.extend({
       }
       if (extension.name !== 'codeBlock') return extension;
       return extension.extend({
+        addNodeView: () => mermaidNodeView,
+        addProseMirrorPlugins() { return [...(this.parent?.() || []), mermaidPlugin()]; },
         renderHTML({ node, HTMLAttributes }) {
           const spec = this.parent?.({ node, HTMLAttributes });
           if (!Array.isArray(spec)) return spec;
@@ -2003,6 +2006,7 @@ function convertMarkdownToBBCode(source, target) {
     if (node.type === 'callout') warnings.add('Callouts are exported as titled quotes; collapsible callouts use spoilers.');
     if ((isRawInlineHtml(node) && !isInlineHtmlComment(node)) || node.type === 'htmlBlock') warnings.add(RAW_HTML_WARNING);
     if (isWikiLink(node)) warnings.add(WIKI_LINK_WARNING);
+    if (isMermaidBlock(node)) warnings.add(MERMAID_WARNING);
     if ((node.marks || []).some(mark => mark.type === 'highlight')) warnings.add(HIGHLIGHT_WARNING);
     if ((node.marks || []).some(mark => mark.type === 'link' && isInternalAnchorHref(mark.attrs?.href))) warnings.add(INTERNAL_LINK_WARNING);
     node.content?.forEach(inspect);

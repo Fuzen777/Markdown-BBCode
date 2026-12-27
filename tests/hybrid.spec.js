@@ -1121,3 +1121,55 @@ for (const mode of ['visual', 'hybrid']) test(`table headers stay in view and wi
   await scroller.evaluate(element => { element.scrollTop = 0; });
   await expect.poll(async () => { const { header, tableTop } = await read(); return header === tableTop; }).toBe(true);
 });
+
+// ==> Mermaid Diagrams <==
+const mermaidMarkdown = 'Intro\n\n```mermaid\nflowchart LR\n  A[Start] --> B[Finish]\n```\n\nEnd\n';
+const diagramWidth = (page, selector) => page.locator(`${selector} .mermaid-picture`).evaluate(element => element.shadowRoot.querySelector('img').naturalWidth);
+
+test('Visual shows Mermaid diagrams, opens their code to edit, and zooms them', async ({ page }) => {
+  await openDocument(page, mermaidMarkdown, 'visual');
+  const code = page.locator('#visual-editor .mermaid-block pre');
+  await expect.poll(() => diagramWidth(page, '#visual-editor'), { timeout: 15000 }).toBeGreaterThan(80);
+  await expect(code).toBeHidden();
+
+  await page.locator('#visual-editor .mermaid-picture').hover();
+  await page.getByRole('button', { name: 'Zoom Diagram' }).click();
+  await expect(page.locator('.diagram-dialog')).toBeVisible();
+  const level = page.locator('.diagram-level');
+  const fitted = await level.textContent();
+  await page.getByRole('button', { name: 'Zoom In' }).click();
+  await expect(level).not.toHaveText(fitted);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.diagram-dialog')).toBeHidden();
+  await expect(code).toBeHidden();
+
+  await page.locator('#visual-editor .mermaid-picture').click();
+  await expect(code).toBeVisible();
+  await page.keyboard.press('Control+End');
+  await expect(code).toBeHidden();
+  await page.keyboard.press('ArrowUp');
+  await expect(code).toBeVisible();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' -->');
+  await expect(page.locator('#visual-editor .mermaid-error')).toContainText("can't be drawn");
+  await page.keyboard.type(' C[More]');
+  await expect(page.locator('#visual-editor .mermaid-error')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.locator('#markdown-source')).toHaveValue(mermaidMarkdown.replace('B[Finish]', 'B[Finish] --> C[More]'));
+});
+
+test('Hybrid previews show Mermaid diagrams and the slash menus add one', async ({ page }) => {
+  await openDocument(page, mermaidMarkdown, 'hybrid');
+  await expect.poll(() => diagramWidth(page, '#hybrid-editor'), { timeout: 15000 }).toBeGreaterThan(80);
+  await expect(page.locator('#hybrid-editor .mermaid-block pre')).toBeHidden();
+  await page.locator('#hybrid-editor .mermaid-picture').click();
+  await expect(page.locator('#hybrid-editor .cm-content')).toContainText('A[Start]');
+
+  await openDocument(page, '', 'visual');
+  await page.locator('#visual-editor .tiptap').click();
+  await page.keyboard.type('/mermaid');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => diagramWidth(page, '#visual-editor')).toBeGreaterThan(80);
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.locator('#markdown-source')).toHaveValue(/^```mermaid\nflowchart LR\n[^]*```\n?$/);
+});

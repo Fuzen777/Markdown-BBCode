@@ -17,6 +17,7 @@ const WARNING_CODES = [
   [/^Steam ordered lists always start at 1/, 'OL-START'],
   [/^Wiki backlinks have no BBCode target/, 'WIKILINK'],
   [/^Highlights have no BBCode tag/, 'HIGHLIGHT'],
+  [/^Mermaid diagrams have no BBCode tag/, 'MERMAID'],
   [/^Inline code has no Steam BBCode tag/, 'INLINE-CODE'],
 ];
 

@@ -6,6 +6,7 @@
 
 ### Features
 
+- **MDBB-064** - **Mermaid Diagrams** - Mermaid code blocks show as diagrams in Visual and Hybrid, with click-to-edit code and a zoomable large view
 - **MDBB-067** - **Highlights And Emoji** - Highlight text with `==text==`, Ctrl+Shift+H or the toolbar, and insert emoji by typing `:` and a word or using `/emoji`.
 - **MDBB-049** - **Sort Table** - In Visual, a column's menu can sort the table's rows by that column, ascending or descending, with the header row kept on top.
 - **MDBB-042** - **Auto-Sync Output Files** - Keep linked output files automatically updated on save in Exported BBCode, Plain Text, or Markdown format via the Properties panel or the opt-in Settings toggle for .mdbbcode files.

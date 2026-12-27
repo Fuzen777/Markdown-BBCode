@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-064",
+  "aliases": [],
+  "title": "Render Mermaid Diagrams Live",
+  "description": "## Goal\n\nRender ` ```mermaid ` fenced code blocks as live interactive diagrams in Visual and Hybrid previews while keeping clean Markdown on disk.\n\n## Behavior\n\nLazy-load `mermaid` in its own Vite chunk (zero startup cost when unused). Render ` ```mermaid ` blocks as theme-aware SVGs following Dark/Light `@fuzen/ui` tokens, with inline error fallback showing raw code + error message on invalid syntax. Support click-to-edit code (Code / Preview toggle or inline editor), zoom/fullscreen inspection, and `/mermaid` in slash and `+ Insert` menus. Keep raw ` ```mermaid ` source preserved byte-for-byte. On Nexus/Steam BBCode export, emit a clean fallback (code block) with an export warning and respect `src/format-capabilities.js` filtering.\n\n## Out of Scope\n\nVisual drag-and-drop diagram authoring (e.g., Excalidraw), AI diagram generation, and exporting rendered diagram images to Nexus/Steam.",
+  "type": "feature",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 13000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "c125bb56-cbd2-4563-aa67-32de51e9d3a9",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-27)\n\n1. **Scope (Split from `@MDBB-056`)**: Render ` ```mermaid ` fenced code blocks as live interactive SVGs in Visual and Hybrid previews modeled on `inkeep/openknowledge` (`Mermaid.tsx`, `mermaid-promoter.ts`), with click-to-edit code, zoom/fullscreen inspection, inline syntax-error fallback, and `/mermaid` in slash and `+ Insert` menus.\n2. **Performance & Theming**: Lazy-load `mermaid` in its own Vite chunk (zero startup cost when unused) and follow Dark/Light `@fuzen/ui` tokens dynamically on theme changes.\n3. **Persistence & BBCode Export**: Preserve exact ` ```mermaid ` Markdown source bytes on disk. On Nexus/Steam BBCode export, emit a clean code-block fallback with an export warning and respect `src/format-capabilities.js` filtering.\n\n**Current state**: ` ```mermaid ` blocks currently render as plain fenced code blocks.\n\n**Assumed, not discussed**: Sanitize/restrict Mermaid security level (`strict`) so diagrams cannot execute scripts.\n\n**Effort (`m`)**: Lazy Mermaid loader/chunk, Visual + Hybrid NodeView/preview toggle, zoom modal, slash entry, and BBCode warning tests.",
+      "created_at": "2026-12-27T07:04:00Z",
+      "updated_at": "2026-12-27T07:04:00Z"
+    },
+    {
+      "id": "218dd9f2-612e-4db4-9ed4-c8a42e407145",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "## Implementation Summary (2026-12-27)\n\n- **Changes**: Mermaid code blocks show as diagrams in Visual and Hybrid, in the current theme's colors. In Visual, clicking one (or moving into it with the arrow keys) opens its code under the diagram, which updates while typing; in Hybrid, clicking opens the block's source as usual. A diagram that can't be drawn shows its code and the error. Zoom Diagram opens a large view with wheel zoom and dragging. `/mermaid` and the + menu insert a starter diagram. BBCode export writes a code block with a warning, and the menu entry is hidden for Nexus and Steam files.\n- **Verification**: 232/232 browser tests (2 new), 321/321 unit tests (1 new), lint and build pass. Checked light and dark screenshots of five diagram types, and drew diagrams under the app's own content security policy with no violations. Not checked in the packaged app.\n- **Decided autonomously**: Diagrams are drawn in strict mode and shown as isolated images, so nothing in them can run or load, and links inside diagrams aren't clickable. The new `mermaid` dependency is a separate download-on-first-use chunk; the main bundle grew by about 4 KB.",
+      "created_at": "2026-12-27T09:09:29Z",
+      "updated_at": "2026-12-27T09:09:29Z"
+    }
+  ],
+  "effort": "m",
+  "template": "feature",
+  "changelog_entry": "**Mermaid Diagrams** - Mermaid code blocks show as diagrams in Visual and Hybrid, with click-to-edit code and a zoomable large view",
+  "created_at": "2026-12-27T07:03:24Z",
+  "updated_at": "2026-12-27T09:09:29Z",
+  "closed_at": "2026-12-27T09:09:29Z"
+}

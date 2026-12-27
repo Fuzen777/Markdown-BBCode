@@ -8,6 +8,7 @@ import { closeHistory, isHistoryTransaction, redo, redoDepth, undo, undoDepth } 
 import { shortcutKey, isTurnIntoShortcut } from './shortcuts.js';
 import { firstLineCenter } from './first-line.js';
 import { calloutExpandPluginKey, STANDARD_CALLOUT_TYPES } from './callout.js';
+import { NEW_DIAGRAM_SOURCE } from './mermaid.js';
 import { toggleExpandPluginKey } from './toggle-details.js';
 import { insertHtmlComment, isHtmlNodeType, openHtmlNodeEditor } from './html-block.js';
 import { isFormatFeatureVisible } from './format-capabilities.js';
@@ -52,6 +53,7 @@ const blockTypes = [
   { key: 'image', label: 'Image', aliases: ['img', 'picture', 'photo'], insertOnly: true },
   { key: 'emoji', label: 'Emoji', aliases: ['emoticon', 'smiley', 'symbol'], insertOnly: true },
   { key: 'table', label: 'Table', aliases: ['grid'], insertOnly: true },
+  { key: 'mermaid', label: 'Mermaid Diagram', aliases: ['flowchart', 'chart', 'graph'], insertOnly: true },
   { key: 'properties', label: 'Properties', aliases: ['yaml', 'frontmatter', 'metadata', 'meta', 'tags'], insertOnly: true },
 ];
 
@@ -166,6 +168,7 @@ function blockContent(type, original, schema, extraAttrs = {}) {
     const text = paragraphs.map(paragraph => { const node = schema.nodeFromJSON(paragraph); return node.textBetween(0, node.content.size, '\n'); }).join('\n\n');
     return [{ type: 'codeBlock', content: text ? [{ type: 'text', text }] : undefined }];
   }
+  if (type === 'mermaid') return [{ type: 'codeBlock', attrs: { language: 'mermaid' }, content: [{ type: 'text', text: NEW_DIAGRAM_SOURCE }] }];
   if (listTypes.has(type)) {
     return [{ type, content: paragraphs.map(paragraph => ({ type: type === 'taskList' ? 'taskItem' : 'listItem', attrs: type === 'taskList' ? { checked: false } : undefined, content: [paragraph] })) }];
   }
@@ -1191,7 +1194,7 @@ export class BlockControls {
     const format = this.callbacks.getFormatFilter?.() ?? null;
     const types = blockTypes.filter(type => {
       const schemaKey = type.key.replace(/heading\d/, 'heading').replace('toggle', 'toggleBlock');
-      return (type.key === 'properties' || type.key === 'emoji' || Boolean(this.editor.schema.nodes[schemaKey])) && isFormatFeatureVisible(format, type.key);
+      return (['properties', 'emoji', 'mermaid'].includes(type.key) || Boolean(this.editor.schema.nodes[schemaKey])) && isFormatFeatureVisible(format, type.key);
     });
     const typeButtons = [];
     const promoButtons = [];
@@ -1805,6 +1808,7 @@ export class BlockControls {
       else if (type === 'paragraph') chain.setParagraph().run();
       else if (listTypes.has(type)) chain.formatListItem(type).run();
       else if (type === 'codeBlock') chain.setCodeBlock().run();
+      else if (type === 'mermaid') chain.setCodeBlock({ language: 'mermaid' }).command(({ tr }) => Boolean(tr.insertText(NEW_DIAGRAM_SOURCE))).run();
       else if (type === 'toggle') chain.setToggleBlock().run();
       else chain.wrapIn(type, type === 'callout' ? { type: calloutType, title: '', fold: null } : undefined).run();
       this.closeMenu();

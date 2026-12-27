@@ -18,6 +18,7 @@ const codeLanguages = [
   ['typescript', 'TypeScript'],
   ['python', 'Python'],
   ['bash', 'Bash'],
+  ['mermaid', 'Mermaid'],
   ['powershell', 'PowerShell'],
   ['css', 'CSS'],
   ['html', 'HTML'],
