@@ -5,7 +5,7 @@ import { EditorView, keymap, drawSelection, Decoration, lineNumbers } from '@cod
 import { defaultKeymap, selectAll, cursorLineDown, cursorLineUp } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
 import { generateHTML } from '@tiptap/core';
-import { editorExtensions, parseMarkdown, segmentMarkdown, isHttpUrl, isImageUrl } from './markdown.js';
+import { editorExtensions, parseMarkdown, segmentMarkdown, isHttpUrl, isImageUrl, richClipboardMarkdown } from './markdown.js';
 import { installBlockClipboard } from './block-clipboard.js';
 import { sourceToggleTarget } from './toggle-block.js';
 import { setButtonIcon, setMenuItemLabel, createIcon } from './icons.js';
@@ -1524,6 +1524,14 @@ export class HybridEditor {
               if (this.readonly) return false;
               const pasted = event.clipboardData?.getData('text/plain')?.trim();
               const range = view.state.selection.main;
+              if (this.blocks[this.activeIndex]?.type !== 'code' && !(pasted && (isImageUrl(pasted) || isHttpUrl(pasted)))) {
+                const markdown = richClipboardMarkdown(event.clipboardData?.getData('text/html') || '', event.clipboardData?.getData('text/plain'));
+                if (!markdown) return false;
+                event.preventDefault();
+                const insert = markdown.replaceAll('\n', this.newline);
+                view.dispatch(view.state.replaceSelection(insert), { scrollIntoView: true });
+                return true;
+              }
               if (range.empty) {
                 if (this.blocks[this.activeIndex]?.type === 'code' || !isImageUrl(pasted)) return false;
                 event.preventDefault();

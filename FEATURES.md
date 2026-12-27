@@ -47,6 +47,8 @@ With linting enabled, the active block or list item defers MD009 trailing-space 
 
 **Emoji.** In Visual and Hybrid, type `:` and at least two letters after a space (`:rocket`), or use `/emoji` to browse. Arrow keys choose, Enter inserts the emoji itself, and Escape keeps what you typed.
 
+**Pasting from other apps.** Rich text from Google Docs, Google Sheets, Word, Notion, Slack, GitHub, Gmail and Apple Notes pastes as clean Markdown in Visual and Hybrid: nested lists, checkboxes, tables and code keep their structure, while the app's own text color, body font and wrappers are dropped. Colors and Nexus fonts chosen for specific words stay. Several lines of code from VS Code become a code block in Visual. Ctrl+Shift+V still pastes plain text.
+
 **Table sorting.** In Visual, click a column's drag handle (or right-click a column edge) and pick Sort Ascending or Sort Descending to order the rows by that column. Whole rows move together and the header row stays on top. Negative numbers, decimals (including decimal commas like `1,5`), currency, percentages, thousands separators, and simple units sort by numeric value, while columns containing version tokens (`v1.2`, `1.2.0`) keep dotted values in natural version order. Text and numbers inside text sort naturally (Item 2 before Item 10), case and accents are ignored, numeric cells group before text cells, and empty cells go last in both directions. The table isn't re-sorted as you type, and one Undo restores the previous order.
 
 **Block clipboard.** In Visual and Hybrid, Ctrl+C and Ctrl+X copy the selected blocks as Markdown. Ctrl+V replaces them once at the first selection, preserving gaps and nested children. Cut and paste support Undo.

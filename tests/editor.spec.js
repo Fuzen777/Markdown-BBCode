@@ -5409,3 +5409,85 @@ test('highlights and emoji work while typing in Visual and Hybrid', async ({ pag
   await page.getByRole('button', { name: 'Source', exact: true }).click();
   expect(await source()).toBe('Start ==big== news 🎉\n\n🔥 ==hot==');
 });
+
+// ==> Rich Text Paste <==
+const RICH_PASTES = {
+  'Google Docs': [
+    `<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-77"><h1 dir="ltr"><span style="font-family:Arial,sans-serif;color:#000000;font-weight:400;">Guide</span></h1><p dir="ltr"><span style="font-family:Arial,sans-serif;color:#000000;font-weight:400;">Plain </span><span style="font-family:Arial,sans-serif;color:#000000;font-weight:700;">bold</span><span style="font-family:Arial,sans-serif;color:#ff0000;font-weight:400;"> red</span><span style="font-family:Georgia,serif;color:#000000;"> serif</span> <a href="https://www.google.com/url?q=https://example.com/a&amp;sa=D" style="text-decoration:none;"><span style="color:#1155cc;text-decoration:underline;">site</span></a></p><br><ul><li dir="ltr"><p role="presentation"><span style="color:#000000">One</span></p></li><ul><li dir="ltr"><p role="presentation"><span>Nested</span></p></li></ul><li><p><span>Two</span></p></li></ul></b>`,
+    '# Guide\n\nPlain **bold** <span style="color: #ff0000">red</span> <span style="font-family: Georgia">serif</span> [site](https://example.com/a)\n\n- One\n  - Nested\n- Two',
+  ],
+  Word: [
+    `<html xmlns:o="urn:schemas-microsoft-com:office:office"><head><style>p.MsoNormal{color:red}</style></head><body><!--StartFragment--><p class=MsoTitle><span style='mso-fareast-language:EN'>Notes</span></p><p class=MsoNormal><b>Steps</b><o:p></o:p></p><p class=MsoNormal><o:p>&nbsp;</o:p></p><p class=MsoListParagraphCxSpFirst style='text-indent:-.25in;mso-list:l0 level1 lfo1'><![if !supportLists]><span style='mso-list:Ignore'>1.<span style='font:7.0pt "Times New Roman"'>&nbsp;&nbsp;</span></span><![endif]>First<o:p></o:p></p><p class=MsoListParagraphCxSpMiddle style='mso-list:l0 level2 lfo1'><![if !supportLists]><span style='mso-list:Ignore'>o<span>&nbsp;</span></span><![endif]>Inner</p><p class=MsoListParagraphCxSpLast style='mso-list:l0 level1 lfo1'><![if !supportLists]><span style='mso-list:Ignore'>2.<span>&nbsp;</span></span><![endif]>Second</p><!--EndFragment--></body></html>`,
+    '# Notes\n\n**Steps**\n\n1. First\n   - Inner\n2. Second',
+  ],
+  Slack: [
+    `<meta charset='utf-8'><span class="c-mrkdwn__x">Hi <b data-stringify-type="bold">team</b> <img class="c-emoji" data-stringify-emoji=":tada:" alt=":tada:" src="https://a.slack-edge.com/x.png"></span><ul data-stringify-type="unordered-list" data-indent="0" class="p-rich_text_list"><li>One</li></ul><ul data-stringify-type="unordered-list" data-indent="1" class="p-rich_text_list"><li>Deep</li></ul><ul data-stringify-type="unordered-list" data-indent="0" class="p-rich_text_list"><li>Two</li></ul>`,
+    'Hi **team** :tada:\n\n- One\n  - Deep\n- Two',
+  ],
+  GitHub: [
+    `<div class="markdown-heading"><h2 class="heading-element">Install</h2><a class="anchor" href="#install"><svg class="octicon"></svg></a></div><ul class="contains-task-list"><li class="task-list-item"><input type="checkbox" checked disabled> Done</li><li class="task-list-item"><input type="checkbox" disabled> Todo</li></ul><div class="highlight highlight-source-json"><pre>{ <span class="pl-c1">"a"</span>: 1 }</pre></div><div class="markdown-alert markdown-alert-warning"><p class="markdown-alert-title"><svg></svg>Warning</p><p>Back up.</p></div>`,
+    '## Install\n\n- [x] Done\n- [ ] Todo\n\n```json\n{ "a": 1 }\n```\n\n> [!warning]\n> Back up.',
+  ],
+  'Google Sheets': [
+    `<google-sheets-html-origin><style>td{border:1px}</style><table><colgroup><col width="100"></colgroup><tbody><tr><td data-sheets-value="{}">Mod</td><td>Version</td></tr><tr><td style="color:#000000">SkyUI</td><td>5.2</td></tr></tbody></table></google-sheets-html-origin>`,
+    '| Mod | Version |\n| --- | --- |\n| SkyUI | 5.2 |',
+  ],
+  Notion: [
+    `<meta charset='utf-8'><!-- notionvc: 1 --><p>Intro</p><aside>Mind the gap</aside><ul><li>[ ] Open</li><li>[x] Closed</li></ul>`,
+    'Intro\n\n> [!note]\n> Mind the gap\n\n- [ ] Open\n- [x] Closed',
+  ],
+  Gmail: [
+    `<div class="gmail_default" style="font-family:verdana,sans-serif;color:#202124">Hello&nbsp;<b>you</b></div><div class="gmail_default"><br></div><div class="gmail_default">Bye</div>`,
+    'Hello **you**\n\nBye',
+  ],
+  'Apple Notes': [
+    `<html><head><meta name="Generator" content="Cocoa HTML Writer"><style>p.p1{}</style></head><body><p class="p1"><span class="s1"><b>List</b></span></p><p class="p2"><span class="s1"></span><br></p><ul class="ul1"><li class="li1"><span class="s2"></span><span class="s1">Milk<span class="Apple-converted-space">&nbsp;</span></span></li></ul></body></html>`,
+    '**List**\n\n- Milk',
+  ],
+};
+
+for (const mode of ['Visual', 'Hybrid']) test(`rich text from other apps pastes as clean Markdown in ${mode}`, async ({ page }) => {
+  const squeeze = text => text.trim().replace(/[ \t]+$/gm, '').replace(/^(\|.*)$/gm, row => row.replace(/ {2,}/g, ' ').replace(/-{3,}/g, '---'));
+  const paste = (locator, html) => locator.evaluate((element, payload) => {
+    const data = new DataTransfer();
+    data.setData('text/html', payload);
+    data.setData('text/plain', new DOMParser().parseFromString(payload, 'text/html').body.textContent);
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  }, html);
+  const results = {};
+  for (const [app, [html]] of Object.entries(RICH_PASTES)) {
+    await setSource(page, '');
+    await page.getByRole('button', { name: mode, exact: true }).click();
+    const target = mode === 'Visual' ? page.locator('.tiptap') : page.getByLabel('Active Block Markdown', { exact: true });
+    await target.click();
+    await paste(target, html);
+    await page.getByRole('button', { name: 'Source', exact: true }).click();
+    results[app] = squeeze(await page.getByLabel('Markdown Source', { exact: true }).inputValue());
+  }
+  expect(results).toEqual(Object.fromEntries(Object.entries(RICH_PASTES).map(([app, [, markdown]]) => [app, markdown])));
+});
+
+test('code from VS Code pastes as a code block, and pasted HTML never runs', async ({ page }) => {
+  await setSource(page, '');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await page.locator('.tiptap').click();
+  await page.locator('.tiptap').evaluate(element => {
+    const send = entries => {
+      const data = new DataTransfer();
+      for (const [type, value] of Object.entries(entries)) data.setData(type, value);
+      element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    };
+    send({ 'text/plain': '# note\nx = 1\n', 'text/html': '<div style="color: #ccc;font-family: Consolas, monospace;white-space: pre;"><div>x</div></div>', 'vscode-editor-data': '{"mode":"python"}' });
+  });
+  await expect(page.locator('.tiptap pre code')).toHaveText('# note\nx = 1');
+  await page.keyboard.press('Control+z');
+  await page.locator('.tiptap').evaluate(element => {
+    const data = new DataTransfer();
+    data.setData('text/html', '<div class="gmail_default"><b>Hi</b><img src="x" onerror="window.pwned = 1"><script>window.pwned = 1</script></div>');
+    data.setData('text/plain', 'Hi');
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await expect(page.locator('.tiptap strong')).toHaveText('Hi');
+  await expect(page.locator('.tiptap img[src]')).toHaveCount(0);
+  expect(await page.evaluate(() => window.pwned)).toBeUndefined();
+});

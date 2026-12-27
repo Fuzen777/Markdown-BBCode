@@ -1,6 +1,6 @@
 // ==> Section 1 - Markdown Extension Delimiters <==
 import { Mark, Node, Extension, InputRule, markInputRule, textblockTypeInputRule, getSchema, isNodeActive, mergeAttributes } from '@tiptap/core';
-import { NodeRange, Slice } from '@tiptap/pm/model';
+import { DOMParser as ProseMirrorDOMParser, NodeRange, Slice } from '@tiptap/pm/model';
 import { findWrapping, liftTarget } from '@tiptap/pm/transform';
 import { Plugin, PluginKey, EditorState, TextSelection } from '@tiptap/pm/state';
 import { liftListItem } from '@tiptap/pm/schema-list';
@@ -20,6 +20,7 @@ import { codeFenceFor, matchOpeningFence, isClosingFence } from './code-fence.js
 import { MarkdownManager } from '@tiptap/markdown';
 import { VisualListItems, indentAcrossListBoundary } from './visual-list-items.js';
 import { localLinkKind, wikiLinkKind } from './file-link-index.js';
+import { cleanPastedHtml, detectPasteSource, vscodeCodeLanguage } from './paste-cleanup.js';
 import { HIGHLIGHT_SPAN, HIGHLIGHT_WARNING } from './highlight-syntax.js';
 import { INTERNAL_LINK_WARNING, isInternalAnchorHref } from './heading-links.js';
 import { isCdnImageUrl } from './image-loader.js';
@@ -771,14 +772,40 @@ function isSelectionInCode(state) {
   return Boolean(codeMark.isInSet($from.marks()) || codeMark.isInSet($to.marks()));
 }
 
+// Several lines of code copied from VS Code become one code block in their language.
+function pasteCodeBlock(view, event) {
+  const language = vscodeCodeLanguage(event.clipboardData);
+  const text = (event.clipboardData?.getData('text/plain') || '').replace(/\r\n?/g, '\n').replace(/\n+$/, '');
+  if (!language || !text.includes('\n')) return false;
+  const { schema, tr } = view.state;
+  view.dispatch(tr.replaceSelectionWith(schema.nodes.codeBlock.create({ language }, schema.text(text))).setMeta(PASTED_CONTENT_META, true).scrollIntoView());
+  return true;
+}
+
+// The Markdown for rich text on the clipboard, for Hybrid's active block; null when its plain text is the better paste.
+export function richClipboardMarkdown(html, text) {
+  const plain = String(text || '').trim();
+  if (!hasRichHtmlMarkup(html) || /data-pm-slice=/i.test(html) || isHttpUrl(plain)) return null;
+  const app = detectPasteSource(html);
+  if (app === 'vscode' || (!app && parsePastedMarkdown(text))) return null;
+  try {
+    const { body } = new DOMParser().parseFromString(cleanPastedHtml(html), 'text/html');
+    return serializeMarkdown(ProseMirrorDOMParser.fromSchema(documentSchema).parse(body).toJSON()).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
 const MarkdownPaste = Extension.create({
   name: 'markdownPaste',
   addProseMirrorPlugins() {
     return [
       new Plugin({
         props: {
+          transformPastedHTML: html => cleanPastedHtml(html),
           handlePaste(view, event) {
             if (!view.editable || isSelectionInCode(view.state)) return false;
+            if (pasteCodeBlock(view, event)) return true;
             const text = event.clipboardData?.getData('text/plain') || '';
             const html = event.clipboardData?.getData('text/html') || '';
             const parsed = parsePastedMarkdown(text, html);
