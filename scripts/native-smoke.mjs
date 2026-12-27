@@ -78,6 +78,8 @@ try {
   await expect(page.getByRole('tab', { name: 'Second Document.md', exact: true })).toBeVisible();
   const openMilliseconds = Math.round(performance.now() - openStartedAt);
   const closeStartedAt = performance.now();
+  // The Close button only takes clicks while its tab is hovered.
+  await page.getByRole('tab', { name: 'Second Document.md', exact: true }).hover();
   await page.getByRole('button', { name: 'Close Second Document.md', exact: true }).click();
   await expect(page.getByRole('tab', { name: 'Second Document.md', exact: true })).toHaveCount(0);
   const closeMilliseconds = Math.round(performance.now() - closeStartedAt);
@@ -106,9 +108,11 @@ try {
   });
   expect(contextMenuGuard).toEqual({ chromePrevented: true, editorPrevented: false });
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
+  await page.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
   await page.getByLabel('Hex Color', { exact: true }).fill('123456');
   await page.getByRole('button', { name: 'Apply Color', exact: true }).click();
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
+  await page.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
   await page.locator('#color-dialog').getByRole('button', { name: 'RGB', exact: true }).click();
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await page.screenshot({ path: 'test-results/native-window.png' });
@@ -140,8 +144,9 @@ try {
   await expect(restartedPage.locator('html')).toHaveAttribute('data-ready', 'true');
   await expect(restartedPage.locator('#apply-color')).toHaveAttribute('data-color', '#123456');
   await restartedPage.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
+  await restartedPage.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
   await expect(restartedPage.locator('#color-dialog').getByRole('button', { name: 'RGB', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await expect(restartedPage.getByLabel('Red', { exact: true })).toHaveValue('18');
+  await expect(restartedPage.locator('#color-dialog .fui-cp-channels').getByLabel('Red', { exact: true })).toHaveValue('18');
   await restartedPage.getByRole('button', { name: 'Cancel', exact: true }).click();
   await restartedPage.evaluate(() => window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event: 'request-close', payload: null }));
   await restartedExit;
