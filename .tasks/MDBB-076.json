@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-076",
+  "aliases": [],
+  "title": "Show The Window On A Normal Start",
+  "description": "## Current\n\nAfter a normal start the app runs, but its window stays hidden until the app is opened a second time. Seen on the installed 0.3.15. The window is created hidden, and 0.3.3 replaced `window.show()` with `restore_window_after_update`, which returns `false` on a normal start and leaves showing the window to the app.\n\n## Expected\n\nA normal start shows the window. A silent update restart keeps the hidden, minimized or background state it asked for.\n",
+  "type": "bug",
+  "status": "review",
+  "priority": 10,
+  "labels": [],
+  "order": 1000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "f20462e4-3c91-4cb2-acab-b51e61edce11",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "## Implementation Summary (2026-12-27)\n\n- **Changes**: the app shows its window whenever `restore_window_after_update` reports a normal start. Version 0.3.16.\n- **Verification**: a release build with a test identity, run from its own folder, one launch per case: window visible on a fresh start and with a saved maximized window; still hidden with `--fuzen-updated=hidden`. 27 Rust tests and 334 unit tests pass; Clippy and ESLint are clean. `cargo fmt --check` reports differences elsewhere in `main.rs`, none on the changed lines; left alone. Browser tests and `test:native` not run for this change.\n- **Why Review**: waiting for Fuzen's go to push to `main` and install it, then a first-launch check on the installed app.",
+      "created_at": "2026-12-27T12:43:17Z",
+      "updated_at": "2026-12-27T12:43:17Z"
+    }
+  ],
+  "effort": "xs",
+  "template": "bug",
+  "review_since": "2026-12-27T12:43:17Z",
+  "changelog_entry": "**Window On Startup** - The window appears again the first time you open the app.",
+  "created_at": "2026-12-27T12:43:05Z",
+  "updated_at": "2026-12-27T12:43:17Z",
+  "closed_at": null
+}
