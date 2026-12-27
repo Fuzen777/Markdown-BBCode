@@ -2901,6 +2901,7 @@ async function initialize() {
     () => { renderFormatting(); queueEditingBlockUpdate(); queueDocumentStats(); },
     (command, value) => {
       if (command === 'viewInSource') return runAction(() => viewInSource(value));
+      if (command === 'footnote') return runAction(() => editor.insertFootnote());
       if (command === 'color') return runAction(() => applyColor(store.preferences.lastColor));
       if (command === 'setColor') return runAction(() => applyColor(value));
       if (command === 'chooseColor') return runAction(chooseAndApplyColor);

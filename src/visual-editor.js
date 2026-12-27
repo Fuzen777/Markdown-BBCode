@@ -1,4 +1,5 @@
 // ==> Section 1 - Visual And Source Editor Adapter <==
+import { insertVisualFootnote } from './footnotes.js';
 import { readDocumentSource, isMdbbcode, withBBCodeFormatProperty } from './document-format.js';
 import { HybridEditor } from './hybrid-editor.js';
 import { BlockControls } from './block-controls.js';
@@ -250,6 +251,7 @@ export class MarkdownEditor {
           scroller: this.hybridElement,
           onAddProperties: () => this.showProperties({ add: true }),
           onInlineCommand: (command, value) => this.onBubbleCommand(command, value),
+          onFootnote: (element, block) => this.followFootnote(element, block),
           onViewInSource: ({ from, to }) => this.onBubbleCommand('viewInSource', { from: this.documentOffset(from), to: this.documentOffset(to) }),
           onHideBubbleMenu: () => this.bubbleMenu?.hide(),
           getLigaturesMode: () => this.ligaturesMode,
@@ -309,6 +311,11 @@ export class MarkdownEditor {
               return Boolean(anchor);
             },
             handleDOMEvents: {
+              click: (view, event) => {
+                const footnote = event.target.closest?.('.footnote-reference, .footnote-label');
+                if (footnote) this.followFootnote(footnote);
+                return Boolean(footnote);
+              },
               keydown: (view, event) => Boolean(this.linkPicker.handleKeyDown(event) || isMismatchedCtrlLetter(event)),
               blur: () => {
                 const token = this.loadToken;
@@ -1095,6 +1102,38 @@ export class MarkdownEditor {
     }
     const { view, state } = this.editor;
     try { return view.coordsAtPos(state.selection.from); } catch { return null; }
+  }
+  insertFootnote() {
+    if (this.readonly) return;
+    if (this.mode === 'hybrid') this.hybridView.insertFootnote();
+    else if (this.mode === 'visual') {
+      if (!insertVisualFootnote(this.editor.view)) return;
+      this.editor.view.focus();
+      this.showLanding(this.editor.view.nodeDOM(this.editor.state.selection.$from.before(1)));
+    }
+  }
+  // From a footnote's reference to its definition, and back to the reference that was followed.
+  followFootnote(element, block = null) {
+    const id = element.dataset.footnote;
+    const toDefinition = element.matches('.footnote-reference');
+    if (this.mode === 'hybrid') { this.showLanding(this.hybridView.showFootnote(id, toDefinition, block)); return; }
+    const { view, state } = this.editor;
+    const references = [...view.dom.querySelectorAll('.footnote-reference')].filter(reference => reference.dataset.footnote === id);
+    const target = toDefinition
+      ? [...view.dom.querySelectorAll('.footnote-definition')].find(definition => definition.dataset.footnote === id)
+      : references[this.followedReference?.id === id ? this.followedReference.index : 0] || references[0];
+    if (!target) return;
+    if (toDefinition) this.followedReference = { id, index: references.indexOf(element) };
+    const position = toDefinition ? view.posAtDOM(target.querySelector('.footnote-body'), 0) : view.posAtDOM(target, 0) + 1;
+    view.dispatch(state.tr.setSelection(Selection.near(state.doc.resolve(Math.min(position, state.doc.content.size)))));
+    view.dom.focus({ preventScroll: true });
+    this.showLanding(toDefinition ? target : target.closest('.tiptap > *'));
+  }
+  showLanding(element) {
+    if (!(element instanceof HTMLElement)) return;
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    element.scrollIntoView({ block: 'nearest', behavior: still ? 'auto' : 'smooth' });
+    if (!still) element.animate([{ backgroundColor: 'var(--landing-flash)' }, { backgroundColor: 'transparent' }], { duration: 900, easing: 'ease-out', id: 'landing-flash' });
   }
   // Briefly tints the block the caret landed in (its line in Source). Animations leave the editors' DOM untouched.
   flashLanding() {

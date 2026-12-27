@@ -12,6 +12,7 @@ const bubbleItems = [
   { command: 'inlineCode', icon: 'code', ariaLabel: 'Inline Code', label: 'Inline Code' },
   { command: 'spoiler', icon: 'visibility_off', ariaLabel: 'Spoiler Selection', label: 'Spoiler' },
   { command: 'link', icon: 'link', ariaLabel: 'Link Selection', label: 'Link' },
+  { command: 'footnote', icon: 'footnote', ariaLabel: 'Add Footnote', label: 'Footnote' },
   { command: 'color', icon: 'format_color_text', ariaLabel: 'Apply Color To Selection', label: 'Apply Last Color' },
 ];
 

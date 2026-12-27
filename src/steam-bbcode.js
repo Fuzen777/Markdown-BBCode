@@ -3,12 +3,13 @@ import { calloutTitle } from './callout.js';
 import { HIGHLIGHT_WARNING } from './highlight-syntax.js';
 import { MERMAID_WARNING, isMermaidBlock } from './mermaid.js';
 import { MATH_WARNING as mathWarning } from './math.js';
+import { FOOTNOTE_WARNING as footnoteWarning, footnoteBlocks } from './footnotes.js';
 import { INTERNAL_LINK_WARNING, isInternalAnchorHref } from './heading-links.js';
 
 const YOUTUBE_HOSTS = new Set(['youtube.com', 'm.youtube.com', 'youtu.be']);
 
 const HEADING_DOWNGRADE_WARNING = 'Headings below level 3 were written as [h3].';
-const FOOTNOTE_WARNING = 'Footnotes have no Steam tag; the marker was kept as text.';
+const FOOTNOTE_WARNING = footnoteWarning('steam');
 const MATH_WARNING = mathWarning('steam');
 const CALLOUT_WARNING = 'Callouts are exported as titled quotes; collapsible callouts use spoilers.';
 const TASK_LIST_WARNING = 'Task checkboxes are exported as text, not interactive controls.';
@@ -365,6 +366,7 @@ function steamBlockNode(node, warnings, allowEmbed = true) {
       return `[code]${escapeSteamBbcode(text)}[/code]`;
     }
     case 'htmlComment': return '';
+    case 'footnoteDefinition': return joinSteamBlocks(footnoteBlocks(node), warnings, false);
     case 'htmlBlock':
       warnings.add(RAW_HTML_WARNING);
       return escapeSteamBbcode(node.attrs?.raw || '');

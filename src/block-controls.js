@@ -17,7 +17,7 @@ import { buildInlineCommands } from './inline-commands.js';
 
 export const preserveBlockSelectionMeta = 'preserveBlockSelection';
 // Blocks Turn Into leaves alone: a divider, and raw HTML or comments (edited as source instead).
-const isFixedBlock = node => node?.type.name === 'horizontalRule' || isRawBlockType(node?.type.name);
+const isFixedBlock = node => node?.type.name === 'horizontalRule' || node?.type.name === 'footnoteDefinition' || isRawBlockType(node?.type.name);
 const blockHistoryActionMeta = 'blockHistoryAction';
 // A block a style preset can apply to: a heading or paragraph with text, or a container holding one.
 const isStyleableNode = node => ['heading', 'paragraph'].includes(node.type.name) && node.textContent.trim().length > 0;
@@ -55,6 +55,7 @@ const blockTypes = [
   { key: 'emoji', label: 'Emoji', aliases: ['emoticon', 'smiley', 'symbol'], insertOnly: true },
   { key: 'table', label: 'Table', aliases: ['grid'], insertOnly: true },
   { key: 'mermaid', label: 'Mermaid Diagram', aliases: ['flowchart', 'chart', 'graph'], insertOnly: true },
+  { key: 'footnote', label: 'Footnote', aliases: ['note', 'reference', 'citation'], insertOnly: true },
   { key: 'mathBlock', label: 'Math', aliases: ['latex', 'katex', 'equation', 'formula'], insertOnly: true },
   { key: 'properties', label: 'Properties', aliases: ['yaml', 'frontmatter', 'metadata', 'meta', 'tags'], insertOnly: true },
 ];
@@ -1196,7 +1197,7 @@ export class BlockControls {
     const format = this.callbacks.getFormatFilter?.() ?? null;
     const types = blockTypes.filter(type => {
       const schemaKey = type.key.replace(/heading\d/, 'heading').replace('toggle', 'toggleBlock');
-      return (['properties', 'emoji', 'mermaid'].includes(type.key) || Boolean(this.editor.schema.nodes[schemaKey])) && isFormatFeatureVisible(format, type.key);
+      return (['properties', 'emoji', 'mermaid', 'footnote'].includes(type.key) || Boolean(this.editor.schema.nodes[schemaKey])) && isFormatFeatureVisible(format, type.key);
     });
     const typeButtons = [];
     const promoButtons = [];
@@ -1765,6 +1766,16 @@ export class BlockControls {
       const current = insert && !slash ? this.currentUnit() : null;
       this.closeMenu();
       (type === 'mathBlock' ? insertMathBlock : insertHtmlComment)(this.editor, { afterPosition: current ? current.position : null });
+      return;
+    }
+    if (type === 'footnote') {
+      if (slash && this.slashRange) this.editor.chain().focus().deleteRange(this.slashRange).run();
+      else if (insert) {
+        const { node, position } = this.currentUnit();
+        this.editor.view.dispatch(state.tr.setSelection(Selection.near(state.doc.resolve(position + node.nodeSize - 1), -1)));
+      }
+      this.closeMenu();
+      this.callbacks.onInlineCommand?.('footnote');
       return;
     }
     if (type === 'emoji') {

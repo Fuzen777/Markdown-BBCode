@@ -1233,12 +1233,66 @@ test('new equations open for typing, and Hybrid previews draw them', async ({ pa
   await expect(page.locator('#hybrid-editor .cm-content')).toContainText('E = mc^2');
 });
 
-test('zz-shot', async ({ page }) => {
-  await page.setViewportSize({ width: 1100, height: 700 });
-  await page.emulateMedia({ colorScheme: 'dark' });
-  await openDocument(page, '# The $x^2$ rule\n\nInline $\\frac{a}{b}$ and $\\sum_{i=1}^n i$ sit in a line, and **bold $z$ text**. Broken: $\\frac{a$ here.\n\n$$\n\\int_0^\\infty e^{-x^2}\\,dx = \\frac{\\sqrt{\\pi}}{2}\n$$\n\nAfter\n', 'visual');
-  await page.waitForTimeout(1500);
-  await page.locator('#visual-editor .math-block').click();
-  await page.waitForTimeout(400);
-  await page.screenshot({ path: `${process.env.SHOT}/math.png` });
+const footnoteMarkdown = `First[^1] and again[^1] and named[^note].\n\n${'Filler text.\n\n'.repeat(60)}[^1]: The *first* note\n[^note]: Another\n`;
+
+test('Visual footnotes: jump both ways, edit, and add from the Bubble Bar and slash menu', async ({ page }) => {
+  await openDocument(page, footnoteMarkdown, 'visual');
+  const reference = page.locator('#visual-editor .footnote-reference');
+  const definition = page.locator('#visual-editor .footnote-definition');
+  await expect(reference).toHaveCount(3);
+  await expect(definition).toHaveCount(2);
+  await expect(definition.first()).not.toBeInViewport();
+  await reference.nth(1).click();
+  await expect(definition.first()).toBeInViewport();
+  await page.keyboard.type('Edited. ');
+  await definition.first().locator('.footnote-label').click();
+  await expect(reference.nth(1)).toBeInViewport();
+  await page.keyboard.type('!');
+
+  await page.keyboard.press('Control+Home');
+  await page.keyboard.press('Control+Shift+ArrowRight');
+  await page.getByRole('button', { name: 'Add Footnote' }).click();
+  await expect(definition).toHaveCount(3);
+  await page.keyboard.type('New one');
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  const source = await page.locator('#markdown-source').inputValue();
+  expect(source).toContain('First[^1][^2] and again[^1]! and named[^note].');
+  expect(source).toMatch(/\[\^1\]: Edited\. The \*first\* note\n\[\^note\]: Another\n\[\^2\]: New one\n$/);
+});
+
+test('/footnote adds a footnote in Visual, and typing its marker makes a reference', async ({ page }) => {
+  await openDocument(page, 'Start\n', 'visual');
+  await page.locator('#visual-editor .tiptap p').click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' /footnote');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Note');
+  await page.locator('#visual-editor .tiptap > p').first().click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' again[^1] not[^9]');
+  await expect(page.locator('#visual-editor .footnote-reference')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.locator('#markdown-source')).toHaveValue('Start [^1] again[^1] not\\[^9\\]\n\n[^1]: Note\n');
+});
+
+test('Hybrid footnotes: jump both ways without opening a block, and add one', async ({ page }) => {
+  await openDocument(page, footnoteMarkdown);
+  const reference = page.locator('.hybrid-preview .footnote-reference');
+  const definition = page.locator('.hybrid-preview .footnote-definition');
+  await page.locator('.hybrid-block').nth(2).click();
+  await reference.first().click();
+  await expect(definition.first()).toBeInViewport();
+  await expect(definition.first()).toBeVisible();
+  await definition.first().locator('.footnote-label').click();
+  await expect(reference.first()).toBeInViewport();
+
+  await page.locator('.hybrid-preview').first().click({ position: { x: 5, y: 8 } });
+  await page.keyboard.press('Control+Home');
+  await page.keyboard.press('Control+Shift+ArrowRight');
+  await page.getByRole('button', { name: 'Add Footnote' }).click();
+  await page.keyboard.type('New one');
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  const source = await page.locator('#markdown-source').inputValue();
+  expect(source).toMatch(/^First\[\^2\]\[\^1\]/);
+  expect(source).toMatch(/\[\^note\]: Another\n\[\^2\]: New one\n$/);
 });

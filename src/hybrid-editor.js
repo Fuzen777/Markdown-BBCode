@@ -8,6 +8,7 @@ import { generateHTML } from '@tiptap/core';
 import { layOutPreviewTables } from './table-layout.js';
 import { NEW_DIAGRAM_SOURCE, showPreviewDiagrams } from './mermaid.js';
 import { showPreviewMath } from './math.js';
+import { findFootnote, insertMarkdownFootnote } from './footnotes.js';
 import { editorExtensions, parseMarkdown, segmentMarkdown, isHttpUrl, isImageUrl, richClipboardMarkdown } from './markdown.js';
 import { installBlockClipboard } from './block-clipboard.js';
 import { sourceToggleTarget } from './toggle-block.js';
@@ -231,6 +232,7 @@ const hybridBlockItems = [
   { key: 'emoji', label: 'Emoji', aliases: ['emoticon', 'smiley', 'symbol'] },
   { key: 'table', label: 'Table', aliases: ['grid'] },
   { key: 'mermaid', label: 'Mermaid Diagram', aliases: ['flowchart', 'chart', 'graph'] },
+  { key: 'footnote', label: 'Footnote', aliases: ['note', 'reference', 'citation'] },
   { key: 'math', label: 'Math', aliases: ['latex', 'katex', 'equation', 'formula'] },
   { key: 'properties', label: 'Properties', aliases: ['yaml', 'frontmatter', 'metadata', 'meta', 'tags'] },
 ];
@@ -1227,6 +1229,12 @@ export class HybridEditor {
 
     preview.onclick = event => {
       const liveIndex = Number(preview.parentElement?.dataset.block ?? index);
+      const footnote = event.target.closest('.footnote-reference, .footnote-label');
+      if (footnote) {
+        event.stopPropagation();
+        this.callbacks.onFootnote?.(footnote, liveIndex);
+        return;
+      }
       if (event.target.closest('summary')) return;
       if (event.target.matches('input[type="checkbox"]')) {
         event.preventDefault();
@@ -1899,6 +1907,11 @@ export class HybridEditor {
       code.dispatch({ changes: { from: context.from, to: context.to, insert: '' }, selection: { anchor: context.from } });
       code.focus();
       this.callbacks.onInsertImage?.();
+      return;
+    }
+    if (item.key === 'footnote') {
+      code.dispatch({ changes: { from: context.from, to: context.to, insert: '' }, selection: { anchor: context.from } });
+      this.callbacks.onInlineCommand?.('footnote');
       return;
     }
     if (item.key === 'emoji') {
@@ -2870,6 +2883,11 @@ export class HybridEditor {
       this.closeMenus();
       if (chosenKey === 'properties') { this.callbacks.onAddProperties?.(); return; }
       const block = this.blocks[index];
+      if (chosenKey === 'footnote') {
+        this.selectBody({ from: block.start + block.raw.trimEnd().length });
+        this.callbacks.onInlineCommand?.('footnote');
+        return;
+      }
       if (chosenKey === 'image' || chosenKey === 'emoji') {
         this.remember(true);
         const before = this.body.slice(0, block.end);
@@ -4245,6 +4263,27 @@ export class HybridEditor {
     const windows = block.raw.includes('\r\n');
     const rawOffset = position => position + (windows ? this.code.state.doc.lineAt(position).number - 1 : 0);
     return { from: block.start + rawOffset(from), to: block.start + rawOffset(to) };
+  }
+
+  // Adds a footnote after the selection and puts the caret in its definition.
+  insertFootnote() {
+    const selection = this.bodySelection();
+    if (this.readonly || !selection) return;
+    this.remember(true);
+    const { body, caret } = insertMarkdownFootnote(this.body, selection.to, this.newline);
+    this.body = body;
+    this.render(caret, true);
+    this.selectBody({ from: caret, to: caret });
+    this.onChange();
+  }
+
+  // Scrolls to a footnote's definition, or back to the reference that was followed. The blocks stay as they are.
+  showFootnote(id, definition, fromBlock = null) {
+    const offsets = findFootnote(this.body, id, definition);
+    const blocks = offsets.map(offset => this.blocks.findIndex(block => offset >= block.start && offset < block.end));
+    const index = !definition && blocks.includes(this.footnoteOrigin) ? this.footnoteOrigin : blocks[0];
+    if (definition) this.footnoteOrigin = fromBlock;
+    return index >= 0 ? this.host.querySelector(`.hybrid-block[data-block="${index}"]`) : null;
   }
 
   selectBody({ from, to }) {

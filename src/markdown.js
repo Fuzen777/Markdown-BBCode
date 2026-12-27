@@ -28,7 +28,8 @@ import { INTERNAL_LINK_WARNING, isInternalAnchorHref } from './heading-links.js'
 import { isCdnImageUrl } from './image-loader.js';
 import { Marked } from 'marked';
 import { HtmlComment, HtmlBlock, isRawBlockType } from './html-block.js';
-import { MATH_WARNING, MathBlock, MathInline, containsMath, escapeMathInText, isMathNode, withoutMath } from './math.js';
+import { MATH_WARNING, MathBlock, MathInline, containsMath, escapeMathInText, isMathNode, isRawInline, withoutMath } from './math.js';
+import { FOOTNOTE_WARNING, FootnoteDefinition, FootnoteReference, containsFootnote, footnoteBlocks, rememberFootnotes } from './footnotes.js';
 import { isStandaloneHtmlComment } from './html-sanitize.js';
 import { normalizeFontName, normalizeFontStack, FONT_SPAN_OPENING, fontSpanOpening } from './fonts.js';
 import { parseCssColor } from './colors.js';
@@ -728,7 +729,8 @@ function extractPlainTextFromJson(node) {
   if (node.type === 'text') return node.text || '';
   if (node.type === 'hardBreak') return '\n';
   if (node.type === 'image') return node.attrs?.alt || '';
-  if (isMathNode(node)) return node.attrs?.raw || '';
+  if (isMathNode(node) || isRawInline(node)) return node.attrs?.raw || '';
+  if (node.type === 'footnoteDefinition') return footnoteBlocks(node).map(extractPlainTextFromJson).join('\n');
   if (node.type === 'horizontalRule') return '---';
   if (node.type === 'tableRow') {
     return (node.content || []).map(cell => extractPlainTextFromJson(cell).replace(/\n+/g, ' ')).filter(Boolean).join('\t');
@@ -931,7 +933,7 @@ function markTightHeadings(tokens) {
       ? trailingSeparatorNewlines(token) + leadingSeparatorNewlines(next)
       : 0;
     const isTightNext = Boolean(next && next.type !== 'space' && gapNewlines < 2);
-    if ((token.type === 'html' && token.block) || token.type === 'mathBlock') {
+    if ((token.type === 'html' && token.block) || token.type === 'mathBlock' || token.type === 'footnoteDefinition') {
       const previous = tokens[index - 1];
       const gapBefore = previous && previous.type !== 'space'
         ? trailingSeparatorNewlines(previous) + leadingSeparatorNewlines(token)
@@ -1377,7 +1379,7 @@ const BoundedTaskList = TaskList.extend({
 
 export const editorExtensions = [
   EditorStarterKit.configure({ trailingNode: false, link: { openOnClick: false, autolink: false } }),
-  Image.configure({ inline: true, allowBase64: false, HTMLAttributes: { referrerpolicy: 'no-referrer' } }), RawInlineHtml, HtmlComment, HtmlBlock, MathInline, MathBlock, WikiLink, Highlight, InlineSpoiler, SpoilerBlock, CenterBlock, RightBlock, TextColor, FontFamily, Callout, ToggleSummary, ToggleBlock,
+  Image.configure({ inline: true, allowBase64: false, HTMLAttributes: { referrerpolicy: 'no-referrer' } }), RawInlineHtml, HtmlComment, HtmlBlock, MathInline, MathBlock, FootnoteReference, FootnoteDefinition, WikiLink, Highlight, InlineSpoiler, SpoilerBlock, CenterBlock, RightBlock, TextColor, FontFamily, Callout, ToggleSummary, ToggleBlock,
   BoundedTaskList, TaskItem.configure({ nested: true }), EditorTable, TableRow, TableCell, TableHeader, SearchHighlight, Ligatures, CodeHighlight, BlockHighlight, ActivePlaceholder, SmartUrlPaste, MarkdownPaste, EditingCraft, ListIndentShortcuts, VisualListItems, UniversalBlockInputRules,
 ];
 // The upstream serializer does not know that literal pipes delimit our custom spoiler marks.
@@ -1396,11 +1398,13 @@ function htmlBlockToken(token) {
   };
 }
 
+const keepsSpacing = type => isRawBlockType(type) || type === 'footnoteDefinition';
+
 // Two blocks written with a single newline between them instead of a blank line.
 function isTightBoundary(previous, next) {
   return endsWithTightHeading(previous)
-    || (isRawBlockType(previous?.type) && Boolean(previous.attrs?.tightAfter))
-    || (isRawBlockType(next?.type) && Boolean(next.attrs?.tightBefore));
+    || (keepsSpacing(previous?.type) && Boolean(previous.attrs?.tightAfter))
+    || (keepsSpacing(next?.type) && Boolean(next.attrs?.tightBefore));
 }
 
 class EditorMarkdownManager extends MarkdownManager {
@@ -1426,14 +1430,14 @@ class EditorMarkdownManager extends MarkdownManager {
     markTightHeadings(tokens);
     return super.parseTokens(tokens.map(htmlBlockToken), parseImplicitEmptyParagraphs);
   }
-  encodeTextForMarkdown(text, node, parentNode) { return node.isMath ? text : super.encodeTextForMarkdown(text, node, parentNode); }
+  encodeTextForMarkdown(text, node, parentNode) { return node.isRaw ? text : super.encodeTextForMarkdown(text, node, parentNode); }
   parseInlineTokens(tokens) {
     return super.parseInlineTokens(tokens.map(token => (token.type === 'html' && !token.block ? { type: 'rawInlineHtml', raw: token.raw } : token)));
   }
   applyMarkToContent(markType, content, attrs) {
     const mapped = super.applyMarkToContent(markType, content, attrs);
     return mapped.map(node => {
-      if (node.type !== 'image' && node.type !== 'mathInline') return node;
+      if (node.type !== 'image' && !isRawInline(node)) return node;
       const existingMarks = node.marks || [];
       const newMark = attrs ? { type: markType, attrs } : { type: markType };
       return { ...node, marks: [...existingMarks, newMark] };
@@ -1443,7 +1447,7 @@ class EditorMarkdownManager extends MarkdownManager {
     if (
       Array.isArray(nodeOrNodes)
       && separator === '\n\n'
-      && nodeOrNodes.some(node => endsWithTightHeading(node) || isRawBlockType(node?.type))
+      && nodeOrNodes.some(node => endsWithTightHeading(node) || keepsSpacing(node?.type))
     ) {
       let result = '';
       for (let i = 0; i < nodeOrNodes.length; i++) {
@@ -1455,9 +1459,9 @@ class EditorMarkdownManager extends MarkdownManager {
       }
       return result;
     }
-    // An equation inside formatting is written like text, or the formatting would close and reopen around it.
-    if (Array.isArray(nodeOrNodes) && nodeOrNodes.some(node => node?.type === 'mathInline')) {
-      nodeOrNodes = nodeOrNodes.map(node => (node.type === 'mathInline' ? { type: 'text', text: node.attrs.raw, marks: node.marks, isMath: true } : node));
+    // An equation or a footnote reference inside formatting is written like text, or the formatting would close and reopen around it.
+    if (Array.isArray(nodeOrNodes) && nodeOrNodes.some(isRawInline)) {
+      nodeOrNodes = nodeOrNodes.map(node => (isRawInline(node) ? { type: 'text', text: node.attrs.raw, marks: node.marks, isRaw: true } : node));
     }
     return super.renderNodes(nodeOrNodes, parentNode, separator, index, level);
   }
@@ -1501,6 +1505,7 @@ function lineOfOffset(text, offset) {
 
 export function parseMarkdown(source) {
   const normalized = source.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+  rememberFootnotes(normalized);
   const documentModel = markdownManager.parseValidated(normalized, topLevelTokens => {
     let tokenOffset = 0;
     for (const token of topLevelTokens) {
@@ -1512,7 +1517,7 @@ export function parseMarkdown(source) {
   if (!documentModel.content?.length) documentModel.content = [{ type: 'paragraph' }];
   const normalizeBlocks = node => {
     node.content?.forEach(normalizeBlocks);
-    if (!['doc', 'blockquote', 'listItem', 'centerBlock', 'rightBlock', 'spoilerBlock', 'callout', 'toggleBlock', 'taskItem', 'tableCell', 'tableHeader'].includes(node.type)) return;
+    if (!['doc', 'blockquote', 'listItem', 'centerBlock', 'rightBlock', 'spoilerBlock', 'callout', 'toggleBlock', 'taskItem', 'tableCell', 'tableHeader', 'footnoteDefinition'].includes(node.type)) return;
     if (node.type === 'toggleBlock') {
       const first = node.content?.[0]?.type === 'toggleSummary' ? node.content[0] : { type: 'toggleSummary' };
       const rest = node.content?.[0]?.type === 'toggleSummary' ? (node.content || []).slice(1) : (node.content || []);
@@ -1766,6 +1771,7 @@ export function bbcodeNode(node, allowEmbed = true) {
     case 'horizontalRule': return '[line]';
     case 'htmlComment': return '';
     case 'htmlBlock': return node.attrs?.raw || '';
+    case 'footnoteDefinition': return joinNexusBlocks(footnoteBlocks(node), false);
     case 'image': {
       const imgTag = `[img]${safeUrl(node.attrs.src)}[/img]`;
       const linkMark = (node.marks || []).find(mark => mark.type === 'link' && !isInternalAnchorHref(mark.attrs?.href));
@@ -1824,6 +1830,7 @@ export function markdownToBBCode(source, target = 'nexus') {
 
 // ==> Section 4 - Source Blocks And Export Warnings <==
 export function segmentMarkdown(source) {
+  rememberFootnotes(source);
   const hasCr = source.includes('\r');
   let normalized = source;
   let crlfPositions = null;
@@ -2020,6 +2027,7 @@ function convertMarkdownToBBCode(source, target) {
     node.content?.forEach(inspect);
   };
   inspect(documentModel);
+  if (containsFootnote(parsed)) warnings.add(FOOTNOTE_WARNING(target));
   if (containsMath(parsed)) warnings.add(MATH_WARNING(target));
   const chunks = content.map(node => bbcodeNode(withoutNestedHtmlComments(node)));
   const headingRuns = headingBlankRuns(content);

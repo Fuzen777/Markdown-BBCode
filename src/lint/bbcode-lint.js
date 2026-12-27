@@ -7,7 +7,7 @@ import { markdownToBBCodeWithWarnings, segmentMarkdown } from '../markdown.js';
 
 const WARNING_CODES = [
   [/^Headings below level 3/, 'H4'],
-  [/^Footnotes have no Steam tag/, 'FOOTNOTE'],
+  [/^Footnotes have no (?:Steam|Nexus) tag/, 'FOOTNOTE'],
   [/^Math has no (?:Steam|Nexus) tag/, 'MATH'],
   [/^Callouts are exported as titled quotes/, 'CALLOUT'],
   [/^Task checkboxes are exported as text/, 'TASK'],

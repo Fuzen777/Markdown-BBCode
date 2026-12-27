@@ -28,9 +28,12 @@ export function escapeMathInText(text) {
 
 export const isMathNode = node => /^math(?:Inline|Block)$/.test(node?.type?.name || node?.type || '');
 
-// The document with its math as plain text, for exports.
+// Inline atoms that are written as their `raw` Markdown.
+export const isRawInline = node => ['mathInline', 'footnoteReference'].includes(node?.type?.name || node?.type);
+
+// The document with its math and footnote references as plain text, for exports.
 export function withoutMath(node) {
-  if (node?.type === 'mathInline') return { type: 'text', text: node.attrs.raw, ...(node.marks ? { marks: node.marks } : {}) };
+  if (isRawInline(node)) return { type: 'text', text: node.attrs.raw, ...(node.marks ? { marks: node.marks } : {}) };
   if (node?.type === 'mathBlock') return { type: 'paragraph', content: [{ type: 'text', text: node.attrs.raw }] };
   return Array.isArray(node?.content) ? { ...node, content: node.content.map(withoutMath) } : node;
 }
@@ -117,6 +120,8 @@ export const MathInline = Node.create({
         return match && matchInlineMath(match[0]) ? { index: match.index, text: match[0] } : null;
       },
       handler: ({ state, range, match }) => {
+        // An atom before the caret counts as its whole Markdown, which puts the range off: its own dollar sign isn't an opening one.
+        if (state.doc.textBetween(range.from, range.to) !== match[0].slice(0, range.to - range.from)) return null;
         const $from = state.doc.resolve(range.from);
         const { code } = state.schema.marks;
         if ($from.parent.type.spec.code || $from.marks().some(mark => mark.type === code)) return null;

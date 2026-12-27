@@ -6,6 +6,7 @@
 
 ### Features
 
+- **MDBB-066** - **Footnotes** - Markers and notes show and edit in Visual and Hybrid, with one click to jump to a note and back
 - **MDBB-065** - **Math** - LaTeX between dollar signs shows as equations in Visual and Hybrid, with click-to-edit and live updates
 - **MDBB-064** - **Mermaid Diagrams** - Mermaid code blocks show as diagrams in Visual and Hybrid, with click-to-edit code and a zoomable large view
 - **MDBB-067** - **Highlights And Emoji** - Highlight text with `==text==`, Ctrl+Shift+H or the toolbar, and insert emoji by typing `:` and a word or using `/emoji`.

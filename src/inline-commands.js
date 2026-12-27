@@ -23,6 +23,9 @@ export function buildInlineCommands({ format = null, savedColors = [] } = {}) {
       : []),
     { label: 'Spoiler', command: 'spoiler', icon: 'spoiler', aliases: ['hidden', 'mask'] },
     { label: 'Link', command: 'link', icon: 'link', aliases: ['url', 'href'] },
+    ...(isFormatFeatureVisible(format, 'footnote')
+      ? [{ label: 'Footnote', command: 'footnote', icon: 'footnote', aliases: ['note', 'reference', 'citation'] }]
+      : []),
     { label: 'Clear Formatting', command: 'clear', icon: 'clear', aliases: ['remove', 'reset', 'plain', 'unformat'] },
   ];
 
