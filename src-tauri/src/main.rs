@@ -3,26 +3,26 @@
 
 // ==> Section 1 - Storage Types <==
 use base64::Engine as _;
-use minisign_verify::{PublicKey, Signature};
-use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashSet, VecDeque},
     ffi::c_void,
     fs,
-    io::{Cursor, Write},
+    io::Write,
     path::{Component, Path, PathBuf},
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 use tauri::{Emitter, Manager};
-use tauri_plugin_updater::UpdaterExt;
 use tauri_plugin_window_state::{AppHandleExt, StateFlags, WindowExt};
 
-const UPDATER_PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDFCMzBDOTA5QTExRTYwNDYKUldSR1lCNmhDY2t3R3l1VktrZ0duVE9tSFBkVW9kV0lpM0VCVkhrS2x4WWNxUHBwM2N1OGJhTVgK";
-const PORTABLE_MANIFEST_URL: &str =
-    "https://github.com/Fuzen777/Markdown-BBCode/releases/latest/download/portable-latest.json";
+const APP_IDENTIFIER: &str = "com.fuzen777.markdown-bbcode";
+const COMPANION_PATHS: &[&str] = &["README.md", "licenses"];
+const LEGACY_DATA_FOLDERS: &[&str] = &["portable-data"];
 
 struct PendingState {
     pendingPaths: Mutex<Vec<String>>,
@@ -30,9 +30,14 @@ struct PendingState {
 
 struct AppState {
     dataDirectory: PathBuf,
+    otherDataDirectory: PathBuf,
+    dataLocation: fuzen_launch::DataLocationKind,
+    installStatus: fuzen_launch::InstallStatus,
+    canUseLocalData: bool,
     writeLock: Mutex<()>,
     isPortable: bool,
     executablePath: PathBuf,
+    updaterBusy: Arc<AtomicBool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -121,25 +126,13 @@ struct RuntimeInfo {
     version: String,
     isPortable: bool,
     executablePath: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct UpdateInfo {
-    available: bool,
-    currentVersion: String,
-    latestVersion: String,
-    notes: String,
-    isPortable: bool,
-}
-
-#[derive(Debug, Deserialize)]
-struct PortableManifest {
-    version: String,
-    #[serde(default)]
-    notes: String,
-    url: String,
-    sha256: String,
-    signature: String,
+    installStatus: String,
+    dataLocation: String,
+    dataFolder: String,
+    otherDataFolder: String,
+    canUseLocalData: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    readOnlyReason: Option<String>,
 }
 
 // ==> Section 2 - Atomic File Operations <==
@@ -560,7 +553,7 @@ fn ignoredDirName(name: &str) -> bool {
     }
     matches!(
         name.to_ascii_lowercase().as_str(),
-        "node_modules" | "target" | "__pycache__" | "portable-data"
+        "node_modules" | "target" | "__pycache__" | "portable-data" | "data"
     )
 }
 
@@ -1494,102 +1487,53 @@ fn reveal_in_explorer(path: String) -> Result<(), StorageError> {
     Ok(())
 }
 
-// ==> Section 2C - Runtime Mode And Signed Auto-Updater <==
-fn detectPortableMode(executableDir: &Path) -> bool {
-    cfg!(debug_assertions)
-        || executableDir.join("Portable.txt").is_file()
-        || executableDir.join("portable-data").is_dir()
-}
-
-fn isNewerVersion(current: &str, candidate: &str) -> Result<bool, StorageError> {
-    let cur = Version::parse(current.trim().trim_start_matches('v')).map_err(StorageError::io)?;
-    let cand =
-        Version::parse(candidate.trim().trim_start_matches('v')).map_err(StorageError::io)?;
-    Ok(cand > cur)
-}
-
-fn decodeMaybeBase64(value: &str) -> Result<String, StorageError> {
-    let trimmed = value.trim();
-    if trimmed.starts_with("untrusted comment:") {
-        return Ok(trimmed.to_owned());
+// ==> Section 2C - Runtime Mode, Data Location, And Shared Updater <==
+fn installStatusKey(status: fuzen_launch::InstallStatus) -> &'static str {
+    match status {
+        fuzen_launch::InstallStatus::Installed => "installed",
+        fuzen_launch::InstallStatus::Portable => "portable",
+        fuzen_launch::InstallStatus::OrphanedInstall => "orphanedInstall",
+        fuzen_launch::InstallStatus::Other => "other",
     }
-    let decoded = base64::engine::general_purpose::STANDARD
-        .decode(trimmed)
-        .map_err(|error| StorageError::io(format!("Invalid signature encoding: {error}")))?;
-    String::from_utf8(decoded)
-        .map_err(|error| StorageError::io(format!("Invalid UTF-8 signature: {error}")))
 }
 
-fn verifyPortablePayload(
-    bytes: &[u8],
-    expectedSha256: &str,
-    signatureRawOrB64: &str,
-    pubkeyRawOrB64: &str,
-) -> Result<(), StorageError> {
-    let actualHash = revision(bytes);
-    if !actualHash.eq_ignore_ascii_case(expectedSha256.trim()) {
-        return Err(StorageError::io(
-            "Portable update checksum verification failed.",
-        ));
+fn dataLocationKey(location: fuzen_launch::DataLocationKind) -> &'static str {
+    match location {
+        fuzen_launch::DataLocationKind::Local => "local",
+        fuzen_launch::DataLocationKind::AppData => "appdata",
     }
-    let pubkeyText = decodeMaybeBase64(pubkeyRawOrB64)?;
-    let publicKey = PublicKey::decode(&pubkeyText)
-        .map_err(|error| StorageError::io(format!("Invalid updater public key: {error}")))?;
-    let sigText = decodeMaybeBase64(signatureRawOrB64)?;
-    let signature = Signature::decode(&sigText)
-        .map_err(|error| StorageError::io(format!("Invalid updater signature: {error}")))?;
-    publicKey.verify(bytes, &signature, true).map_err(|error| {
-        StorageError::io(format!("Updater signature verification failed: {error}"))
-    })
 }
 
-fn extractZipSafely(zipBytes: &[u8], extractDir: &Path) -> Result<(), StorageError> {
-    fs::create_dir_all(extractDir).map_err(StorageError::io)?;
-    let mut archive = zip::ZipArchive::new(Cursor::new(zipBytes)).map_err(StorageError::io)?;
-    for index in 0..archive.len() {
-        let mut entry = archive.by_index(index).map_err(StorageError::io)?;
-        let Some(relPath) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
-            return Err(StorageError::io(
-                "Refusing unsafe path inside update archive.",
-            ));
-        };
-        let isPortableData = relPath.components().next().is_some_and(|first| {
-            matches!(first, Component::Normal(name) if name.to_string_lossy().eq_ignore_ascii_case("portable-data"))
-        });
-        if isPortableData {
-            continue;
-        }
-        let targetPath = extractDir.join(&relPath);
-        if entry.is_dir() {
-            fs::create_dir_all(&targetPath).map_err(StorageError::io)?;
-        } else {
-            if let Some(parent) = targetPath.parent() {
-                fs::create_dir_all(parent).map_err(StorageError::io)?;
-            }
-            let mut outFile = fs::File::create(&targetPath).map_err(StorageError::io)?;
-            std::io::copy(&mut entry, &mut outFile).map_err(StorageError::io)?;
-            outFile.sync_all().map_err(StorageError::io)?;
-        }
+fn moveDataOptions() -> fuzen_launch::DataMoveOptions {
+    fuzen_launch::DataMoveOptions {
+        webview_folders: vec!["webview".into(), "EBWebView".into()],
+        excluded_top_level_dirs: vec!["webview".into(), "EBWebView".into()],
+        ..fuzen_launch::DataMoveOptions::default()
     }
-    Ok(())
 }
 
-async fn fetchPortableManifest() -> Result<PortableManifest, StorageError> {
-    let client = reqwest::Client::builder()
-        .user_agent("Markdown-BBCode-Updater")
-        .build()
-        .map_err(StorageError::io)?;
-    let response = client
-        .get(PORTABLE_MANIFEST_URL)
-        .send()
-        .await
-        .map_err(StorageError::io)?
-        .error_for_status()
-        .map_err(StorageError::io)?;
-    response
-        .json::<PortableManifest>()
-        .await
-        .map_err(StorageError::io)
+fn realRoamingAppDataDir(executableDir: &Path) -> PathBuf {
+    fuzen_launch::roaming_app_data_dir()
+        .map(|dir| dir.join(APP_IDENTIFIER))
+        .unwrap_or_else(|_| executableDir.join(fuzen_launch::DATA_FOLDER_NAME))
+}
+
+fn readInitialUpdateMode(dataDirectory: &Path) -> tauri_plugin_fuzen_updater::UpdateMode {
+    let parsed = fs::read(dataDirectory.join("session.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+    match parsed
+        .as_ref()
+        .and_then(|value| value.get("preferences"))
+        .and_then(|prefs| prefs.get("updateMode"))
+        .and_then(|mode| mode.as_str())
+    {
+        Some("manual") => tauri_plugin_fuzen_updater::UpdateMode::Manual,
+        Some("notify") => tauri_plugin_fuzen_updater::UpdateMode::Notify,
+        Some("download") => tauri_plugin_fuzen_updater::UpdateMode::Download,
+        Some("auto") => tauri_plugin_fuzen_updater::UpdateMode::Auto,
+        _ => tauri_plugin_fuzen_updater::UpdateMode::Notify,
+    }
 }
 
 // The theme preference lives in its own tiny file so Rust can read it before building the window
@@ -1680,177 +1624,130 @@ fn save_style_presets(
 
 #[tauri::command]
 fn app_runtime_info(state: tauri::State<AppState>) -> RuntimeInfo {
+    let (installStatus, isPortable, canUseLocalData, readOnlyReason) = if cfg!(debug_assertions) {
+        (state.installStatus, state.isPortable, state.canUseLocalData, None)
+    } else if let Some(appRoot) = state.executablePath.parent() {
+        let resolved =
+            fuzen_launch::resolve_data_location(appRoot, &state.otherDataDirectory, &[]);
+        let writable = resolved.can_use_local_data;
+        let reason = (!writable)
+            .then(|| fuzen_launch::probe_writable(appRoot).err())
+            .flatten();
+        (
+            resolved.install_status,
+            resolved.install_status == fuzen_launch::InstallStatus::Portable,
+            writable,
+            reason,
+        )
+    } else {
+        (state.installStatus, state.isPortable, state.canUseLocalData, None)
+    };
     RuntimeInfo {
         version: env!("CARGO_PKG_VERSION").to_owned(),
-        isPortable: state.isPortable,
+        isPortable,
         executablePath: normalizeDisplayPath(&state.executablePath),
+        installStatus: installStatusKey(installStatus).to_owned(),
+        dataLocation: dataLocationKey(state.dataLocation).to_owned(),
+        dataFolder: normalizeDisplayPath(&state.dataDirectory),
+        otherDataFolder: normalizeDisplayPath(&state.otherDataDirectory),
+        canUseLocalData,
+        readOnlyReason,
     }
 }
 
 #[tauri::command]
-async fn check_for_update(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, AppState>,
-) -> Result<UpdateInfo, StorageError> {
-    let current = env!("CARGO_PKG_VERSION").to_owned();
-    if state.isPortable {
-        let manifest = fetchPortableManifest().await?;
-        let available = isNewerVersion(&current, &manifest.version)?;
-        return Ok(UpdateInfo {
-            available,
-            currentVersion: current,
-            latestVersion: manifest.version.trim_start_matches('v').to_owned(),
-            notes: manifest.notes,
-            isPortable: true,
-        });
-    }
-    let updater = app.updater().map_err(StorageError::io)?;
-    match updater.check().await.map_err(StorageError::io)? {
-        Some(update) => Ok(UpdateInfo {
-            available: true,
-            currentVersion: current,
-            latestVersion: update.version,
-            notes: update.body.unwrap_or_default(),
-            isPortable: false,
-        }),
-        None => Ok(UpdateInfo {
-            available: false,
-            currentVersion: current.clone(),
-            latestVersion: current,
-            notes: String::new(),
-            isPortable: false,
-        }),
-    }
+fn set_updater_busy(state: tauri::State<AppState>, busy: bool) {
+    state.updaterBusy.store(busy, Ordering::Relaxed);
 }
 
 #[tauri::command]
-async fn install_update(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, AppState>,
-) -> Result<(), StorageError> {
-    if !state.isPortable {
-        let updater = app.updater().map_err(StorageError::io)?;
-        let Some(update) = updater.check().await.map_err(StorageError::io)? else {
-            return Err(StorageError::io("Already up to date."));
-        };
-        update
-            .download_and_install(|_, _| {}, || {})
-            .await
-            .map_err(StorageError::io)?;
-        let _ = app.save_window_state(windowStateFlags());
-        app.restart();
-    }
-
-    let manifest = fetchPortableManifest().await?;
-    if !isNewerVersion(env!("CARGO_PKG_VERSION"), &manifest.version)? {
-        return Err(StorageError::io("Already up to date."));
-    }
-    let validatedUrl = validateExternalUrl(&manifest.url)?.to_owned();
-    if !validatedUrl
-        .to_ascii_lowercase()
-        .starts_with("https://github.com/fuzen777/markdown-bbcode/releases/")
-    {
-        return Err(StorageError::io(
-            "Portable update URL must point to official GitHub Releases.",
-        ));
-    }
-    let client = reqwest::Client::builder()
-        .user_agent("Markdown-BBCode-Updater")
-        .build()
-        .map_err(StorageError::io)?;
-    let payload = client
-        .get(&validatedUrl)
-        .send()
-        .await
-        .map_err(StorageError::io)?
-        .error_for_status()
-        .map_err(StorageError::io)?
-        .bytes()
-        .await
-        .map_err(StorageError::io)?;
-    verifyPortablePayload(
-        &payload,
-        &manifest.sha256,
-        &manifest.signature,
-        UPDATER_PUBKEY,
-    )?;
-
-    let installDir = state
-        .executablePath
-        .parent()
-        .ok_or_else(|| StorageError::io("Cannot locate install folder."))?
-        .to_path_buf();
-    let workDir =
-        std::env::temp_dir().join(format!("markdown-bbcode-update-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&workDir);
-    let stagingDir = workDir.join("staging");
-    extractZipSafely(&payload, &stagingDir)?;
-
+fn open_data_folder(state: tauri::State<AppState>) -> Result<(), StorageError> {
+    fs::create_dir_all(&state.dataDirectory).map_err(StorageError::io)?;
     #[cfg(target_os = "windows")]
     {
-        let scriptPath = workDir.join("apply-update.ps1");
-        let psSingle = |p: &Path| normalizeDisplayPath(p).replace('\'', "''");
-        let scriptContent = format!(
-            "$pidToWait = {pid}\r\n\
-            while (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 200 }}\r\n\
-            Start-Sleep -Milliseconds 300\r\n\
-            $src = '{src}'\r\n\
-            $dst = '{dst}'\r\n\
-            Get-ChildItem -LiteralPath $src -Force | ForEach-Object {{\r\n\
-              if ($_.Name -ieq 'portable-data') {{ return }}\r\n\
-              Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $dst $_.Name) -Recurse -Force\r\n\
-            }}\r\n\
-            $exe = Join-Path $dst 'Markdown BBCode.exe'\r\n\
-            if (Test-Path -LiteralPath $exe) {{ Start-Process -FilePath $exe }}\r\n\
-            Remove-Item -LiteralPath '{work}' -Recurse -Force -ErrorAction SilentlyContinue\r\n",
-            pid = std::process::id(),
-            src = psSingle(&stagingDir),
-            dst = psSingle(&installDir),
-            work = psSingle(&workDir),
-        );
-        fs::write(&scriptPath, scriptContent).map_err(StorageError::io)?;
-        std::process::Command::new("powershell.exe")
-            .args([
-                "-NoProfile",
-                "-WindowStyle",
-                "Hidden",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-            ])
-            .arg(&scriptPath)
+        std::process::Command::new("explorer.exe")
+            .arg(&state.dataDirectory)
             .spawn()
             .map_err(StorageError::io)?;
-        let _ = app.save_window_state(windowStateFlags());
-        app.exit(0);
     }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (&installDir, &app);
+    Ok(())
+}
+
+#[tauri::command]
+fn move_data_location(
+    app: tauri::AppHandle,
+    state: tauri::State<AppState>,
+    toLocal: bool,
+) -> Result<(), StorageError> {
+    if cfg!(debug_assertions) {
+        return Err(StorageError::io(
+            "Moving data location is disabled in development builds.",
+        ));
     }
+    if state.updaterBusy.load(Ordering::Relaxed) {
+        return Err(StorageError::io(
+            "Resolve open conflicts or save errors before moving your data folder.",
+        ));
+    }
+    let currentlyLocal = state.dataLocation == fuzen_launch::DataLocationKind::Local;
+    if toLocal == currentlyLocal {
+        return Ok(());
+    }
+    if toLocal {
+        let appRoot = state
+            .executablePath
+            .parent()
+            .ok_or_else(|| StorageError::io("Cannot locate application folder."))?;
+        if let Err(detail) = fuzen_launch::probe_writable(appRoot) {
+            return Err(StorageError::io(format!(
+                "Application folder is not writable: {detail}"
+            )));
+        }
+    }
+    let _ = app.save_window_state(windowStateFlags());
+    fuzen_launch::restart_to_move(toLocal, &[]).map_err(StorageError::io)?;
+    app.exit(0);
     Ok(())
 }
 
 // ==> Section 3 - Portable Window Lifecycle <==
 const GRACEFUL_CLOSE_FLAG: &str = "--graceful-close";
-const NO_DEELEVATE_FLAG: &str = "--no-deelevate";
 const MAX_DIAGNOSTIC_LOG_BYTES: usize = 16 * 1024;
 const DIAGNOSTIC_LOG_FILE: &str = "launch-diagnostics.log";
 
+fn deelevateOptions() -> fuzen_launch::DeelevateOptions {
+    fuzen_launch::DeelevateOptions::new()
+        .with_opt_out_flag(GRACEFUL_CLOSE_FLAG)
+        .with_opt_out_env("MBB_NO_DEELEVATE")
+}
+
 fn isKnownAppFlag(argument: &str) -> bool {
-    matches!(argument, GRACEFUL_CLOSE_FLAG | NO_DEELEVATE_FLAG)
+    matches!(argument, GRACEFUL_CLOSE_FLAG)
+        || argument == fuzen_launch::NO_DEELEVATE_FLAG
+        || argument.starts_with(tauri_plugin_fuzen_updater::WAIT_PID_ARG_PREFIX)
+        || argument.starts_with(tauri_plugin_fuzen_updater::UPDATED_ARG_PREFIX)
 }
 
 fn argumentPaths(arguments: impl Iterator<Item = String>, workingDirectory: &Path) -> Vec<String> {
-    arguments
-        .filter(|argument| !argument.trim().is_empty() && !isKnownAppFlag(argument))
-        .map(|argument| {
+    let mut paths = Vec::new();
+    let mut iter = arguments;
+    while let Some(argument) = iter.next() {
+        if argument == fuzen_launch::MOVE_DATA_FLAG {
+            let _ = iter.next();
+            let _ = iter.next();
+            continue;
+        }
+        if argument.trim().is_empty() || isKnownAppFlag(&argument) {
+            continue;
+        }
+        paths.push(
             workingDirectory
                 .join(argument)
                 .to_string_lossy()
-                .into_owned()
-        })
-        .collect()
+                .into_owned(),
+        );
+    }
+    paths
 }
 
 fn hasGracefulCloseFlag<I, S>(arguments: I) -> bool
@@ -1861,31 +1758,6 @@ where
     arguments
         .into_iter()
         .any(|arg| arg.as_ref() == GRACEFUL_CLOSE_FLAG)
-}
-
-fn hasNoDeelevateFlag<I, S>(arguments: I) -> bool
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<str>,
-{
-    arguments
-        .into_iter()
-        .any(|arg| arg.as_ref() == NO_DEELEVATE_FLAG)
-}
-
-fn shouldAttemptDeelevate<I, S>(arguments: I, noDeelevateEnv: bool, cdpEnv: bool) -> bool
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<str>,
-{
-    if noDeelevateEnv || cdpEnv {
-        return false;
-    }
-    let collected: Vec<String> = arguments
-        .into_iter()
-        .map(|arg| arg.as_ref().to_owned())
-        .collect();
-    !hasGracefulCloseFlag(collected.iter()) && !hasNoDeelevateFlag(collected.iter())
 }
 
 fn appendDiagnosticLog(dataDirectory: &Path, message: &str) {
@@ -1923,399 +1795,46 @@ fn appendDiagnosticLog(dataDirectory: &Path, message: &str) {
     let _ = fs::write(&logPath, combined);
 }
 
-#[cfg(any(target_os = "windows", test))]
-fn quoteWindowsArg(argument: &str) -> String {
-    if !argument.is_empty()
-        && !argument
-            .chars()
-            .any(|ch| matches!(ch, ' ' | '\t' | '\n' | '\x0B' | '"'))
-    {
-        return argument.to_owned();
-    }
-    let mut quoted = String::from('"');
-    let mut backslashes = 0usize;
-    for ch in argument.chars() {
-        if ch == '\\' {
-            backslashes += 1;
-        } else if ch == '"' {
-            for _ in 0..(backslashes * 2 + 1) {
-                quoted.push('\\');
-            }
-            quoted.push('"');
-            backslashes = 0;
-        } else {
-            for _ in 0..backslashes {
-                quoted.push('\\');
-            }
-            backslashes = 0;
-            quoted.push(ch);
-        }
-    }
-    for _ in 0..(backslashes * 2) {
-        quoted.push('\\');
-    }
-    quoted.push('"');
-    quoted
+#[cfg(test)]
+fn hasNoDeelevateFlag<I, S>(arguments: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    arguments
+        .into_iter()
+        .any(|arg| arg.as_ref() == fuzen_launch::NO_DEELEVATE_FLAG)
 }
 
-#[cfg(any(target_os = "windows", test))]
-fn buildDeelevateCommandLine(executablePath: &Path, rawArgs: &[String]) -> String {
-    let mut parts = Vec::with_capacity(rawArgs.len() + 2);
-    parts.push(quoteWindowsArg(&executablePath.to_string_lossy()));
-    parts.push(NO_DEELEVATE_FLAG.to_owned());
-    for arg in rawArgs {
-        if arg != NO_DEELEVATE_FLAG {
-            parts.push(quoteWindowsArg(arg));
-        }
-    }
-    parts.join(" ")
-}
-
-#[cfg(target_os = "windows")]
-enum DeelevateOutcome {
-    NotElevated,
-    Relaunched,
-    Fallback(String),
-}
-
-#[cfg(target_os = "windows")]
-fn tryDeelevateOnLaunch(
-    executablePath: &Path,
-    rawArgs: &[String],
-    workingDirectory: &Path,
-) -> DeelevateOutcome {
-    use std::os::windows::ffi::OsStrExt;
-
-    const TOKEN_ASSIGN_PRIMARY: u32 = 0x0001;
-    const TOKEN_DUPLICATE: u32 = 0x0002;
-    const TOKEN_QUERY: u32 = 0x0008;
-    const TOKEN_ADJUST_PRIVILEGES: u32 = 0x0020;
-    const TOKEN_ADJUST_DEFAULT: u32 = 0x0080;
-    const TOKEN_ADJUST_SESSIONID: u32 = 0x0100;
-    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
-    const TOKEN_ELEVATION_CLASS: u32 = 20;
-    const SECURITY_IMPERSONATION: u32 = 2;
-    const TOKEN_PRIMARY: u32 = 1;
-    const SE_PRIVILEGE_ENABLED: u32 = 0x0000_0002;
-
-    #[repr(C)]
-    struct Luid {
-        lowPart: u32,
-        highPart: i32,
-    }
-
-    #[repr(C)]
-    struct LuidAndAttributes {
-        luid: Luid,
-        attributes: u32,
-    }
-
-    #[repr(C)]
-    struct TokenPrivileges {
-        privilegeCount: u32,
-        privileges: [LuidAndAttributes; 1],
-    }
-
-    #[repr(C)]
-    struct TokenElevation {
-        tokenIsElevated: u32,
-    }
-
-    #[repr(C)]
-    struct StartupInfoW {
-        cb: u32,
-        lpReserved: *mut u16,
-        lpDesktop: *mut u16,
-        lpTitle: *mut u16,
-        dwX: u32,
-        dwY: u32,
-        dwXSize: u32,
-        dwYSize: u32,
-        dwXCountChars: u32,
-        dwYCountChars: u32,
-        dwFillAttribute: u32,
-        dwFlags: u32,
-        wShowWindow: u16,
-        cbReserved2: u16,
-        lpReserved2: *mut u8,
-        hStdInput: *mut c_void,
-        hStdOutput: *mut c_void,
-        hStdError: *mut c_void,
-    }
-
-    #[repr(C)]
-    struct ProcessInformation {
-        hProcess: *mut c_void,
-        hThread: *mut c_void,
-        dwProcessId: u32,
-        dwThreadId: u32,
-    }
-
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn GetCurrentProcess() -> *mut c_void;
-        fn OpenProcess(desiredAccess: u32, inheritHandle: i32, processId: u32) -> *mut c_void;
-        fn CloseHandle(object: *mut c_void) -> i32;
-    }
-
-    #[link(name = "user32")]
-    extern "system" {
-        fn GetShellWindow() -> *mut c_void;
-        fn GetWindowThreadProcessId(hwnd: *mut c_void, processId: *mut u32) -> u32;
-    }
-
-    #[link(name = "advapi32")]
-    extern "system" {
-        fn OpenProcessToken(
-            processHandle: *mut c_void,
-            desiredAccess: u32,
-            tokenHandle: *mut *mut c_void,
-        ) -> i32;
-        fn GetTokenInformation(
-            tokenHandle: *mut c_void,
-            tokenInformationClass: u32,
-            tokenInformation: *mut c_void,
-            tokenInformationLength: u32,
-            returnLength: *mut u32,
-        ) -> i32;
-        fn LookupPrivilegeValueW(systemName: *const u16, name: *const u16, luid: *mut Luid) -> i32;
-        fn AdjustTokenPrivileges(
-            tokenHandle: *mut c_void,
-            disableAllPrivileges: i32,
-            newState: *const TokenPrivileges,
-            bufferLength: u32,
-            previousState: *mut c_void,
-            returnLength: *mut u32,
-        ) -> i32;
-        fn DuplicateTokenEx(
-            existingToken: *mut c_void,
-            desiredAccess: u32,
-            tokenAttributes: *const c_void,
-            impersonationLevel: u32,
-            tokenType: u32,
-            newToken: *mut *mut c_void,
-        ) -> i32;
-        fn CreateProcessWithTokenW(
-            token: *mut c_void,
-            logonFlags: u32,
-            applicationName: *const u16,
-            commandLine: *mut u16,
-            creationFlags: u32,
-            environment: *const c_void,
-            currentDirectory: *const u16,
-            startupInfo: *const StartupInfoW,
-            processInformation: *mut ProcessInformation,
-        ) -> i32;
-    }
-
-    struct OwnedHandle(*mut c_void);
-    impl Drop for OwnedHandle {
-        fn drop(&mut self) {
-            if !self.0.is_null() && self.0 != (-1isize as *mut c_void) {
-                unsafe {
-                    CloseHandle(self.0);
-                }
-            }
-        }
-    }
-
-    fn toWideNull(value: &str) -> Vec<u16> {
-        std::ffi::OsStr::new(value)
-            .encode_wide()
-            .chain(Some(0))
-            .collect()
-    }
-
-    fn isTokenElevated(token: *mut c_void) -> Option<bool> {
-        let mut elevation = TokenElevation { tokenIsElevated: 0 };
-        let mut returned = 0u32;
-        let ok = unsafe {
-            GetTokenInformation(
-                token,
-                TOKEN_ELEVATION_CLASS,
-                (&mut elevation as *mut TokenElevation).cast::<c_void>(),
-                std::mem::size_of::<TokenElevation>() as u32,
-                &mut returned,
-            )
-        };
-        (ok != 0).then_some(elevation.tokenIsElevated != 0)
-    }
-
-    fn enablePrivilege(token: *mut c_void, name: &str) {
-        let wideName = toWideNull(name);
-        let mut luid = Luid {
-            lowPart: 0,
-            highPart: 0,
-        };
-        if unsafe { LookupPrivilegeValueW(std::ptr::null(), wideName.as_ptr(), &mut luid) } == 0 {
-            return;
-        }
-        let privileges = TokenPrivileges {
-            privilegeCount: 1,
-            privileges: [LuidAndAttributes {
-                luid,
-                attributes: SE_PRIVILEGE_ENABLED,
-            }],
-        };
-        unsafe {
-            AdjustTokenPrivileges(
-                token,
-                0,
-                &privileges,
-                0,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            );
-        }
-    }
-
-    let mut rawSelfToken: *mut c_void = std::ptr::null_mut();
-    if unsafe {
-        OpenProcessToken(
-            GetCurrentProcess(),
-            TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES,
-            &mut rawSelfToken,
-        )
-    } == 0
-    {
-        return DeelevateOutcome::NotElevated;
-    }
-    let selfToken = OwnedHandle(rawSelfToken);
-    if !isTokenElevated(selfToken.0).unwrap_or(false) {
-        return DeelevateOutcome::NotElevated;
-    }
-
-    enablePrivilege(selfToken.0, "SeIncreaseQuotaPrivilege");
-    enablePrivilege(selfToken.0, "SeImpersonatePrivilege");
-
-    let shellHwnd = unsafe { GetShellWindow() };
-    if shellHwnd.is_null() {
-        return DeelevateOutcome::Fallback(
-            "de-elevation skipped: Explorer shell window unavailable".into(),
-        );
-    }
-    let mut shellPid = 0u32;
-    unsafe { GetWindowThreadProcessId(shellHwnd, &mut shellPid) };
-    if shellPid == 0 {
-        return DeelevateOutcome::Fallback(
-            "de-elevation skipped: Explorer shell PID unavailable".into(),
-        );
-    }
-
-    let rawShellProcess = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, shellPid) };
-    if rawShellProcess.is_null() {
-        return DeelevateOutcome::Fallback(format!(
-            "de-elevation OpenProcess failed: {}",
-            std::io::Error::last_os_error()
-        ));
-    }
-    let shellProcess = OwnedHandle(rawShellProcess);
-
-    let mut rawShellToken: *mut c_void = std::ptr::null_mut();
-    if unsafe {
-        OpenProcessToken(
-            shellProcess.0,
-            TOKEN_DUPLICATE | TOKEN_QUERY,
-            &mut rawShellToken,
-        )
-    } == 0
-    {
-        return DeelevateOutcome::Fallback(format!(
-            "de-elevation OpenProcessToken(shell) failed: {}",
-            std::io::Error::last_os_error()
-        ));
-    }
-    let shellToken = OwnedHandle(rawShellToken);
-    if isTokenElevated(shellToken.0).unwrap_or(true) {
-        return DeelevateOutcome::Fallback(
-            "de-elevation skipped: Explorer shell process is elevated".into(),
-        );
-    }
-
-    let mut rawPrimaryToken: *mut c_void = std::ptr::null_mut();
-    let desiredAccess = TOKEN_QUERY
-        | TOKEN_ASSIGN_PRIMARY
-        | TOKEN_DUPLICATE
-        | TOKEN_ADJUST_DEFAULT
-        | TOKEN_ADJUST_SESSIONID;
-    if unsafe {
-        DuplicateTokenEx(
-            shellToken.0,
-            desiredAccess,
-            std::ptr::null(),
-            SECURITY_IMPERSONATION,
-            TOKEN_PRIMARY,
-            &mut rawPrimaryToken,
-        )
-    } == 0
-    {
-        return DeelevateOutcome::Fallback(format!(
-            "de-elevation DuplicateTokenEx failed: {}",
-            std::io::Error::last_os_error()
-        ));
-    }
-    let primaryToken = OwnedHandle(rawPrimaryToken);
-
-    let exeWide: Vec<u16> = executablePath
-        .as_os_str()
-        .encode_wide()
-        .chain(Some(0))
+#[cfg(test)]
+fn shouldAttemptDeelevate<I, S>(arguments: I, noDeelevateEnv: bool, cdpEnv: bool) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let collected: Vec<String> = arguments
+        .into_iter()
+        .map(|arg| arg.as_ref().to_owned())
         .collect();
-    let mut cmdWide = toWideNull(&buildDeelevateCommandLine(executablePath, rawArgs));
-    let cwdWide: Option<Vec<u16>> = (!workingDirectory.as_os_str().is_empty()).then(|| {
-        workingDirectory
-            .as_os_str()
-            .encode_wide()
-            .chain(Some(0))
-            .collect()
-    });
-    let mut startupInfo: StartupInfoW = unsafe { std::mem::zeroed() };
-    startupInfo.cb = std::mem::size_of::<StartupInfoW>() as u32;
-    let mut procInfo = ProcessInformation {
-        hProcess: std::ptr::null_mut(),
-        hThread: std::ptr::null_mut(),
-        dwProcessId: 0,
-        dwThreadId: 0,
-    };
-
-    let created = unsafe {
-        CreateProcessWithTokenW(
-            primaryToken.0,
-            0,
-            exeWide.as_ptr(),
-            cmdWide.as_mut_ptr(),
-            0,
-            std::ptr::null(),
-            cwdWide.as_ref().map_or(std::ptr::null(), Vec::as_ptr),
-            &startupInfo,
-            &mut procInfo,
-        )
-    };
-    if created == 0 {
-        return DeelevateOutcome::Fallback(format!(
-            "de-elevation CreateProcessWithTokenW failed: {}",
-            std::io::Error::last_os_error()
-        ));
-    }
-    let _childProcess = OwnedHandle(procInfo.hProcess);
-    let _childThread = OwnedHandle(procInfo.hThread);
-    DeelevateOutcome::Relaunched
+    fuzen_launch::should_attempt_deelevate(&collected, &deelevateOptions(), |name| match name {
+        "MBB_NO_DEELEVATE" if noDeelevateEnv => Some("1".into()),
+        "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS" if cdpEnv => Some("--remote-debugging-port=1".into()),
+        _ => None,
+    })
 }
 
-#[cfg(not(target_os = "windows"))]
-enum DeelevateOutcome {
-    NotElevated,
-    Relaunched,
-    Fallback(String),
+#[cfg(test)]
+fn quoteWindowsArg(argument: &str) -> String {
+    fuzen_launch::quote_windows_arg(argument)
 }
 
-#[cfg(not(target_os = "windows"))]
-fn tryDeelevateOnLaunch(
-    _executablePath: &Path,
-    _rawArgs: &[String],
-    _workingDirectory: &Path,
-) -> DeelevateOutcome {
-    DeelevateOutcome::NotElevated
+#[cfg(test)]
+fn buildDeelevateCommandLine(executablePath: &Path, rawArgs: &[String]) -> String {
+    fuzen_launch::build_deelevate_command_line(
+        executablePath,
+        rawArgs,
+        fuzen_launch::NO_DEELEVATE_FLAG,
+    )
 }
 
 struct ContextMenuEntry {
@@ -2497,22 +2016,129 @@ fn main() {
         .parent()
         .expect("Executable has no directory")
         .to_path_buf();
-    let isPortable = detectPortableMode(&executableDir);
     let workingDirectory = std::env::current_dir().unwrap_or_default();
     let rawArgs: Vec<String> = std::env::args().skip(1).collect();
-    let noDeelevateEnv = std::env::var_os("MBB_NO_DEELEVATE").is_some();
-    let cdpEnv = std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_some();
-    let mut deelevateFallbackNote: Option<String> = None;
-    if shouldAttemptDeelevate(rawArgs.iter(), noDeelevateEnv, cdpEnv) {
-        match tryDeelevateOnLaunch(&executablePath, &rawArgs, &workingDirectory) {
-            DeelevateOutcome::Relaunched => std::process::exit(0),
-            DeelevateOutcome::Fallback(reason) => deelevateFallbackNote = Some(reason),
-            DeelevateOutcome::NotElevated => {}
-        }
+    let mut startupNotes: Vec<String> = Vec::new();
+    match fuzen_launch::try_deelevate_current_process(&deelevateOptions()) {
+        fuzen_launch::DeelevateOutcome::Relaunched => std::process::exit(0),
+        fuzen_launch::DeelevateOutcome::Fallback(reason) => startupNotes.push(reason),
+        fuzen_launch::DeelevateOutcome::NotElevated => {}
     }
     let gracefulCloseRequested = hasGracefulCloseFlag(rawArgs.iter());
+    if !gracefulCloseRequested {
+        let _startupArgs = tauri_plugin_fuzen_updater::handle_startup_args();
+    }
+    let realAppDataDir = realRoamingAppDataDir(&executableDir);
+    let (dataDirectory, otherDataDirectory, dataLocation, installStatus, canUseLocalData, isPortable) =
+        if cfg!(debug_assertions) {
+            let localDir = executableDir.join(fuzen_launch::DATA_FOLDER_NAME);
+            (
+                localDir,
+                realAppDataDir,
+                fuzen_launch::DataLocationKind::Local,
+                fuzen_launch::InstallStatus::Portable,
+                true,
+                true,
+            )
+        } else {
+            if !gracefulCloseRequested {
+                let moveOptions = moveDataOptions();
+                if let Err(error) = fuzen_launch::migrate_legacy_portable_markers(&executableDir) {
+                    startupNotes.push(format!("legacy marker migration failed: {error}"));
+                }
+                if let Err(error) = fuzen_launch::migrate_legacy_data_folder(
+                    &executableDir,
+                    LEGACY_DATA_FOLDERS,
+                    &moveOptions,
+                ) {
+                    startupNotes.push(format!("legacy data migration failed: {error}"));
+                }
+                if let Some(moveRequest) = fuzen_launch::DataMoveRequest::parse_args(&rawArgs) {
+                    if let Err(error) = fuzen_launch::move_data_for_restart(
+                        &executableDir,
+                        &realAppDataDir,
+                        moveRequest,
+                        &moveOptions,
+                    ) {
+                        startupNotes.push(format!("data move failed: {error}"));
+                    }
+                }
+                let companionPaths: Vec<String> = COMPANION_PATHS
+                    .iter()
+                    .map(|path| (*path).to_owned())
+                    .collect();
+                if let Some(exeName) = executablePath.file_name().and_then(|name| name.to_str()) {
+                    tauri_plugin_fuzen_updater::cleanup_stale_files(
+                        &executableDir,
+                        exeName,
+                        &companionPaths,
+                    );
+                }
+            }
+            let resolved = fuzen_launch::resolve_data_location(&executableDir, &realAppDataDir, &[]);
+            if !gracefulCloseRequested {
+                let updatesDir = resolved.data_dir.join("updates");
+                let copyKind = tauri_plugin_fuzen_updater::detect_copy_kind(&executableDir, &[]);
+                let swapConfig = tauri_plugin_fuzen_updater::PortableSwapConfig {
+                    companion_paths: COMPANION_PATHS.iter().map(|path| (*path).to_owned()).collect(),
+                    ..Default::default()
+                };
+                if tauri_plugin_fuzen_updater::apply_staged_on_startup(
+                    &updatesDir,
+                    &executablePath,
+                    env!("CARGO_PKG_VERSION"),
+                    copyKind,
+                    &swapConfig,
+                ) {
+                    std::process::exit(0);
+                }
+            }
+            let portable = resolved.install_status == fuzen_launch::InstallStatus::Portable;
+            (
+                resolved.data_dir,
+                resolved.other_data_dir,
+                resolved.data_location,
+                resolved.install_status,
+                resolved.can_use_local_data,
+                portable,
+            )
+        };
+    if !gracefulCloseRequested {
+        fs::create_dir_all(&dataDirectory).expect(
+            "Application data folder must be writable. Move the app to a writable folder.",
+        );
+        for note in &startupNotes {
+            appendDiagnosticLog(&dataDirectory, note);
+        }
+    }
+    let initialUpdateMode = if gracefulCloseRequested {
+        tauri_plugin_fuzen_updater::UpdateMode::Notify
+    } else {
+        readInitialUpdateMode(&dataDirectory)
+    };
+    let updaterBusy = Arc::new(AtomicBool::new(false));
+    let busyCheck = Arc::clone(&updaterBusy);
+    let windowStateAppHandle: Arc<Mutex<Option<tauri::AppHandle>>> = Arc::new(Mutex::new(None));
+    let exitAppSlot = Arc::clone(&windowStateAppHandle);
     let pendingPaths = argumentPaths(rawArgs.into_iter(), &workingDirectory);
-    tauri::Builder::default()
+    let setupDataDirectory = dataDirectory.clone();
+    let setupOtherDataDirectory = otherDataDirectory.clone();
+    let setupExecutablePath = executablePath.clone();
+    let setupUpdaterBusy = Arc::clone(&updaterBusy);
+    let setupWindowStateHandle = Arc::clone(&windowStateAppHandle);
+    let updaterPlugin = tauri_plugin_fuzen_updater::Builder::new()
+        .companion_paths(COMPANION_PATHS.iter().copied())
+        .updates_dir(dataDirectory.join("updates"))
+        .initial_mode(initialUpdateMode)
+        .is_busy(move || busyCheck.load(Ordering::Relaxed))
+        .on_before_exit(move || {
+            if let Ok(slot) = exitAppSlot.lock() {
+                if let Some(handle) = slot.as_ref() {
+                    let _ = handle.save_window_state(windowStateFlags());
+                }
+            }
+        });
+    let builder = tauri::Builder::default()
         .manage(PendingState {
             pendingPaths: Mutex::new(pendingPaths),
         })
@@ -2561,30 +2187,29 @@ fn main() {
         ))
         .plugin(tauri_plugin_dialog::init())
         // Windows' Snap Layouts over the title bar's Maximize, which `@fuzen/ui` draws.
-        .plugin(tauri_plugin_fuzen_title_bar::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_fuzen_title_bar::init());
+    let builder = updaterPlugin.register(builder);
+    builder
         .setup(move |app| {
             if gracefulCloseRequested {
                 app.handle().exit(0);
                 return Ok(());
             }
-            let dataDirectory = if isPortable {
-                executableDir.join("portable-data")
-            } else {
-                app.path().app_data_dir()?
-            };
-            fs::create_dir_all(&dataDirectory)
-                .expect("Application data folder must be writable. Move the app to a writable folder.");
-            if let Some(note) = deelevateFallbackNote.take() {
-                appendDiagnosticLog(&dataDirectory, &note);
+            if let Ok(mut slot) = setupWindowStateHandle.lock() {
+                *slot = Some(app.handle().clone());
             }
             app.manage(AppState {
-                dataDirectory: dataDirectory.clone(),
+                dataDirectory: setupDataDirectory.clone(),
+                otherDataDirectory: setupOtherDataDirectory.clone(),
+                dataLocation,
+                installStatus,
+                canUseLocalData,
                 writeLock: Mutex::new(()),
                 isPortable,
-                executablePath: executablePath.clone(),
+                executablePath: setupExecutablePath.clone(),
+                updaterBusy: setupUpdaterBusy.clone(),
             });
-            let windowStatePath = dataDirectory.join("window-state.json");
+            let windowStatePath = setupDataDirectory.join("window-state.json");
             app.handle().plugin(
                 tauri_plugin_window_state::Builder::default()
                     .with_filename(windowStatePath.to_string_lossy().into_owned())
@@ -2603,13 +2228,13 @@ fn main() {
             // The app header is the title bar (index.html `#title-bar`); Tauri keeps native edge resizing and the shadow.
             .decorations(false)
             .visible(false)
-            .theme(windowTheme(readThemePreference(&dataDirectory)))
-            .data_directory(dataDirectory.join("webview"))
+            .theme(windowTheme(readThemePreference(&setupDataDirectory)))
+            .data_directory(setupDataDirectory.join("webview"))
             .build()?;
             configureContextMenuFilter(&window);
             let _ = window.restore_state(windowStateFlags());
             rescueWindowIfOffScreen(&window);
-            let _ = window.show();
+            let _ = tauri_plugin_fuzen_updater::restore_window_after_update(&window);
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -2668,8 +2293,9 @@ fn main() {
             set_theme_preference,
             load_style_presets,
             save_style_presets,
-            check_for_update,
-            install_update
+            set_updater_busy,
+            open_data_folder,
+            move_data_location
         ])
         .run(tauri::generate_context!())
         .expect("Could not start Markdown BBCode. Ensure Microsoft Edge WebView2 is installed and the application folder is writable.");
@@ -2923,61 +2549,35 @@ mod tests {
     }
 
     #[test]
-    fn compares_semver_and_detects_portable_mode() {
-        assert!(isNewerVersion("0.2.8", "0.2.9").unwrap());
-        assert!(isNewerVersion("0.2.9", "v0.3.0").unwrap());
-        assert!(!isNewerVersion("0.2.9", "0.2.9").unwrap());
-        assert!(!isNewerVersion("0.3.0", "0.2.9").unwrap());
-
-        let dir = tempfile::tempdir().unwrap();
-        assert!(detectPortableMode(dir.path()));
-    }
-
-    #[test]
-    fn verifies_signed_portable_payloads_and_extracts_zip_safely() {
-        const TEST_PUB: &str = "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
-        const TEST_SIG: &str = "untrusted comment: signature from minisign secret key\nRUQf6LRCGA9i559r3g7V1qNyJDApGip8MfqcadIgT9CuhV3EMhHoN1mGTkUidF/z7SrlQgXdy8ofjb7bNJJylDOocrCo8KLzZwo=\ntrusted comment: timestamp:1633700835\tfile:test\tprehashed\nwLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJAgAooBQ==";
-        let encodedPub = base64::engine::general_purpose::STANDARD.encode(format!(
-            "untrusted comment: minisign public key\n{TEST_PUB}\n"
-        ));
-        let encodedSig = base64::engine::general_purpose::STANDARD.encode(TEST_SIG);
-        let payload = b"test";
-        let hash = revision(payload);
-
-        assert!(verifyPortablePayload(payload, &hash, &encodedSig, &encodedPub).is_ok());
-        assert!(verifyPortablePayload(b"tampered", &hash, &encodedSig, &encodedPub).is_err());
-        assert!(verifyPortablePayload(payload, &"0".repeat(64), &encodedSig, &encodedPub).is_err());
-
-        let mut zipBuf = Vec::new();
-        {
-            let mut writer = zip::ZipWriter::new(Cursor::new(&mut zipBuf));
-            let opts = zip::write::SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Stored);
-            writer.start_file("Markdown BBCode.exe", opts).unwrap();
-            writer.write_all(b"exe-bytes").unwrap();
-            writer
-                .start_file("portable-data/session.json", opts)
-                .unwrap();
-            writer.write_all(b"should-not-overwrite").unwrap();
-            writer.finish().unwrap();
-        }
-        let extractDir = tempfile::tempdir().unwrap();
-        extractZipSafely(&zipBuf, extractDir.path()).unwrap();
+    fn reads_initial_update_mode_and_ignores_data_directory() {
+        let root = tempfile::tempdir().unwrap();
         assert_eq!(
-            fs::read(extractDir.path().join("Markdown BBCode.exe")).unwrap(),
-            b"exe-bytes"
+            readInitialUpdateMode(root.path()),
+            tauri_plugin_fuzen_updater::UpdateMode::Notify
         );
-        assert!(!extractDir.path().join("portable-data").exists());
-
-        let mut evilZip = Vec::new();
-        {
-            let mut writer = zip::ZipWriter::new(Cursor::new(&mut evilZip));
-            let opts = zip::write::SimpleFileOptions::default();
-            writer.start_file("../evil.txt", opts).unwrap();
-            writer.write_all(b"bad").unwrap();
-            writer.finish().unwrap();
+        fs::write(root.path().join("session.json"), b"not json").unwrap();
+        assert_eq!(
+            readInitialUpdateMode(root.path()),
+            tauri_plugin_fuzen_updater::UpdateMode::Notify
+        );
+        for (raw, expected) in [
+            ("manual", tauri_plugin_fuzen_updater::UpdateMode::Manual),
+            ("notify", tauri_plugin_fuzen_updater::UpdateMode::Notify),
+            ("download", tauri_plugin_fuzen_updater::UpdateMode::Download),
+            ("auto", tauri_plugin_fuzen_updater::UpdateMode::Auto),
+            ("invalid", tauri_plugin_fuzen_updater::UpdateMode::Notify),
+        ] {
+            let content = serde_json::json!({ "preferences": { "updateMode": raw } });
+            fs::write(
+                root.path().join("session.json"),
+                serde_json::to_vec(&content).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(readInitialUpdateMode(root.path()), expected);
         }
-        assert!(extractZipSafely(&evilZip, extractDir.path()).is_err());
+        assert!(ignoredDirName("data"));
+        assert!(ignoredDirName("Data"));
+        assert!(ignoredDirName("portable-data"));
     }
 
     #[test]
@@ -3175,6 +2775,11 @@ mod tests {
         let args = vec![
             "--graceful-close".to_owned(),
             "--no-deelevate".to_owned(),
+            "--move-data".to_owned(),
+            "local".to_owned(),
+            "4242".to_owned(),
+            "--fuzen-wait-pid=4242".to_owned(),
+            "--fuzen-updated=background".to_owned(),
             "".to_owned(),
             "   ".to_owned(),
             "doc.md".to_owned(),

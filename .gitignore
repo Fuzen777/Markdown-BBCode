@@ -7,4 +7,5 @@ src-tauri/icons/
 playwright-report/
 test-results/
 portable-data/
+data/
 public/vendor/

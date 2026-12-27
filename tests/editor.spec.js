@@ -8,10 +8,31 @@ test.beforeEach(async ({ page }) => {
     const callbacks = {};
     const eventHandlers = {};
     window.testDesktop = { files: {}, pendingPaths: [], openedUrls: [], session: JSON.parse(localStorage.getItem('seedSession') || 'null'), theme: localStorage.getItem('seedTheme') || 'auto', openPaths: null, savePath: null, closed: false, failSave: false, failOutput: false,
-      runtimeInfo: { version: '0.2.12', isPortable: true, executablePath: '' },
+      runtimeInfo: {
+        version: '0.2.12',
+        isPortable: true,
+        executablePath: 'D:\\Apps\\Markdown BBCode\\Markdown BBCode.exe',
+        installStatus: 'portable',
+        dataLocation: 'local',
+        dataFolder: 'D:\\Apps\\Markdown BBCode\\data',
+        otherDataFolder: 'C:\\Users\\Test\\AppData\\Roaming\\com.fuzen777.markdown-bbcode',
+        canUseLocalData: true,
+      },
+      updaterState: {
+        phase: 'upToDate',
+        mode: 'notify',
+        copyKind: 'portable',
+        canSelfUpdate: true,
+        currentVersion: '0.2.12',
+        targetVersion: null,
+        downloadedBytes: 0,
+        lastCheckedAt: null,
+        idleTimeoutSecs: 30,
+      },
       updateCheckResult: { available: false, currentVersion: '0.2.12', latestVersion: '0.2.12', notes: '', isPortable: true },
       failUpdateCheck: false,
       updateInstalls: 0,
+      updaterBusy: false,
       emit(name, payload = null) { callbacks[eventHandlers[name]]?.({ event: name, payload }); },
     };
     const desktop = window.testDesktop;
@@ -44,11 +65,57 @@ test.beforeEach(async ({ page }) => {
         if (command === 'plugin:fuzen-title-bar|place_maximize_button') { desktop.maximizePlace = argumentsObject.place; return; }
         if (command === 'get_theme_preference') return desktop.theme ?? 'auto';
         if (command === 'set_theme_preference') { desktop.theme = ['light', 'dark'].includes(argumentsObject.theme) ? argumentsObject.theme : 'auto'; return desktop.theme; }
-        if (command === 'check_for_update') {
-          if (desktop.failUpdateCheck) throw { kind: 'io', message: 'Offline.' };
-          return structuredClone(desktop.updateCheckResult);
+        if (command === 'plugin:fuzen-updater|get_state') return structuredClone(desktop.updaterState);
+        if (command === 'plugin:fuzen-updater|set_mode') {
+          desktop.updaterState = { ...desktop.updaterState, mode: argumentsObject.mode };
+          desktop.emit('fuzen-updater://state', structuredClone(desktop.updaterState));
+          return structuredClone(desktop.updaterState);
         }
-        if (command === 'install_update') { desktop.updateInstalls += 1; return; }
+        if (command === 'plugin:fuzen-updater|check_now') {
+          if (desktop.failUpdateCheck) throw { kind: 'io', message: 'Offline.' };
+          const result = desktop.updateCheckResult;
+          desktop.updaterState = result?.available
+            ? {
+                ...desktop.updaterState,
+                phase: 'available',
+                targetVersion: result.latestVersion,
+                notes: result.notes || '',
+                sourceLabel: result.isPortable ? 'Portable Release' : 'GitHub Release',
+                lastCheckedAt: new Date().toISOString(),
+              }
+            : {
+                ...desktop.updaterState,
+                phase: 'upToDate',
+                targetVersion: null,
+                notes: null,
+                lastCheckedAt: new Date().toISOString(),
+              };
+          desktop.emit('fuzen-updater://state', structuredClone(desktop.updaterState));
+          return structuredClone(desktop.updaterState);
+        }
+        if (command === 'plugin:fuzen-updater|download_update') {
+          desktop.updaterState = { ...desktop.updaterState, phase: 'ready' };
+          desktop.emit('fuzen-updater://state', structuredClone(desktop.updaterState));
+          return structuredClone(desktop.updaterState);
+        }
+        if (command === 'plugin:fuzen-updater|cancel_download') return;
+        if (command === 'plugin:fuzen-updater|apply_update') {
+          desktop.updateInstalls += 1;
+          desktop.updaterState = { ...desktop.updaterState, phase: 'upToDate', targetVersion: null, notes: null };
+          desktop.emit('fuzen-updater://state', structuredClone(desktop.updaterState));
+          return;
+        }
+        if (command === 'plugin:fuzen-updater|consume_last_result') return null;
+        if (command === 'plugin:fuzen-updater|switch_to_portable') {
+          desktop.updaterState = { ...desktop.updaterState, copyKind: 'portable', canSelfUpdate: true };
+          desktop.runtimeInfo = { ...desktop.runtimeInfo, installStatus: 'portable', isPortable: true };
+          desktop.emit('fuzen-updater://state', structuredClone(desktop.updaterState));
+          return structuredClone(desktop.updaterState);
+        }
+        if (command === 'plugin:fuzen-updater|repair_installation') return;
+        if (command === 'set_updater_busy') { desktop.updaterBusy = Boolean(argumentsObject.busy); return; }
+        if (command === 'open_data_folder') { desktop.openedDataFolder = true; return; }
+        if (command === 'move_data_location') { desktop.lastMoveToLocal = argumentsObject.toLocal; return; }
         if (command === 'path_info') {
           const clean = String(argumentsObject.path || '').replace(/^\\\\\?\\/, '').replace(/[\\/]+$/, '');
           const existsFile = Object.keys(desktop.files).some(p => p.toLowerCase() === clean.toLowerCase());
@@ -2399,6 +2466,15 @@ test('updater checks for updates, blocks install on conflict errors, and flushes
 test('What\'s New opens from Settings About, Command Palette, and post-update startup', async ({ page }) => {
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('tab', { name: 'About', exact: true }).click();
+  const autoGroup = page.getByRole('radiogroup', { name: 'Automatic Updates' });
+  await expect(autoGroup).toBeVisible();
+  for (const label of ['Manual', 'Notify', 'Download', 'Auto']) {
+    await expect(autoGroup.getByRole('radio', { name: label, exact: true })).toBeVisible();
+  }
+  await autoGroup.getByRole('radio', { name: 'Auto', exact: true }).click();
+  await expect(autoGroup.getByRole('radio', { name: 'Auto', exact: true })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByText('Keep Data Beside App')).toBeVisible();
+  await expect(page.locator('#settings-dialog').getByRole('button', { name: 'Open Folder', exact: true })).toBeVisible();
   await page.getByRole('button', { name: "What's New", exact: true }).click();
   const modal = page.locator('.fui-modal');
   await expect(modal).toBeVisible();

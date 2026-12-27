@@ -1,7 +1,7 @@
 // ==> Section 1 - Markdown Persistence Tests <==
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DocumentStore, pathKey, outputPath, normalizeViewportWidth, normalizeBBCodeTarget, normalizeOutlineMode, normalizeTabCloseButton } from '../src/documents.js';
+import { DocumentStore, pathKey, outputPath, normalizeViewportWidth, normalizeBBCodeTarget, normalizeOutlineMode, normalizeTabCloseButton, normalizeUpdateMode } from '../src/documents.js';
 import { backendFixture } from './backend.js';
 
 test('opening and saving preserve untouched Markdown without creating an export', async () => {
@@ -393,4 +393,20 @@ test('MDBB-026: checkExternal suppresses onChange when disk revision and error s
   const third = await store.checkExternal(doc);
   assert.equal(third.status, 'unchanged');
   assert.equal(changeCount, 1);
+});
+
+test('updateMode defaults to notify, persists across restore, and rejects invalid values', async () => {
+  assert.equal(normalizeUpdateMode(undefined), 'notify');
+  assert.equal(normalizeUpdateMode('bogus'), 'notify');
+  for (const mode of ['manual', 'notify', 'download', 'auto']) {
+    assert.equal(normalizeUpdateMode(mode), mode);
+  }
+  const backend = backendFixture();
+  const store = new DocumentStore(backend);
+  assert.equal(store.preferences.updateMode, 'notify');
+  store.preferences.updateMode = normalizeUpdateMode('auto');
+  await store.persist();
+  const restored = new DocumentStore(backend);
+  await restored.restore();
+  assert.equal(restored.preferences.updateMode, 'auto');
 });

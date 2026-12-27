@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { runPackage } from '../scripts/package.mjs';
 import { generateManifests } from '../scripts/generate-manifests.mjs';
 
-test('runPackage stages portable files with --stage/--exe, preserves portable-data, removes legacy binary, and builds zip archive with --zip', async () => {
+test('runPackage stages portable files with --stage/--exe, writes .meta.json without overwriting existing one, preserves portable-data, removes legacy binary, and builds zip archive with --zip', async () => {
   const tempRoot = await mkdtemp(join(tmpdir(), 'mb-release-pipeline-'));
   const prevExeSource = process.env.PACKAGE_EXE_SOURCE;
 
@@ -24,11 +24,22 @@ test('runPackage stages portable files with --stage/--exe, preserves portable-da
     await runPackage(['--stage', deployDir, '--exe', fakeExe]);
 
     assert.equal(await readFile(join(deployDir, 'Markdown BBCode.exe'), 'utf8'), 'MZ-dummy-binary');
-    assert.match(await readFile(join(deployDir, 'Portable.txt'), 'utf8'), /portable-data/);
+    const meta = JSON.parse(await readFile(join(deployDir, '.meta.json'), 'utf8'));
+    assert.deepEqual(
+      { schemaVersion: meta.schemaVersion, installKind: meta.installKind, dataLocation: meta.dataLocation },
+      { schemaVersion: 1, installKind: 'portable', dataLocation: 'local' },
+    );
+    await assert.rejects(() => access(join(deployDir, 'Portable.txt')));
     await access(join(deployDir, 'README.md'));
     await access(join(deployDir, 'licenses'));
     assert.equal(await readFile(join(deployDir, 'portable-data', 'session.json'), 'utf8'), '{"version":2}');
     await assert.rejects(() => access(join(deployDir, 'BBCode Editor.exe')));
+
+    // Re-staging into a folder with a user-customized .meta.json must preserve it.
+    const customMeta = { schemaVersion: 1, installKind: 'portable', dataLocation: 'appdata', customKey: 'keep' };
+    await writeFile(join(deployDir, '.meta.json'), JSON.stringify(customMeta), 'utf8');
+    await runPackage(['--stage', deployDir, '--exe', fakeExe]);
+    assert.deepEqual(JSON.parse(await readFile(join(deployDir, '.meta.json'), 'utf8')), customMeta);
 
     process.env.PACKAGE_EXE_SOURCE = fakeExe;
     const zipOut = join(tempRoot, 'out', 'Markdown-BBCode-portable.zip');
@@ -107,6 +118,11 @@ test('generateManifests emits valid latest.json and portable-latest.json metadat
     assert.equal(
       latestJson.platforms['windows-x86_64'].url,
       `https://github.com/Fuzen777/Markdown-BBCode/releases/download/release%2Fv0.2.9/${installerName}`,
+    );
+    assert.equal(latestJson.platforms['windows-x86_64-portable'].signature, 'portable-sig-base64');
+    assert.equal(
+      latestJson.platforms['windows-x86_64-portable'].url,
+      'https://github.com/Fuzen777/Markdown-BBCode/releases/download/release%2Fv0.2.9/Markdown-BBCode-0.2.9-portable-win-x64.zip',
     );
   } finally {
     await rm(tempRoot, { recursive: true, force: true });

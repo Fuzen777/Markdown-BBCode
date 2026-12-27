@@ -55,7 +55,14 @@ export class SettingsDialog {
     this.category = '';
     this.onlyModified = false;
     this.expanded = new Set();
+    this.aboutSection = null;
     this.build();
+    this.dialog.addEventListener('close', () => this.cleanupAbout());
+  }
+
+  cleanupAbout() {
+    this.aboutSection?.destroy();
+    this.aboutSection = null;
   }
 
   build() {
@@ -93,6 +100,7 @@ export class SettingsDialog {
 
   async show(page) {
     this.page = PAGES.some(([id]) => id === page) ? page : 'general';
+    if (this.page !== 'about') this.cleanupAbout();
     for (const tab of this.nav.children) {
       const selected = tab.id === `settings-tab-${this.page}`;
       tab.setAttribute('aria-selected', String(selected));
@@ -111,14 +119,22 @@ export class SettingsDialog {
     if (!this.dialog.open) return;
     if (this.page === 'general') this.renderGeneral();
     else if (this.page === 'prompts') this.renderPrompts();
-    else if (this.page === 'about') this.renderAbout();
+    else if (this.page === 'about') {
+      if (this.aboutSection) {
+        this.aboutSection.updateUpdater();
+        this.aboutSection.updateDataLocation();
+      } else {
+        this.renderAbout();
+      }
+    }
     else if (this.page === 'presets') void this.renderPresets();
     else void this.syncLinting();
   }
 
   renderAbout() {
+    this.cleanupAbout();
     this.content.replaceChildren(element('h3', { text: 'About' }));
-    this.host.renderAboutRow?.(this.content);
+    this.aboutSection = this.host.mountAboutSection?.(this.content) ?? null;
   }
 
   // ==> Section 2B - Prompts Page <==

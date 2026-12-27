@@ -1,8 +1,8 @@
-// ==> Section 1 - Shared What's New, Changelog & Update Offer (@fuzen/ui/vanilla) <==
+// ==> Section 1 - Shared What's New, Changelog, Updater & Data Location (@fuzen/ui/vanilla) <==
 import changelogMarkdown from '../CHANGELOG.md?raw';
 import icons from 'virtual:fuzen-changelog-icons';
 import { parseChangelog, releasesBetween } from '@fuzen/ui/core';
-import { createWhatsNewAboutRow, mountWhatsNewModal } from '@fuzen/ui/vanilla';
+import { createDataLocationRow, createWhatsNewAboutCard, mountWhatsNewModal } from '@fuzen/ui/vanilla';
 import { showToast } from './toasts.js';
 
 const APP_NAME = 'Markdown BBCode';
@@ -11,16 +11,44 @@ const APP_ICON_SVG = '<svg viewBox="240 240 544 544" width="24" height="24" aria
 
 const allReleases = parseChangelog(changelogMarkdown);
 
+function dataLocationStateFromRuntime(info) {
+  if (!info?.dataFolder) return null;
+  return {
+    dataLocation: info.dataLocation === 'appdata' ? 'appdata' : 'local',
+    canUseLocalData: info.canUseLocalData !== false,
+    dataFolder: info.dataFolder,
+    otherDataFolder: info.otherDataFolder || '',
+    readOnlyReason: info.readOnlyReason || null,
+  };
+}
+
 export function createWhatsNewController({
   getVersion,
   getPrefs,
   updatePrefs,
-  onInstallUpdate,
+  getUpdaterSnapshot = () => null,
+  getRuntimeInfo = () => null,
+  onCheckForUpdates = () => {},
+  onDownloadUpdate = () => {},
+  onCancelDownload = () => {},
+  onApplyUpdate = async () => false,
+  onChangeUpdateMode = () => {},
+  onSwitchToPortable = () => {},
+  onRepairInstallation = () => {},
+  onMoveDataLocation = async () => {},
+  onOpenDataFolder = () => {},
   onOpenExternal,
   onBeforeOpen = () => {},
   onAfterClose = () => {},
 }) {
   let activeModal = null;
+  let deferredFocusHandler = null;
+
+  const clearDeferredFocus = () => {
+    if (!deferredFocusHandler) return;
+    window.removeEventListener('focus', deferredFocusHandler);
+    deferredFocusHandler = null;
+  };
 
   const close = () => {
     if (!activeModal) return;
@@ -54,6 +82,7 @@ export function createWhatsNewController({
   };
 
   const openPostUpdate = (releases, previousVersion) => {
+    clearDeferredFocus();
     openModal({
       mode: 'post-update',
       releases,
@@ -69,45 +98,52 @@ export function createWhatsNewController({
     });
   };
 
-  const openUpdateOffer = updateInfo => {
-    if (!updateInfo?.available) return;
-    const notesText = String(updateInfo.notes || '').trim();
+  const openUpdateOffer = snapshot => {
+    const activeSnapshot = snapshot || getUpdaterSnapshot();
+    const targetVersion = activeSnapshot?.targetVersion;
+    if (!targetVersion || !['available', 'downloading', 'ready', 'failed'].includes(activeSnapshot.phase)) {
+      return;
+    }
+    const notesText = String(activeSnapshot.notes || '').trim();
     const parsedNotes = notesText ? parseChangelog(notesText) : [];
     const offerReleases = parsedNotes.length
       ? parsedNotes
       : notesText
         ? [{
-            version: updateInfo.latestVersion,
+            version: targetVersion,
             date: '',
             notice: '',
             intro: [notesText],
             groups: [],
           }]
         : [];
+    const sourceLabel = activeSnapshot.sourceLabel || (
+      activeSnapshot.copyKind === 'portable' ? 'Portable Release' : 'GitHub Release'
+    );
     const modal = openModal({
       mode: 'offer',
       releases: offerReleases,
       offer: {
-        phase: 'available',
-        targetVersion: updateInfo.latestVersion,
-        sourceLabel: updateInfo.isPortable ? 'Portable Release' : 'GitHub Release',
+        phase: activeSnapshot.phase === 'downloading' ? 'downloading' : 'available',
+        targetVersion,
+        sourceLabel,
       },
       onInstallUpdate: async () => {
         modal.update({
           offer: {
             phase: 'downloading',
-            targetVersion: updateInfo.latestVersion,
-            sourceLabel: updateInfo.isPortable ? 'Portable Release' : 'GitHub Release',
+            targetVersion,
+            sourceLabel,
           },
         });
         try {
-          const result = await onInstallUpdate();
+          const result = await onApplyUpdate();
           if (result === false) {
             modal.update({
               offer: {
                 phase: 'failed',
-                targetVersion: updateInfo.latestVersion,
-                sourceLabel: updateInfo.isPortable ? 'Portable Release' : 'GitHub Release',
+                targetVersion,
+                sourceLabel,
                 errorMessage: 'Resolve open conflicts or save errors before installing this update.',
               },
             });
@@ -118,8 +154,8 @@ export function createWhatsNewController({
           modal.update({
             offer: {
               phase: 'failed',
-              targetVersion: updateInfo.latestVersion,
-              sourceLabel: updateInfo.isPortable ? 'Portable Release' : 'GitHub Release',
+              targetVersion,
+              sourceLabel,
               errorMessage: error?.message || 'Couldn’t install the update. Try again.',
             },
           });
@@ -141,7 +177,16 @@ export function createWhatsNewController({
     await updatePrefs({ lastSeenVersion: currentVersion });
     if (!unseen.length) return;
     if (prefs?.showAfterUpdate !== false) {
-      openPostUpdate(unseen, lastSeen);
+      if (getUpdaterSnapshot()?.shouldDeferWhatsNew && !document.hasFocus()) {
+        clearDeferredFocus();
+        deferredFocusHandler = () => {
+          clearDeferredFocus();
+          openPostUpdate(unseen, lastSeen);
+        };
+        window.addEventListener('focus', deferredFocusHandler, { once: true });
+      } else {
+        openPostUpdate(unseen, lastSeen);
+      }
     } else {
       showToast({
         tone: 'success',
@@ -156,21 +201,83 @@ export function createWhatsNewController({
     }
   };
 
-  const renderAboutRow = container => {
-    const prefs = getPrefs();
-    const currentVersion = getVersion();
-    const row = createWhatsNewAboutRow({
-      appName: APP_NAME,
-      appIcon: APP_ICON_SVG,
-      version: currentVersion,
-      hasUnseen: Boolean(prefs?.lastSeenVersion && prefs.lastSeenVersion !== currentVersion),
-      autoOpen: prefs?.showAfterUpdate !== false,
-      onOpenWhatsNew: () => openHistory(),
-      onToggleAutoOpen: next => {
-        void updatePrefs({ showAfterUpdate: next });
+  const mountAboutSection = container => {
+    const aboutCardSlot = document.createElement('div');
+    container.appendChild(aboutCardSlot);
+
+    let dataLocationHandle = null;
+    const initialLocation = dataLocationStateFromRuntime(getRuntimeInfo());
+    if (initialLocation) {
+      dataLocationHandle = createDataLocationRow({
+        state: initialLocation,
+        onOpenFolder: () => void onOpenDataFolder(),
+        onMoveData: async toLocal => {
+          dataLocationHandle?.update({ busy: true, error: null });
+          try {
+            await onMoveDataLocation(toLocal);
+          } catch (error) {
+            dataLocationHandle?.update({
+              busy: false,
+              error: error?.message || String(error),
+            });
+          }
+        },
+      });
+      container.appendChild(dataLocationHandle.element);
+    }
+
+    const updateUpdater = () => {
+      const prefs = getPrefs();
+      const currentVersion = getVersion();
+      const snapshot = getUpdaterSnapshot();
+      const card = createWhatsNewAboutCard({
+        appName: APP_NAME,
+        appIcon: APP_ICON_SVG,
+        version: currentVersion,
+        hasUnseen: Boolean(prefs?.lastSeenVersion && prefs.lastSeenVersion !== currentVersion),
+        autoOpen: prefs?.showAfterUpdate !== false,
+        onOpenWhatsNew: () => openHistory(),
+        onToggleAutoOpen: next => {
+          void updatePrefs({ showAfterUpdate: next });
+        },
+        updater: snapshot
+          ? {
+              snapshot,
+              idleActivityDetail: 'unsaved conflicts or open dialogs',
+              onCheckNow: () => void onCheckForUpdates(),
+              onViewUpdate: () => openUpdateOffer(getUpdaterSnapshot()),
+              onDownloadAndInstall: () => void onDownloadUpdate(),
+              onCancelDownload: () => void onCancelDownload(),
+              onRestartToUpdate: () => void onApplyUpdate(),
+              onRetry: () => void onDownloadUpdate(),
+              onOpenReleasePage: () => onOpenExternal?.(`${REPO_URL}/releases/latest`),
+              onSwitchToPortable: () => onSwitchToPortable(),
+              onRepairInstallation: () => onRepairInstallation(),
+              onChangeMode: mode => void onChangeUpdateMode(mode),
+            }
+          : undefined,
+      });
+      aboutCardSlot.replaceChildren(card);
+    };
+
+    const updateDataLocation = () => {
+      const nextState = dataLocationStateFromRuntime(getRuntimeInfo());
+      if (dataLocationHandle && nextState) {
+        dataLocationHandle.update({ state: nextState });
+      }
+    };
+
+    updateUpdater();
+
+    return {
+      updateUpdater,
+      updateDataLocation,
+      destroy() {
+        dataLocationHandle?.destroy();
+        dataLocationHandle = null;
+        aboutCardSlot.remove();
       },
-    });
-    container.appendChild(row);
+    };
   };
 
   return {
@@ -178,7 +285,7 @@ export function createWhatsNewController({
     openPostUpdate,
     openHistory,
     openUpdateOffer,
-    renderAboutRow,
+    mountAboutSection,
     isOpen: () => Boolean(activeModal),
     close,
   };

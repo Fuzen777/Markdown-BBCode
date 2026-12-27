@@ -11,6 +11,7 @@
     "core:window:allow-close",
     "core:window:allow-start-dragging",
     "fuzen-title-bar:default",
+    "fuzen-updater:default",
     "dialog:allow-open",
     "dialog:allow-save"
   ]

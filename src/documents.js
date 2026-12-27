@@ -13,6 +13,8 @@ export function normalizeOutlineMode(value) { return value === 'floating' || val
 export function normalizeLineNumbers(value) { return value === true; }
 export function normalizeAutoSyncMdbbcodeTxt(value) { return value === true; }
 export function normalizeTabCloseButton(value) { return value === 'off' ? 'off' : 'hover'; }
+export const UPDATE_MODES = ['manual', 'notify', 'download', 'auto'];
+export function normalizeUpdateMode(value) { return UPDATE_MODES.includes(value) ? value : 'notify'; }
 export function normalizeWhatsNewPreferences(value) {
   return {
     lastSeenVersion: typeof value?.lastSeenVersion === 'string' && value.lastSeenVersion.trim() ? value.lastSeenVersion.trim() : null,
@@ -43,7 +45,7 @@ export class DocumentStore {
     this.onExternalSync = onExternalSync;
     this.documents = [];
     this.pendingImports = [];
-    this.preferences = { ...colorPreferences(), dismissedPrompts: {}, findRegexSheet: false, linkSearch: normalizeLinkSearchSettings(), tabCloseButton: 'hover', ligatures: 'aesthetic', whatsNew: normalizeWhatsNewPreferences() };
+    this.preferences = { ...colorPreferences(), dismissedPrompts: {}, findRegexSheet: false, linkSearch: normalizeLinkSearchSettings(), tabCloseButton: 'hover', ligatures: 'aesthetic', whatsNew: normalizeWhatsNewPreferences(), updateMode: 'notify' };
     this.viewportWidth = 'page';
     this.bbcodeTarget = 'nexus';
     this.outlineMode = 'off';
@@ -61,12 +63,12 @@ export class DocumentStore {
   async restore() {
     const session = await this.backend.loadSession();
     if (!session) return;
-    if (!Array.isArray(session.documents) || ![1, 2].includes(session.version)) throw new Error('Unrecognized recovery data. Keep a copy of portable-data/session.json before resetting it.');
+    if (!Array.isArray(session.documents) || ![1, 2].includes(session.version)) throw new Error('Unrecognized recovery data. Keep a copy of data/session.json before resetting it.');
     if (session.version === 1) {
       this.pendingImports = session.documents.filter(documentRecord => documentRecord.content).map(documentRecord => ({ id: documentRecord.id, name: documentName(documentRecord), path: documentRecord.path, content: documentRecord.content }));
       return;
     }
-    this.preferences = { ...colorPreferences(session.preferences), dismissedPrompts: normalizeDismissedPrompts(session.preferences?.dismissedPrompts), findRegexSheet: Boolean(session.preferences?.findRegexSheet), linkSearch: normalizeLinkSearchSettings(session.preferences?.linkSearch), tabCloseButton: normalizeTabCloseButton(session.preferences?.tabCloseButton), ligatures: normalizeLigaturesMode(session.preferences?.ligatures), whatsNew: normalizeWhatsNewPreferences(session.preferences?.whatsNew) };
+    this.preferences = { ...colorPreferences(session.preferences), dismissedPrompts: normalizeDismissedPrompts(session.preferences?.dismissedPrompts), findRegexSheet: Boolean(session.preferences?.findRegexSheet), linkSearch: normalizeLinkSearchSettings(session.preferences?.linkSearch), tabCloseButton: normalizeTabCloseButton(session.preferences?.tabCloseButton), ligatures: normalizeLigaturesMode(session.preferences?.ligatures), whatsNew: normalizeWhatsNewPreferences(session.preferences?.whatsNew), updateMode: normalizeUpdateMode(session.preferences?.updateMode) };
     this.viewportWidth = normalizeViewportWidth(session.viewportWidth);
     this.bbcodeTarget = normalizeBBCodeTarget(session.bbcodeTarget);
     this.outlineMode = normalizeOutlineMode(session.outlineMode);
@@ -118,6 +120,7 @@ export class DocumentStore {
         savedColors: (this.preferences.savedColors || []).map(entry => ({ ...entry })),
         dismissedPrompts: { ...this.preferences.dismissedPrompts },
         whatsNew: normalizeWhatsNewPreferences(this.preferences.whatsNew),
+        updateMode: normalizeUpdateMode(this.preferences.updateMode),
       },
       viewportWidth: this.viewportWidth,
       bbcodeTarget: this.bbcodeTarget,

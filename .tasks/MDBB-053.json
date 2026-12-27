@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-053",
+  "aliases": [],
+  "title": "Adopt shared updater plugin and 4-level update control",
+  "description": "## Goal\nAdopt the shared updater (`Apps/DOCUMENTATION/Specs/Shared Updater.md`, `Fuzen-Kit v0.8.0+`) in Markdown BBCode.\n\n## Behavior\n- Replace custom updater code in `src-tauri/src/main.rs` and `scripts/generate-manifests.mjs` `portable-latest.json` with `tauri-plugin-fuzen-updater` + `@fuzen/ui/vanilla` (`createUpdaterController`, `createWhatsNewAboutCard` Option A).\n- Preserve `Portable.txt` and `portable-data/`; wire unsaved/conflicting document busy guard and document flush exit hook.\n- Keep bottom-bar version indicator bound to the shared controller.\n- Switch `.github/workflows/release.yml` to publish a single dual-target `latest.json` (`windows-x86_64` + `windows-x86_64-portable`).\n\n## Out of Scope\n- Replacing the bottom-bar indicator with Title Bar Option B unless desired later.\n\nPrerequisite: Release `Fuzen-Kit v0.8.0` via `/release`.",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [],
+  "order": 2000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "6560d39d-306c-44dd-bf1a-26d8b51126a2",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Onboarded Markdown BBCode 0.3.3 onto tauri-plugin-fuzen-updater v0.9.2 and fuzen-launch v0.9.2:\n- Replaced bespoke Win32 de-elevation with fuzen_launch::try_deelevate_current_process (keeping --graceful-close, --no-deelevate, MBB_NO_DEELEVATE).\n- Added legacy Portable.txt -> .meta.json and portable-data/ -> data/ migration (excluding webview/EBWebView locks), registry check, and restart-to-move data switcher.\n- Wired @fuzen/ui/tauri/vanilla createUpdaterController, Option 2 createWhatsNewAboutCard, and Option B createDataLocationRow in Settings -> About, preserving document flush and conflict refusal before apply/repair/move and updating #title-bar pill + footer status.\n- Updated scripts/package.mjs (.meta.json), scripts/generate-manifests.mjs (dual-target latest.json + legacy portable-latest.json), .github/workflows/release.yml (raw ### notes), and Apps/Publish-Portable.ps1 (preserve existing .meta.json).\n- Verified: 298/298 Node tests, ESLint, Vite build, 27/27 Rust tests, clippy -D warnings, 214/214 Playwright UI tests.",
+      "created_at": "2026-12-27T07:28:58Z",
+      "updated_at": "2026-12-27T07:28:58Z"
+    }
+  ],
+  "effort": "m",
+  "template": "improvement",
+  "review_since": "2026-12-27T07:28:58Z",
+  "changelog_entry": "**Automatic Updates & Portable Data** - Choose Manual, Notify, Download, or Auto updates directly in Settings → About, keep data beside the app with one inline restart-to-move switch, and safely guard updates and moves against open conflicts or save errors.",
+  "created_at": "2026-12-26T03:06:45Z",
+  "updated_at": "2026-12-27T07:28:58Z",
+  "closed_at": null
+}

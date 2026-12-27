@@ -54,6 +54,10 @@ export async function generateManifests({ version, tag, repo, nsisDir, portableZ
           signature: exeSignature,
           url: `${baseDownloadUrl}/${encodeURIComponent(exeName)}`,
         },
+        'windows-x86_64-portable': {
+          signature: zipSignature,
+          url: `${baseDownloadUrl}/${encodeURIComponent(basename(portableZip))}`,
+        },
       },
     };
     await writeFile(join(outDir, 'latest.json'), JSON.stringify(latestManifest, null, 2) + '\n', 'utf8');

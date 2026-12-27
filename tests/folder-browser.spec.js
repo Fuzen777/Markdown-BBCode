@@ -88,9 +88,10 @@ async function installFilesystemBridge(page, { dirs = [], files = {}, session = 
         }
         if (command === 'take_pending_paths') return window.fsMock.pendingPaths.splice(0);
         if (command === 'open_external_url' || command === 'finish_close') return;
-        if (command === 'app_runtime_info') return { version: '0.2.12', isPortable: true, executablePath: '' };
-        if (command === 'check_for_update') return { available: false, currentVersion: '0.2.12', latestVersion: '0.2.12', notes: '', isPortable: true };
-        if (command === 'install_update') return;
+        if (command === 'app_runtime_info') return { version: '0.2.12', isPortable: true, executablePath: '', installStatus: 'portable', dataLocation: 'local', dataFolder: 'D:\\Apps\\Markdown BBCode\\data', otherDataFolder: '', canUseLocalData: true };
+        if (command === 'plugin:fuzen-updater|get_state') return { phase: 'upToDate', mode: 'notify', copyKind: 'portable', canSelfUpdate: true, currentVersion: '0.2.12', targetVersion: null, downloadedBytes: 0, lastCheckedAt: null, idleTimeoutSecs: 30 };
+        if (command.startsWith('plugin:fuzen-updater|')) return null;
+        if (command === 'set_updater_busy' || command === 'open_data_folder' || command === 'move_data_location') return null;
         if (command === 'reveal_in_explorer') { window.fsMock.revealedPaths.push(args.path); return; }
         if (command === 'path_info') {
           const clean = norm(args.path);

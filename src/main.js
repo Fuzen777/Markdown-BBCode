@@ -2,8 +2,9 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
-import { DocumentStore, documentName, pathKey, outputPath, normalizeViewportWidth, normalizeBBCodeTarget, normalizeOutlineMode, normalizeLineNumbers, normalizeAutoSyncMdbbcodeTxt, normalizePropertiesPanel, normalizeTabCloseButton, normalizeLigaturesMode, normalizeWhatsNewPreferences, propertiesPanelCollapsed } from './documents.js';
+import { DocumentStore, documentName, pathKey, outputPath, normalizeViewportWidth, normalizeBBCodeTarget, normalizeOutlineMode, normalizeLineNumbers, normalizeAutoSyncMdbbcodeTxt, normalizePropertiesPanel, normalizeTabCloseButton, normalizeLigaturesMode, normalizeWhatsNewPreferences, normalizeUpdateMode, propertiesPanelCollapsed } from './documents.js';
 import { createWhatsNewController } from './whats-new.js';
+import { createUpdaterController } from '@fuzen/ui/tauri/vanilla';
 // Settings dialog, rule browser and project config discovery are dynamically imported on demand.
 import { MarkdownEditor } from './visual-editor.js';
 import { documentToBBCodeWithWarnings, hasDocumentContent, isMdbbcode, readDocumentSource, readBBCodeLintProperty, withBBCodeLintProperty, readLintDisableProperty, withLintDisableProperty, saveAsDialogFilters } from './document-format.js';
@@ -32,7 +33,7 @@ import { openPopupMenu } from './popup-menu.js';
 import { NEXUS_FONTS } from './fonts.js';
 import { installTitleBar, switchTheme } from './title-bar.js';
 import { installReorderDrag } from './reorder-drag.js';
-import { showToast } from './toasts.js';
+import { getToastHost, showToast } from './toasts.js';
 import { hiddenDrafts, removeDocuments, restoreDocuments } from './drafts.js';
 import { FileLinkIndex, normalizeLinkSearchSettings, linkTitleFromFile, resolveLocalLinkPath, resolveWikiLinkTarget } from './file-link-index.js';
 import { TabHistoryStore } from './tab-history.js';
@@ -63,8 +64,9 @@ const backend = {
   setThemePreference: theme => invoke('set_theme_preference', { theme }),
   loadStylePresets: () => invoke('load_style_presets'),
   saveStylePresets: presets => invoke('save_style_presets', { presets }),
-  checkForUpdate: () => invoke('check_for_update'),
-  installUpdate: () => invoke('install_update'),
+  setUpdaterBusy: busy => invoke('set_updater_busy', { busy }),
+  openDataFolder: () => invoke('open_data_folder'),
+  moveDataLocation: toLocal => invoke('move_data_location', { toLocal }),
 };
 const store = new DocumentStore(backend, render, handleExternalSync);
 let editor;
@@ -133,12 +135,31 @@ function recordTabActivation(documentId) {
   tabActivationHistory.push(documentId);
 }
 let startupComplete = false;
-let runtimeInfo = { version: '0.3.1', isPortable: true, executablePath: '' };
-let availableUpdate = null;
-let checkingUpdate = false;
+let runtimeInfo = { version: '0.3.3', isPortable: true, executablePath: '' };
+let updaterController = null;
+let updaterSnapshot = null;
 let installingUpdate = false;
-let updateCheckedUpToDate = false;
+let manualCheckDone = false;
+let lastUpdaterBusy = null;
 let whatsNew = null;
+
+function isUpdaterBusy() {
+  return Boolean(
+    closingWindow
+    || installingUpdate
+    || globalError
+    || anyDialogOpen()
+    || store.documents.some(documentRecord => Boolean(documentRecord.error) || (documentRecord.path && documentRecord.content !== documentRecord.savedContent)),
+  );
+}
+
+function syncUpdaterBusy() {
+  if (!startupComplete) return;
+  const busy = isUpdaterBusy();
+  if (busy === lastUpdaterBusy) return;
+  lastUpdaterBusy = busy;
+  void backend.setUpdaterBusy(busy).catch(() => {});
+}
 
 function errorMessage(error) { return error?.message || String(error); }
 
@@ -484,32 +505,40 @@ function renderFormatting() {
 }
 
 function renderUpdater() {
+  const snapshot = updaterSnapshot;
+  const phase = snapshot?.phase || 'upToDate';
+  const targetVersion = snapshot?.targetVersion || '';
+  const hasActionableUpdate = Boolean(targetVersion) && ['available', 'downloading', 'ready', 'applying'].includes(phase);
   const versionButton = elements['app-version'];
   if (versionButton) {
-    const version = runtimeInfo?.version || '0.3.1';
-    if (checkingUpdate) versionButton.textContent = 'Checking For Updates…';
-    else if (installingUpdate) versionButton.textContent = 'Updating…';
-    else if (availableUpdate?.available) versionButton.textContent = `v${version} · Update v${availableUpdate.latestVersion}`;
-    else if (updateCheckedUpToDate) versionButton.textContent = `v${version} · Up To Date`;
+    const version = runtimeInfo?.version || snapshot?.currentVersion || '0.3.3';
+    if (phase === 'checking') versionButton.textContent = 'Checking For Updates…';
+    else if (phase === 'downloading') versionButton.textContent = 'Downloading Update…';
+    else if (phase === 'applying' || installingUpdate) versionButton.textContent = 'Updating…';
+    else if (targetVersion && (phase === 'available' || phase === 'ready')) versionButton.textContent = `v${version} · Update v${targetVersion}`;
+    else if (phase === 'upToDate' && (manualCheckDone || Boolean(snapshot?.lastCheckedAt))) versionButton.textContent = `v${version} · Up To Date`;
     else versionButton.textContent = `v${version}`;
-    versionButton.disabled = checkingUpdate || installingUpdate;
-    versionButton.classList.toggle('has-update', Boolean(availableUpdate?.available));
-    versionButton.title = availableUpdate?.available
-      ? `Update v${availableUpdate.latestVersion} Ready`
+    versionButton.disabled = phase === 'checking' || phase === 'downloading' || phase === 'applying' || installingUpdate;
+    versionButton.classList.toggle('has-update', Boolean(targetVersion && (phase === 'available' || phase === 'ready')));
+    versionButton.title = targetVersion && (phase === 'available' || phase === 'ready')
+      ? `Update v${targetVersion} Ready`
       : 'Check For Updates';
   }
   const updateButton = elements['update-app'];
   if (updateButton) {
-    const hasUpdate = Boolean(availableUpdate?.available);
-    updateButton.hidden = !hasUpdate;
-    updateButton.disabled = installingUpdate;
-    const label = installingUpdate
+    updateButton.hidden = !hasActionableUpdate;
+    updateButton.disabled = installingUpdate || phase === 'downloading' || phase === 'applying';
+    const label = installingUpdate || phase === 'applying'
       ? 'Updating…'
-      : hasUpdate
-        ? `Update v${availableUpdate.latestVersion}`
-        : 'Update Available';
-    const details = availableUpdate?.notes || (
-      availableUpdate?.isPortable
+      : phase === 'downloading'
+        ? 'Downloading…'
+        : phase === 'ready'
+          ? `Restart v${targetVersion}`
+          : hasActionableUpdate
+            ? `Update v${targetVersion}`
+            : 'Update Available';
+    const details = snapshot?.notes || (
+      snapshot?.copyKind === 'portable'
         ? 'Download And Install Portable Update'
         : 'Download And Install App Update'
     );
@@ -709,6 +738,7 @@ function render() {
   renderViewportWidth();
   renderLineNumbers();
   renderUpdater();
+  syncUpdaterBusy();
   settingsDialog?.sync();
 }
 
@@ -1598,7 +1628,7 @@ function settingsHost() {
     loadPresetConfig: preset => loadPresetConfig(preset),
     loadStylePresets: async () => (await stylePresets()).loadStylePresets(backend),
     saveStylePresets: async presets => (await stylePresets()).saveStylePresets(backend, presets),
-    renderAboutRow: container => whatsNew?.renderAboutRow(container),
+    mountAboutSection: container => whatsNew?.mountAboutSection(container),
     openUrl: url => runAction(() => invoke('open_external_url', { url })),
   };
 }
@@ -2340,49 +2370,67 @@ async function closeWindow() {
   } finally { closingWindow = false; editor.readOnly(false); }
 }
 
-async function checkForUpdates(silent = false) {
-  if (checkingUpdate || installingUpdate) return;
-  checkingUpdate = true;
-  updateCheckedUpToDate = false;
-  renderUpdater();
-  try {
-    const info = await backend.checkForUpdate();
-    if (!silent && globalError) { globalError = ''; render(); }
-    if (info?.available) {
-      availableUpdate = info;
-      updateCheckedUpToDate = false;
-    } else {
-      availableUpdate = null;
-      if (!silent) updateCheckedUpToDate = true;
-    }
-  } catch (error) {
-    if (!silent) throw error;
-  } finally {
-    checkingUpdate = false;
-    renderUpdater();
-  }
+async function checkForUpdates() {
+  if (!updaterController) return;
+  manualCheckDone = true;
+  await updaterController.checkNow();
 }
 
 async function applyAppUpdate() {
-  if (installingUpdate || closingWindow) return false;
+  if (installingUpdate || closingWindow || !updaterController) return false;
   installingUpdate = true;
   globalError = '';
   renderUpdater();
+  syncUpdaterBusy();
   editor.readOnly(true);
   try {
     await flushDocumentsForShutdown();
     if (globalError || store.documents.some(documentRecord => documentRecord.error)) {
       return false;
     }
-    await backend.installUpdate();
-    availableUpdate = null;
-    updateCheckedUpToDate = true;
+    if (updaterSnapshot?.phase === 'available') {
+      await updaterController.download();
+      if (updaterSnapshot?.phase === 'failed') {
+        throw new Error(updaterSnapshot.errorMessage || 'Failed to download update.');
+      }
+      if (updaterSnapshot?.phase !== 'ready') {
+        return false;
+      }
+    }
+    await updaterController.apply();
     return true;
   } finally {
     installingUpdate = false;
     editor.readOnly(false);
     renderUpdater();
+    syncUpdaterBusy();
   }
+}
+
+async function switchToPortableSafe() {
+  if (!updaterController) return;
+  await updaterController.switchToPortable();
+  runtimeInfo = await backend.runtimeInfo().catch(() => runtimeInfo);
+  settingsDialog?.sync();
+}
+
+async function repairInstallationSafe() {
+  if (!updaterController) return;
+  await flushDocumentsForShutdown();
+  if (globalError || store.documents.some(documentRecord => documentRecord.error)) {
+    throw new Error('Resolve open conflicts or save errors before repairing the installation.');
+  }
+  await updaterController.repairInstallation();
+}
+
+async function moveDataLocationSafe(toLocal) {
+  await flushDocumentsForShutdown();
+  if (globalError || store.documents.some(documentRecord => documentRecord.error)) {
+    throw new Error('Resolve open conflicts or save errors before moving your data folder.');
+  }
+  lastUpdaterBusy = false;
+  await backend.setUpdaterBusy(false).catch(() => {});
+  await backend.moveDataLocation(toLocal);
 }
 
 // ==> Section 4 - Keyboard And Window Events <==
@@ -3194,26 +3242,73 @@ async function initialize() {
     draftsPanel.toggle();
   });
   whatsNew = createWhatsNewController({
-    getVersion: () => runtimeInfo?.version || '0.3.1',
+    getVersion: () => runtimeInfo?.version || '0.3.3',
     getPrefs: () => normalizeWhatsNewPreferences(store.preferences.whatsNew),
     updatePrefs: async patch => {
       store.preferences.whatsNew = normalizeWhatsNewPreferences({ ...store.preferences.whatsNew, ...patch });
       await persist();
     },
-    onInstallUpdate: () => applyAppUpdate(),
+    getUpdaterSnapshot: () => updaterSnapshot,
+    getRuntimeInfo: () => runtimeInfo,
+    onCheckForUpdates: () => void runAction(() => checkForUpdates()),
+    onDownloadUpdate: () => void runAction(() => updaterController?.download()),
+    onCancelDownload: () => void updaterController?.cancel(),
+    onApplyUpdate: () => applyAppUpdate(),
+    onChangeUpdateMode: mode => void runAction(() => updaterController?.setMode(normalizeUpdateMode(mode))),
+    onSwitchToPortable: () => runAction(() => switchToPortableSafe()),
+    onRepairInstallation: () => runAction(() => repairInstallationSafe()),
+    onMoveDataLocation: toLocal => moveDataLocationSafe(toLocal),
+    onOpenDataFolder: () => void runAction(() => backend.openDataFolder()),
     onOpenExternal: url => void runAction(() => invoke('open_external_url', { url })),
     onBeforeOpen: () => {
       if (elements['settings-dialog']?.open) elements['settings-dialog'].close();
       capture();
+      syncUpdaterBusy();
     },
     onAfterClose: () => {
       if (!anyDialogOpen()) void drainPendingPaths();
+      syncUpdaterBusy();
       editor.focus();
     },
   });
-  if (elements['app-version']) elements['app-version'].onclick = () => runAction(() => checkForUpdates(false));
+  updaterController = createUpdaterController({
+    onReadyToast: toast => {
+      const patchedToast = toast?.action
+        ? {
+            ...toast,
+            action: {
+              ...toast.action,
+              onClick: () => void runAction(() => applyAppUpdate()),
+            },
+          }
+        : toast;
+      getToastHost().show(patchedToast);
+    },
+    onResultToast: (toast, result) => {
+      if (
+        result?.outcome === 'updated'
+        && normalizeWhatsNewPreferences(store.preferences.whatsNew).showAfterUpdate !== false
+      ) {
+        return;
+      }
+      getToastHost().show(toast);
+    },
+    onOpenWhatsNew: () => whatsNew?.openHistory(),
+    onPersistMode: async mode => {
+      store.preferences.updateMode = normalizeUpdateMode(mode);
+      await persist();
+    },
+  });
+  updaterController.subscribe(snapshot => {
+    updaterSnapshot = snapshot;
+    renderUpdater();
+    settingsDialog?.sync();
+  });
+  if (elements['app-version']) elements['app-version'].onclick = () => runAction(() => checkForUpdates());
   if (elements['update-app']) elements['update-app'].onclick = () => {
-    if (availableUpdate?.available) whatsNew.openUpdateOffer(availableUpdate);
+    if (updaterSnapshot?.targetVersion && ['available', 'ready'].includes(updaterSnapshot.phase)) {
+      whatsNew.openUpdateOffer(updaterSnapshot);
+    }
   };
   titleBar = installTitleBar(elements['title-bar'], { onThemeChange: theme => void runAction(() => changeTheme(theme)) });
   void backend.getThemePreference().then(theme => {
@@ -3225,6 +3320,7 @@ async function initialize() {
   await listen('open-files', () => { void drainPendingPaths(); });
   for (const dialog of document.querySelectorAll('dialog')) {
     dialog.addEventListener('close', () => {
+      syncUpdaterBusy();
       if (!anyDialogOpen()) void drainPendingPaths();
     });
   }
@@ -3265,8 +3361,8 @@ async function initialize() {
   });
   setInterval(runExternalCheck, 3000);
   document.documentElement.dataset.ready = 'true';
+  syncUpdaterBusy();
   void whatsNew.maybeShowOnStartup();
-  setTimeout(() => { if (!closingWindow && !installingUpdate) void checkForUpdates(true); }, 3000);
 }
 
 initialize().catch(error => {

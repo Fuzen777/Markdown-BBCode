@@ -114,13 +114,13 @@ try {
   await page.screenshot({ path: 'test-results/native-window.png' });
   await page.evaluate(() => window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event: 'request-close', payload: null }));
   await applicationExit;
-  const recoverySession = JSON.parse(await readFile(resolve(testDirectory, 'portable-data/session.json'), 'utf8'));
+  const recoverySession = JSON.parse(await readFile(resolve(testDirectory, 'data/session.json'), 'utf8'));
   expect(recoverySession.documents.some(documentRecord => documentRecord.content.includes('Autosaved through Rust'))).toBe(true);
   expect(recoverySession.version).toBe(2);
   expect(recoverySession.pendingImports[0].content).toBe('[b]Recovered legacy draft[/b]');
-  const legacyBackup = JSON.parse(await readFile(resolve(testDirectory, 'portable-data/session-v1-backup.json'), 'utf8'));
+  const legacyBackup = JSON.parse(await readFile(resolve(testDirectory, 'data/session-v1-backup.json'), 'utf8'));
   expect(legacyBackup).toEqual(legacySession);
-  expect(recoverySession.preferences).toEqual({ lastColor: '#123456', colorMode: 'rgb' });
+  expect(recoverySession.preferences).toMatchObject({ lastColor: '#123456', colorMode: 'rgb', updateMode: 'notify' });
   await browser.close();
   const restartPortServer = createServer();
   restartPortServer.listen(0, '127.0.0.1');

@@ -77,7 +77,7 @@ jobs:
                 if ($line -match '^## ') { break }
                 $line
               }
-              $notes = (($section -join "`n").Trim()) -replace '(?m)^###\s', '## '
+              $notes = ($section -join "`n").Trim()
             }
           }
           if (-not $notes) {

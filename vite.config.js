@@ -18,6 +18,6 @@ export default defineConfig({
   optimizeDeps: { include: ['markdownlint/sync', 'markdownlint', '@tiptap/pm/state', '@tiptap/pm/view'] },
   server: {
     // Portable WebView2 caches contain locked files and are not frontend inputs.
-    watch: { ignored: ['**/release/**', '**/portable-data/**', '**/test-results/**', '**/src-tauri/target/**'] },
+    watch: { ignored: ['**/release/**', '**/portable-data/**', '**/data/**', '**/test-results/**', '**/src-tauri/target/**'] },
   },
 });

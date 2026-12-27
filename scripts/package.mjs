@@ -28,11 +28,17 @@ export async function stagePortableFiles({ destinationDir, exeSource }) {
   await rm(join(destinationDir, 'BBCode Editor.exe'), { force: true }).catch(() => {});
   await cp('README.md', join(destinationDir, 'README.md'), { force: true });
   await copyPackageLicenses(destinationDir);
-  await writeFile(
-    join(destinationDir, 'Portable.txt'),
-    'Keep this folder writable. Settings, recovery drafts, and the WebView2 cache are created in portable-data beside the executable. Microsoft Edge WebView2 Runtime is required.\r\n',
-    'utf8',
-  );
+  const metaPath = join(destinationDir, '.meta.json');
+  const hasExistingMeta = await stat(metaPath).then(() => true, () => false);
+  if (!hasExistingMeta) {
+    const metaContent = JSON.stringify({
+      schemaVersion: 1,
+      installKind: 'portable',
+      dataLocation: 'local',
+      _note: 'Managed by Fuzen-Kit. Controls install metadata and data storage location.',
+    }, null, 2) + '\n';
+    await writeFile(metaPath, metaContent, 'utf8');
+  }
   return destExe;
 }
 
