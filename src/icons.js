@@ -45,13 +45,15 @@ export function initializeIcons() {
     export: 'file_export', copy: 'content_copy', 'choose-color': 'arrow_drop_down',
     'files-toggle': 'dock_to_left', 'shortcuts-help': 'help', 'more-actions': 'more_horiz', 'settings-open': 'settings',
     'target-nexus': 'NexusMods', 'target-steam': 'Steam',
+    visual: 'preview', hybrid: 'edit_note', source: 'data_object',
     'find-toggle': 'search', 'preview-bbcode': 'preview', 'preview-close': 'close',
     'find-prev': 'arrow_upward', 'find-next': 'arrow_downward', 'find-close': 'close',
   };
+  const modeTooltips = { visual: 'Visual Mode', hybrid: 'Hybrid Mode', source: 'Source Mode' };
   const formats = { bold: 'format_bold', italic: 'format_italic', underline: 'format_underlined', strike: 'format_strikethrough', highlight: 'ink_highlighter', bullet: 'format_list_bulleted', numbered: 'format_list_numbered', task: 'checklist', table: 'table', callout: 'info', quote: 'format_quote', code: 'code', link: 'link', image: 'image', spoiler: 'visibility_off', center: 'format_align_center', right: 'format_align_right', clear: 'format_clear' };
   for (const [id, name] of Object.entries(actions)) {
     const button = document.getElementById(id);
-    setButtonIcon(button, name, undefined, button.title || button.textContent.trim());
+    setButtonIcon(button, name, undefined, modeTooltips[id] || button.title || button.textContent.trim());
   }
   for (const button of document.querySelectorAll('[data-format]')) setButtonIcon(button, formats[button.dataset.format], undefined, button.title || button.textContent.trim());
   document.getElementById('update-app').prepend(createIcon('download'));
