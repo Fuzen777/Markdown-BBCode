@@ -4,13 +4,13 @@
 import { segmentMarkdown } from './markdown.js';
 
 // Markup that a reader doesn't see, skipped as a whole where the visible text doesn't continue with it.
-const HIDDEN_MARKUP = /\[\^[^\][\s]+\]:|!\[[^\]\n]*\]\([^)\n]*\)|\]\((?:[^()\n]|\([^()\n]*\))*\)|\[\[[^\]|\n]*\||\[![\w-]+\][^\n]*|<!--[\s\S]*?-->|<\/?[a-z][^>\n]*>|&#?\w+;/iy;
+const HIDDEN_MARKUP = /\[\^[^\][\s]+\]:|!\[[^\]\n]*\]\([^)\n]*\)|\]\((?:[^()\n]|\([^()\n]*\))*\)|\]\[[^\]\n]*\]|\[\[[^\]|\n]*\||\[![\w-]+\][^\n]*|<!--[\s\S]*?-->|<\/?[a-z][^>\n]*>|&#?\w+;/iy;
 // Stands for an image, an equation or a footnote reference in a node's text.
 const OBJECT = '\uFFFC';
-const OBJECT_MARKUP = /[^\p{L}\p{N}]*?(!\[[^\]\n]*\]\([^)\n]*\)|<img[^>\n]*>|\$\$?(?:\\.|[^\\$\n])+\$\$?|\[\^[^\][\s]+\](?!:))/iuy;
+const OBJECT_MARKUP = /[^\p{L}\p{N}]*?(!\[[^\]\n]*\](?:\([^)\n]*\)|\[[^\]\n]*\])|<img[^>\n]*>|\$\$?(?:\\.|[^\\$\n])+\$\$?|\[\^[^\][\s]+\](?!:))/iuy;
 const SPACE_AFTER_MARKUP = /[^\p{L}\p{N}\s]*\s/uy;
 
-const NODE_KINDS = { bulletList: 'list', orderedList: 'list', codeBlock: 'code', htmlBlock: 'html', htmlComment: 'html', horizontalRule: 'hr', image: 'paragraph', toggleBlock: 'toggle' };
+const NODE_KINDS = { bulletList: 'list', orderedList: 'list', codeBlock: 'code', htmlBlock: 'html', htmlComment: 'html', rawBlock: 'def', horizontalRule: 'hr', image: 'paragraph', toggleBlock: 'toggle' };
 const TOKEN_KINDS = { bulletList: 'list', orderedList: 'list', codeBlock: 'code', htmlComment: 'html', htmlBlock: 'html', text: 'paragraph', horizontalRule: 'hr' };
 
 // Where each character of `visible` is in `raw` (whitespace is loose). `matched` is false when some of it isn't there.

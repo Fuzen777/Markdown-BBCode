@@ -15,7 +15,7 @@ import { SearchHighlight } from './find-replace.js';
 import { Ligatures } from './ligatures.js';
 import { EditingCraft, PASTED_CONTENT_META } from './editing-craft.js';
 import { getCodeHighlighter, loadCodeHighlighter } from './code-highlight-loader.js';
-import { steamDocumentToBBCodeParts, RAW_HTML_WARNING, WIKI_LINK_WARNING, isRawInlineHtml, withoutRawInlineHtml, isWikiLink, withoutWikiLink, isInlineHtmlComment, withoutNestedHtmlComments } from './steam-bbcode.js';
+import { steamDocumentToBBCodeParts, RAW_HTML_WARNING, RAW_BLOCK_WARNING, WIKI_LINK_WARNING, isHiddenBlock, isRawInlineHtml, withoutRawInlineHtml, isWikiLink, withoutWikiLink, isInlineHtmlComment, withoutNestedHtmlComments } from './steam-bbcode.js';
 import { codeFenceFor, matchOpeningFence, isClosingFence } from './code-fence.js';
 import { MarkdownManager } from '@tiptap/markdown';
 import { VisualListItems, indentAcrossListBoundary } from './visual-list-items.js';
@@ -27,7 +27,8 @@ import { HIGHLIGHT_SPAN, HIGHLIGHT_WARNING } from './highlight-syntax.js';
 import { INTERNAL_LINK_WARNING, isInternalAnchorHref } from './heading-links.js';
 import { isCdnImageUrl } from './image-loader.js';
 import { Marked } from 'marked';
-import { HtmlComment, HtmlBlock, isRawBlockType } from './html-block.js';
+import { HtmlComment, HtmlBlock, RawBlock, isRawBlockType } from './html-block.js';
+import { LinkReferences, groupDefinitions, isLinkDefinitions, referenceOf, withReferenceLabels } from './link-references.js';
 import { MATH_WARNING, MathBlock, MathInline, containsMath, escapeMathInText, isMathNode, isRawInline, withoutMath } from './math.js';
 import { FOOTNOTE_WARNING, FootnoteDefinition, FootnoteReference, containsFootnote, footnoteBlocks, rememberFootnotes } from './footnotes.js';
 import { isStandaloneHtmlComment } from './html-sanitize.js';
@@ -717,7 +718,7 @@ export function parsePastedMarkdown(rawText, html = '') {
   try {
     const parsed = parseMarkdown(rawText);
     // Pasted HTML source stays literal text rather than becoming a rendered HTML block.
-    if (containsNodeType(parsed, 'htmlBlock')) return null;
+    if (containsNodeType(parsed, 'htmlBlock') || containsNodeType(parsed, 'rawBlock')) return null;
     return hasExplicitMarkdown(parsed, rawText) ? parsed : null;
   } catch {
     return null;
@@ -760,7 +761,7 @@ export function stripMarkdownFormatting(rawText) {
   }
   try {
     const parsed = parseMarkdown(normalized);
-    if (!hasExplicitMarkdown(parsed, normalized)) return normalized;
+    if (containsNodeType(parsed, 'rawBlock') || !hasExplicitMarkdown(parsed, normalized)) return normalized;
     const stripped = extractPlainTextFromJson(parsed);
     return stripped || normalized;
   } catch {
@@ -933,7 +934,7 @@ function markTightHeadings(tokens) {
       ? trailingSeparatorNewlines(token) + leadingSeparatorNewlines(next)
       : 0;
     const isTightNext = Boolean(next && next.type !== 'space' && gapNewlines < 2);
-    if ((token.type === 'html' && token.block) || token.type === 'mathBlock' || token.type === 'footnoteDefinition') {
+    if ((token.type === 'html' && token.block) || token.type === 'def' || token.type === 'rawBlock' || token.type === 'mathBlock' || token.type === 'footnoteDefinition') {
       const previous = tokens[index - 1];
       const gapBefore = previous && previous.type !== 'space'
         ? trailingSeparatorNewlines(previous) + leadingSeparatorNewlines(token)
@@ -977,6 +978,12 @@ const EditorStarterKit = StarterKit.extend({
       }
       if (extension.name === 'link') {
         return extension.extend({
+          addAttributes() { return { ...this.parent?.(), reference: { default: null, rendered: false } }; },
+          parseMarkdown: (token, helpers) => helpers.applyMark('link', helpers.parseInline(token.tokens || []), { href: token.href, title: token.title || null, reference: referenceOf(token) }),
+          renderMarkdown(node, helpers) {
+            const { href, reference } = node.attrs || {};
+            return reference && reference.href === href ? `[${helpers.renderChildren(node)}${reference.ending}` : this.parent?.(node, helpers);
+          },
           renderHTML({ HTMLAttributes }) {
             const spec = this.parent?.({ HTMLAttributes });
             if (!Array.isArray(spec)) return spec;
@@ -1377,9 +1384,21 @@ const BoundedTaskList = TaskList.extend({
   },
 });
 
+const ReferenceImage = Image.extend({
+  addAttributes() { return { ...this.parent?.(), reference: { default: null, rendered: false } }; },
+  parseMarkdown: (token, helpers) => {
+    const reference = referenceOf(token);
+    return helpers.createNode('image', { src: token.href, title: token.title, alt: token.text, reference: reference && { ...reference, raw: token.raw, alt: token.text } });
+  },
+  renderMarkdown(node) {
+    const { src, alt, reference } = node.attrs || {};
+    return reference && reference.href === src && reference.alt === alt ? reference.raw : this.parent?.(node);
+  },
+});
+
 export const editorExtensions = [
   EditorStarterKit.configure({ trailingNode: false, link: { openOnClick: false, autolink: false } }),
-  Image.configure({ inline: true, allowBase64: false, HTMLAttributes: { referrerpolicy: 'no-referrer' } }), RawInlineHtml, HtmlComment, HtmlBlock, MathInline, MathBlock, FootnoteReference, FootnoteDefinition, WikiLink, Highlight, InlineSpoiler, SpoilerBlock, CenterBlock, RightBlock, TextColor, FontFamily, Callout, ToggleSummary, ToggleBlock,
+  ReferenceImage.configure({ inline: true, allowBase64: false, HTMLAttributes: { referrerpolicy: 'no-referrer' } }), RawInlineHtml, HtmlComment, HtmlBlock, RawBlock, LinkReferences, MathInline, MathBlock, FootnoteReference, FootnoteDefinition, WikiLink, Highlight, InlineSpoiler, SpoilerBlock, CenterBlock, RightBlock, TextColor, FontFamily, Callout, ToggleSummary, ToggleBlock,
   BoundedTaskList, TaskItem.configure({ nested: true }), EditorTable, TableRow, TableCell, TableHeader, SearchHighlight, Ligatures, CodeHighlight, BlockHighlight, ActivePlaceholder, SmartUrlPaste, MarkdownPaste, EditingCraft, ListIndentShortcuts, VisualListItems, UniversalBlockInputRules,
 ];
 // The upstream serializer does not know that literal pipes delimit our custom spoiler marks.
@@ -1388,6 +1407,7 @@ export const editorExtensions = [
 // Marked's block `html` tokens become htmlComment/htmlBlock tokens (src/html-block.js), keeping
 // their source without the line terminator and the spacing markTightHeadings recorded.
 function htmlBlockToken(token) {
+  if (token?.type === 'def' || token?.type === 'rawBlock') return { ...token, type: 'rawBlock', raw: token.raw.replace(/\n+$/, '') };
   if (token?.type !== 'html' || !token.block) return token;
   const raw = token.raw.replace(/\n+$/, '');
   return {
@@ -1410,23 +1430,30 @@ function isTightBoundary(previous, next) {
 class EditorMarkdownManager extends MarkdownManager {
   // Literal equals signs are escaped only where they would read as a highlight, so `a == b` stays as typed.
   escapeMarkdownSyntax(text) { return escapeMathInText(super.escapeMarkdownSyntax(text)).replaceAll('|', '\\|').replace(new RegExp(HIGHLIGHT_SPAN.source, 'g'), '\\==$1=='); }
-  parseValidated(markdown, validateTokenFn) {
+  // `finish` completes and checks the document. When it fails, each top-level block is tried alone, and one that fails becomes a
+  // raw block, so that the others stay editable.
+  parseValidated(markdown, finish) {
     if (!this.hasMarked()) throw new Error('No marked instance available for parsing');
     const previousParseLexer = this.activeParseLexer;
     const parseLexer = this.createLexer();
     this.activeParseLexer = parseLexer;
     try {
       const tokens = parseLexer.lex(markdown);
-      validateTokenFn?.(tokens);
-      return {
-        type: 'doc',
-        content: this.parseTokens(tokens, true),
-      };
+      const read = list => finish({ type: 'doc', content: this.parseTokens(list, true) });
+      try {
+        return read(tokens);
+      } catch {
+        return read(tokens.map(token => {
+          if (token.type === 'space') return token;
+          try { read([token]); return token; } catch { return { type: 'rawBlock', raw: token.raw }; }
+        }));
+      }
     } finally {
       this.activeParseLexer = previousParseLexer;
     }
   }
   parseTokens(tokens, parseImplicitEmptyParagraphs = false) {
+    tokens = groupDefinitions(tokens);
     markTightHeadings(tokens);
     return super.parseTokens(tokens.map(htmlBlockToken), parseImplicitEmptyParagraphs);
   }
@@ -1460,6 +1487,7 @@ class EditorMarkdownManager extends MarkdownManager {
       return result;
     }
     // An equation or a footnote reference inside formatting is written like text, or the formatting would close and reopen around it.
+    if (Array.isArray(nodeOrNodes)) nodeOrNodes = withReferenceLabels(nodeOrNodes, text => this.escapeMarkdownSyntax(text));
     if (Array.isArray(nodeOrNodes) && nodeOrNodes.some(isRawInline)) {
       nodeOrNodes = nodeOrNodes.map(node => (isRawInline(node) ? { type: 'text', text: node.attrs.raw, marks: node.marks, isRaw: true } : node));
     }
@@ -1477,44 +1505,9 @@ export function normalizeNodeJson(json) {
   return node.toJSON();
 }
 
-function validateTokens(tokens) {
-  for (const token of tokens) {
-    if (token.type === 'def') throw new Error('Reference definitions are preserved in Source or Hybrid mode.');
-    if (token.header) token.header.forEach(cell => validateTokens(cell.tokens || []));
-    if (token.rows) token.rows.forEach(row => row.forEach(cell => validateTokens(cell.tokens || [])));
-    if (token.nestedTokens) validateTokens(token.nestedTokens);
-    if (token.tokens) validateTokens(token.tokens);
-    if (token.items) validateTokens(token.items);
-  }
-}
-
-// Adds the 1-based body line (and a stable `kind`) to a parse failure so the Visual fallback
-// notice can say where it happened (see src/editor-errors.js).
-function annotateParseError(error, kind, line) {
-  const annotated = error instanceof Error ? error : new Error(String(error));
-  annotated.parseKind ??= kind;
-  if (line && !annotated.line) annotated.line = line;
-  return annotated;
-}
-
-function lineOfOffset(text, offset) {
-  let line = 1;
-  for (let index = text.indexOf('\n'); index >= 0 && index < offset; index = text.indexOf('\n', index + 1)) line++;
-  return line;
-}
-
 export function parseMarkdown(source) {
   const normalized = source.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
   rememberFootnotes(normalized);
-  const documentModel = markdownManager.parseValidated(normalized, topLevelTokens => {
-    let tokenOffset = 0;
-    for (const token of topLevelTokens) {
-      try { validateTokens([token]); }
-      catch (error) { throw annotateParseError(error, token.type === 'def' ? 'reference' : 'html', lineOfOffset(normalized, tokenOffset + (token.raw?.length - token.raw?.trimStart().length || 0))); }
-      tokenOffset += token.raw?.length || 0;
-    }
-  });
-  if (!documentModel.content?.length) documentModel.content = [{ type: 'paragraph' }];
   const normalizeBlocks = node => {
     node.content?.forEach(normalizeBlocks);
     if (!['doc', 'blockquote', 'listItem', 'centerBlock', 'rightBlock', 'spoilerBlock', 'callout', 'toggleBlock', 'taskItem', 'tableCell', 'tableHeader', 'footnoteDefinition'].includes(node.type)) return;
@@ -1540,22 +1533,13 @@ export function parseMarkdown(source) {
     }
     node.content = children.length ? children.map(({ inlineGroup, ...child }) => { void inlineGroup; return child; }) : [{ type: 'paragraph' }];
   };
-  normalizeBlocks(documentModel);
-  try {
-    const validated = documentSchema.nodeFromJSON(documentModel);
-    validated.check();
-    return validated.toJSON();
-  } catch (error) {
-    // Locate the first top-level block the schema rejects; blocks map to the n-th non-space source segment.
-    let failing = -1;
-    (documentModel.content || []).some((child, index) => {
-      try { documentSchema.nodeFromJSON(child).check(); return false; }
-      catch { failing = index; return true; }
-    });
-    const segment = failing >= 0 ? segmentMarkdown(normalized).filter(block => block.type !== 'space')[failing] : null;
-    const kind = /Invalid collection of marks/.test(error?.message || '') ? 'marks' : 'schema';
-    throw annotateParseError(error, kind, segment ? lineOfOffset(normalized, segment.start) : null);
-  }
+  return markdownManager.parseValidated(normalized, documentModel => {
+    if (!documentModel.content?.length) documentModel.content = [{ type: 'paragraph' }];
+    normalizeBlocks(documentModel);
+    const checked = documentSchema.nodeFromJSON(documentModel);
+    checked.check();
+    return checked.toJSON();
+  });
 }
 
 export function serializeMarkdown(documentModel) {
@@ -1771,6 +1755,7 @@ export function bbcodeNode(node, allowEmbed = true) {
     case 'horizontalRule': return '[line]';
     case 'htmlComment': return '';
     case 'htmlBlock': return node.attrs?.raw || '';
+    case 'rawBlock': return isHiddenBlock(node) ? '' : node.attrs?.raw || '';
     case 'footnoteDefinition': return joinNexusBlocks(footnoteBlocks(node), false);
     case 'image': {
       const imgTag = `[img]${safeUrl(node.attrs.src)}[/img]`;
@@ -1874,7 +1859,8 @@ export function segmentMarkdown(source) {
       }
       continue;
     }
-    if (token.type === 'taskList' && blocks.at(-1)?.type === 'taskList') {
+    const continues = token.type === 'def' && blocks.at(-1)?.type === 'def' && !/\n\s*\n$/.test(blocks.at(-1).raw);
+    if (continues || (token.type === 'taskList' && blocks.at(-1)?.type === 'taskList')) {
       blocks.at(-1).end = end;
       blocks.at(-1).raw = source.slice(blocks.at(-1).start, end);
       continue;
@@ -1930,8 +1916,8 @@ function extractTopLevelExtraBlanks(source, content, separatorNewlines) {
       if (seenContent) spaces++;
       continue;
     }
-    // A comment is dropped from the export: the blank lines around it count once, not twice.
-    if (segment.type === 'html' && isStandaloneHtmlComment(segment.raw)) {
+    // A comment or link definitions are dropped from the export: the blank lines around them count once, not twice.
+    if ((segment.type === 'html' && isStandaloneHtmlComment(segment.raw)) || (segment.type === 'def' && isLinkDefinitions(segment.raw))) {
       spacesBeforeSkipped = Math.max(spacesBeforeSkipped, spaces);
       spaces = 0;
       continue;
@@ -1964,9 +1950,9 @@ function extractTopLevelExtraBlanks(source, content, separatorNewlines) {
   return extras;
 }
 
-// A top-level HTML comment: an empty chunk with no separators around it, so it adds no lines.
+// A top-level HTML comment or link definitions: an empty chunk with no separators around it, so it adds no lines.
 function isExportedAsNothing(node) {
-  return node?.type === 'htmlComment';
+  return isHiddenBlock(node);
 }
 
 // `headingRuns` (Nexus only) replaces the source's blank lines after a heading with the ones Visual shows: see headingBlankRuns.
@@ -2020,6 +2006,7 @@ function convertMarkdownToBBCode(source, target) {
     if (node.type === 'taskList') warnings.add('Task checkboxes are exported as text, not interactive controls.');
     if (node.type === 'callout') warnings.add('Callouts are exported as titled quotes; collapsible callouts use spoilers.');
     if ((isRawInlineHtml(node) && !isInlineHtmlComment(node)) || node.type === 'htmlBlock') warnings.add(RAW_HTML_WARNING);
+    if (node.type === 'rawBlock' && !isHiddenBlock(node)) warnings.add(RAW_BLOCK_WARNING);
     if (isWikiLink(node)) warnings.add(WIKI_LINK_WARNING);
     if (isMermaidBlock(node)) warnings.add(MERMAID_WARNING);
     if ((node.marks || []).some(mark => mark.type === 'highlight')) warnings.add(HIGHLIGHT_WARNING);

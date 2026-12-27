@@ -2,6 +2,7 @@
 import { calloutTitle } from './callout.js';
 import { HIGHLIGHT_WARNING } from './highlight-syntax.js';
 import { MERMAID_WARNING, isMermaidBlock } from './mermaid.js';
+import { isLinkDefinitions } from './link-references.js';
 import { MATH_WARNING as mathWarning } from './math.js';
 import { FOOTNOTE_WARNING as footnoteWarning, footnoteBlocks } from './footnotes.js';
 import { INTERNAL_LINK_WARNING, isInternalAnchorHref } from './heading-links.js';
@@ -20,6 +21,7 @@ const RIGHT_WARNING = 'Right alignment has no Steam BBCode tag; alignment was re
 const ORDERED_START_WARNING = 'Steam ordered lists always start at 1.';
 // Shared with the Nexus exporter in src/markdown.js.
 export const RAW_HTML_WARNING = 'Raw HTML is exported as plain text.';
+export const RAW_BLOCK_WARNING = 'Markdown that could not be read is exported as plain text.';
 export const WIKI_LINK_WARNING = 'Wiki backlinks have no BBCode target; their display text was exported as plain text.';
 export const INLINE_CODE_WARNING = 'Inline code has no Steam BBCode tag; it was exported as plain text.';
 
@@ -36,6 +38,11 @@ export function isInlineHtmlComment(node) {
   return (node.marks || []).some(mark => mark.type === 'rawInlineHtml' && mark.attrs?.comment);
 }
 
+// A block with nothing to export: a comment, or link definitions (their links have the addresses).
+export function isHiddenBlock(node) {
+  return node?.type === 'htmlComment' || (node?.type === 'rawBlock' && isLinkDefinitions(node.attrs?.raw || ''));
+}
+
 // HTML comments are not content: exports drop them. Top-level comments stay in the list (as empty
 // chunks the assembler skips) so block indexes keep matching the source; nested ones are removed.
 export function withoutNestedHtmlComments(node) {
@@ -43,7 +50,7 @@ export function withoutNestedHtmlComments(node) {
   return {
     ...node,
     content: node.content
-      .filter(child => child.type !== 'htmlComment' && !(child.type === 'text' && isInlineHtmlComment(child)))
+      .filter(child => !isHiddenBlock(child) && !(child.type === 'text' && isInlineHtmlComment(child)))
       .map(withoutNestedHtmlComments),
   };
 }
@@ -367,6 +374,10 @@ function steamBlockNode(node, warnings, allowEmbed = true) {
     }
     case 'htmlComment': return '';
     case 'footnoteDefinition': return joinSteamBlocks(footnoteBlocks(node), warnings, false);
+    case 'rawBlock':
+      if (isHiddenBlock(node)) return '';
+      warnings.add(RAW_BLOCK_WARNING);
+      return escapeSteamBbcode(node.attrs?.raw || '');
     case 'htmlBlock':
       warnings.add(RAW_HTML_WARNING);
       return escapeSteamBbcode(node.attrs?.raw || '');

@@ -1296,3 +1296,46 @@ test('Hybrid footnotes: jump both ways without opening a block, and add one', as
   expect(source).toMatch(/^First\[\^2\]\[\^1\]/);
   expect(source).toMatch(/\[\^note\]: Another\n\[\^2\]: New one\n$/);
 });
+
+test('Visual opens a document with reference links, and the arrow keys go in and out of its definitions', async ({ page }) => {
+  await openDocument(page, 'See [a][r] and [other](https://b.c).\n\n[r]: https://x.y\n[q]: https://q.q\n\nEnd\n', 'visual');
+  await expect(page.locator('#visual-editor .tiptap a').first()).toHaveAttribute('href', 'https://x.y');
+  const raw = page.locator('#visual-editor .raw-markdown');
+  await expect(raw).toHaveCount(1);
+  await page.locator('#visual-editor .tiptap > p').first().click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('ArrowDown');
+  const code = page.getByRole('textbox', { name: 'Markdown Block Source' });
+  await expect(code).toBeFocused();
+  await page.keyboard.press('End');
+  await page.keyboard.type('/new');
+  await page.keyboard.press('ArrowDown');
+  await expect(code).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(code).toHaveCount(0);
+  await page.keyboard.type('The ');
+  await expect(page.locator('#visual-editor .tiptap a').first()).toHaveAttribute('href', 'https://x.y/new');
+  await page.keyboard.press('Home');
+  await page.keyboard.press('ArrowUp');
+  await expect(code).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('Home');
+  await page.keyboard.press('ArrowLeft');
+  await expect(code).toHaveCount(0);
+  await page.keyboard.type('!');
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.locator('#markdown-source')).toHaveValue('See [a][r] and [other](https://b.c).!\n\n[r]: https://x.y/new\n[q]: https://q.q\n\nThe End\n');
+});
+
+test('raw Markdown edited into a paragraph becomes one, and links outlive their definition', async ({ page }) => {
+  await openDocument(page, 'See [a][r].\n\n[r]: https://x.y\n', 'visual');
+  await page.locator('#visual-editor .raw-markdown').click();
+  const code = page.getByRole('textbox', { name: 'Markdown Block Source' });
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type('Now **bold**');
+  await page.keyboard.press('Escape');
+  await expect(code).toHaveCount(0);
+  await expect(page.locator('#visual-editor .tiptap strong')).toHaveText('bold');
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.locator('#markdown-source')).toHaveValue('See [a](https://x.y).\n\nNow **bold**\n');
+});

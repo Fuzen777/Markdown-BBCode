@@ -195,7 +195,7 @@ test('unsupported markup inside task items and table cells is never silently dro
   const itemHtml = serializeMarkdown(parseMarkdown('- [ ] Item\n\n  <script>Bad</script>'));
   assert.equal(itemHtml, '- [ ] Item\n  <script>Bad</script>');
   assert.equal(serializeMarkdown(parseMarkdown(itemHtml)), itemHtml);
-  assert.throws(() => parseMarkdown('[reference]: https://example.com'), /Reference/);
+  assert.equal(serializeMarkdown(parseMarkdown('[reference]: https://example.com')), '[reference]: https://example.com');
 });
 
 test('source blocks retain every byte, CRLF separators and whole enclosing containers', () => {

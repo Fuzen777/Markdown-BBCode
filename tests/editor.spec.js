@@ -1971,14 +1971,14 @@ test('Visual opens bold, italic and linked inline code and switching modes keeps
 });
 
 test('a document Visual cannot open falls back to Source with a coded error notice and still saves', async ({ page }) => {
-  const source = '# Title\n\nIntro [a][r]\n\n[r]: https://example.com\n';
+  const source = '---\nbad: [\n---\n# Title\n';
   await setSource(page, source);
   await page.getByRole('button', { name: 'Visual', exact: true }).click();
   const notice = page.locator('#notice');
   await expect(notice).toBeVisible();
   await expect(notice).toHaveClass(/error/);
-  await expect(notice).toHaveAttribute('data-error-code', 'MBB-VISUAL-003');
-  await expect(page.locator('#notice-text')).toHaveText("Visual mode can't open this document (MBB-VISUAL-003: reference link definitions at line 5). Source view keeps it unchanged.");
+  await expect(notice).toHaveAttribute('data-error-code', 'MBB-VISUAL-004');
+  await expect(page.locator('#notice-text')).toHaveText("Visual mode can't open this document (MBB-VISUAL-004: invalid YAML front matter). Source view keeps it unchanged.");
   await expect(page.getByRole('button', { name: 'Source', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue(source);
   await saveDraft(page);

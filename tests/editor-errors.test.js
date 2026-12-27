@@ -49,7 +49,9 @@ test('parse failures carry a line and map to stable MBB codes', () => {
   assert.equal(described.code, 'MBB-VISUAL-002');
   assert.equal(described.line, 8);
   assert.equal(described.message, "Visual mode can't open this document (MBB-VISUAL-002: unsupported or unfinished HTML at line 8). Source view keeps it unchanged.");
-  const reference = (() => { try { parseMarkdown('Text [a][r]\n\n[r]: https://x.y\n'); } catch (error) { return error; } })();
+  // Definitions open as raw blocks now; the code stays mapped too.
+  assert.doesNotThrow(() => parseMarkdown('Text [a][r]\n\n[r]: https://x.y\n'));
+  const reference = new Error('Reference definitions are preserved in Source or Hybrid mode.');
   assert.equal(describeEditorFallback(reference, 'visual').code, 'MBB-VISUAL-003');
   const marks = Object.assign(new Error('Invalid collection of marks for node text: bold,code'), { line: 2 });
   assert.equal(describeEditorFallback(marks, 'visual').message, "Visual mode can't open this document (MBB-VISUAL-001: incompatible inline formatting at line 2: bold + code). Source view keeps it unchanged.");

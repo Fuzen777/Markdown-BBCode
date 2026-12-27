@@ -1266,12 +1266,15 @@ button.drafts-delete.icon-button:hover { background: var(--active-fill); color: 
 
 /* ==> Raw HTML Blocks And Comments (src/html-block.js) <== */
 /* Rendered block HTML stays in normal flow; the dashed outline on hover says it is edited as source. */
-.tiptap .html-block, .tiptap .html-comment { position: relative; margin: 8px 0; border-radius: 6px; cursor: pointer; outline: 1px dashed transparent; outline-offset: 2px; }
-.tiptap .html-block:hover, .tiptap .html-comment:hover { outline-color: var(--border); }
-.tiptap .html-block.ProseMirror-selectednode, .tiptap .html-comment.ProseMirror-selectednode { outline: 2px solid var(--accent); }
-.tiptap .html-block.is-editing, .tiptap .html-comment.is-editing { outline: none; cursor: text; }
+.tiptap .html-block, .tiptap .html-comment, .tiptap .raw-markdown { position: relative; margin: 8px 0; border-radius: 6px; cursor: pointer; outline: 1px dashed transparent; outline-offset: 2px; }
+.tiptap .html-block:hover, .tiptap .html-comment:hover, .tiptap .raw-markdown:hover { outline-color: var(--border); }
+.tiptap .html-block.ProseMirror-selectednode, .tiptap .html-comment.ProseMirror-selectednode, .tiptap .raw-markdown.ProseMirror-selectednode { outline: 2px solid var(--accent); }
+.tiptap .html-block.is-editing, .tiptap .html-comment.is-editing, .tiptap .raw-markdown.is-editing { outline: none; cursor: text; }
 .tiptap .html-block img { max-width: 100%; height: auto; }
-.tiptap .html-block .html-block-source, .tiptap .html-block.is-source pre { margin: 0; padding: 8px 12px; font: 13px/1.5 var(--font-mono); color: var(--text-secondary); white-space: pre-wrap; }
+.tiptap .raw-markdown { background: var(--surface); }
+.tiptap .raw-markdown-label { float: right; margin: 7px 10px 0 12px; color: var(--muted); font-size: 11px; line-height: 1.5; user-select: none; }
+.tiptap .raw-markdown pre { border: 0; background: transparent; }
+.tiptap .raw-markdown .html-block-source, .tiptap .html-block .html-block-source, .tiptap .html-block.is-source pre { margin: 0; padding: 8px 12px; font: 13px/1.5 var(--font-mono); color: var(--text-secondary); white-space: pre-wrap; }
 .tiptap .html-comment { display: block; }
 .tiptap .html-comment-text { display: inline-block; max-width: 100%; padding: 1px 8px; border: 1px solid var(--border); border-radius: 4px; font: 12px/1.6 var(--font-mono); color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .raw-inline-html.is-comment { border-style: dashed; opacity: 0.8; }

@@ -7,9 +7,9 @@ import { EditorState } from '@codemirror/state';
 import { EditorView, keymap, drawSelection } from '@codemirror/view';
 import { defaultKeymap, history, undo, redo, selectAll } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
-import { NodeSelection, TextSelection } from '@tiptap/pm/state';
+import { NodeSelection, Selection, TextSelection } from '@tiptap/pm/state';
 import { parseMarkdown } from './markdown.js';
-import { isHtmlNodeType } from './html-block.js';
+import { isRawBlockType, moveCaretBeside } from './html-block.js';
 import { shortcutKey } from './shortcuts.js';
 
 // Letter chords resolve through shortcutKey (Windows virtual keys) instead of CodeMirror's
@@ -23,7 +23,7 @@ function replacementNodes(schema, text) {
   try {
     return (parseMarkdown(text).content || []).map(json => schema.nodeFromJSON(json));
   } catch {
-    return [schema.nodes.htmlBlock.create({ raw: text.replace(/\n+$/, '') })];
+    return [schema.nodes.rawBlock.create({ raw: text.replace(/\n+$/, '') })];
   }
 }
 
@@ -41,9 +41,9 @@ export function applyRawHtmlEdit(editor, position, original, text, { focus = tru
   }
   const nodes = replacementNodes(state.schema, text);
   // The edited block keeps its original spacing to its neighbours.
-  if (nodes.length && isHtmlNodeType(nodes[0].type.name)) nodes[0] = nodes[0].type.create({ ...nodes[0].attrs, tightBefore: current.attrs.tightBefore }, null, nodes[0].marks);
+  if (nodes.length && isRawBlockType(nodes[0].type.name)) nodes[0] = nodes[0].type.create({ ...nodes[0].attrs, tightBefore: current.attrs.tightBefore }, null, nodes[0].marks);
   const lastIndex = nodes.length - 1;
-  if (nodes.length && isHtmlNodeType(nodes[lastIndex].type.name)) nodes[lastIndex] = nodes[lastIndex].type.create({ ...nodes[lastIndex].attrs, tightAfter: current.attrs.tightAfter }, null, nodes[lastIndex].marks);
+  if (nodes.length && isRawBlockType(nodes[lastIndex].type.name)) nodes[lastIndex] = nodes[lastIndex].type.create({ ...nodes[lastIndex].attrs, tightAfter: current.attrs.tightAfter }, null, nodes[lastIndex].marks);
   let tr;
   try {
     tr = nodes.length
@@ -53,7 +53,7 @@ export function applyRawHtmlEdit(editor, position, original, text, { focus = tru
     tr = state.tr.setNodeMarkup(position, undefined, { ...current.attrs, raw: text.replace(/\n+$/, '') });
   }
   if (focus) {
-    if (nodes.length === 1 && isHtmlNodeType(nodes[0].type.name)) tr.setSelection(NodeSelection.create(tr.doc, position));
+    if (nodes.length === 1 && isRawBlockType(nodes[0].type.name)) tr.setSelection(NodeSelection.create(tr.doc, position));
     else tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(position, tr.doc.content.size)), 1));
     tr.scrollIntoView();
   }
@@ -62,7 +62,7 @@ export function applyRawHtmlEdit(editor, position, original, text, { focus = tru
   return true;
 }
 
-export function openRawHtmlEditor({ editor, getPos, getNode, host, selectRange, onClose }) {
+export function openRawHtmlEditor({ editor, getPos, getNode, host, selectRange, label = 'HTML Source', onClose }) {
   const container = document.createElement('div');
   container.className = 'html-block-editor';
   host.classList.add('is-editing');
@@ -70,7 +70,8 @@ export function openRawHtmlEditor({ editor, getPos, getNode, host, selectRange, 
   let closed = false;
   let code = null;
 
-  const finish = (save, focus = true) => {
+  // `leave` (-1 or 1) puts the caret before or after the block instead of selecting it.
+  const finish = (save, focus = true, leave = 0) => {
     if (closed) return;
     closed = true;
     const text = code.state.doc.toString();
@@ -80,7 +81,26 @@ export function openRawHtmlEditor({ editor, getPos, getNode, host, selectRange, 
     container.remove();
     host.classList.remove('is-editing');
     onClose();
-    if (save && typeof position === 'number') applyRawHtmlEdit(editor, position, node, text, { focus });
+    if (save && typeof position === 'number') {
+      const sizeAfter = editor.state.doc.content.size - position - node.nodeSize;
+      applyRawHtmlEdit(editor, position, node, text, { focus });
+      if (leave) moveCaretBeside(editor, leave < 0 ? position : editor.state.doc.content.size - sizeAfter, leave);
+    }
+  };
+
+  // An arrow key past the first or last line leaves the block, unless nothing is there.
+  const leaveWith = (direction, vertical) => view => {
+    const { main } = view.state.selection;
+    if (!main.empty) return false;
+    if (vertical) {
+      const [from, to] = [main.head, view.moveVertically(main, direction > 0).head].map(at => view.coordsAtPos(at));
+      if (from && to && Math.abs(from.top - to.top) > 2) return false;
+    } else if (main.head !== (direction > 0 ? view.state.doc.length : 0)) return false;
+    const position = getPos();
+    const beside = editor.state.doc.resolve(direction > 0 ? position + getNode().nodeSize : position);
+    if (!Selection.findFrom(beside, direction)) return false;
+    finish(true, true, direction);
+    return true;
   };
 
   const raw = getNode().attrs.raw;
@@ -95,10 +115,14 @@ export function openRawHtmlEditor({ editor, getPos, getNode, host, selectRange, 
         drawSelection(),
         markdown(),
         EditorView.lineWrapping,
-        EditorView.contentAttributes.of({ 'aria-label': 'HTML Source', spellcheck: 'false' }),
+        EditorView.contentAttributes.of({ 'aria-label': label, spellcheck: 'false' }),
         keymap.of([
           { key: 'Escape', run: () => { finish(true); return true; } },
           { key: 'Mod-Enter', run: () => { finish(true); return true; } },
+          { key: 'ArrowUp', run: leaveWith(-1, true) },
+          { key: 'ArrowDown', run: leaveWith(1, true) },
+          { key: 'ArrowLeft', run: leaveWith(-1, false) },
+          { key: 'ArrowRight', run: leaveWith(1, false) },
           ...baseKeymap,
         ]),
         EditorView.domEventHandlers({
