@@ -43,7 +43,7 @@ export function initializeIcons() {
   const actions = {
     new: 'add', open: 'folder_open', import: 'file_open', save: 'save', 'save-as': 'save_as',
     export: 'file_export', copy: 'content_copy', 'choose-color': 'arrow_drop_down',
-    'files-toggle': 'dock_to_left', 'shortcuts-help': 'help', 'more-actions': 'more_horiz', 'settings-open': 'settings',
+    'files-toggle': 'dock_to_left', 'shortcuts-help': 'help', 'settings-open': 'settings',
     'target-nexus': 'NexusMods', 'target-steam': 'Steam',
     visual: 'preview', hybrid: 'edit_note', source: 'data_object',
     'find-toggle': 'search', 'preview-bbcode': 'preview', 'preview-close': 'close',

@@ -169,6 +169,14 @@ test.beforeEach(async ({ page }) => {
   await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
 });
 
+async function openViewMenu(page) {
+  const popover = page.locator('#view-menu-popover');
+  if (await popover.isHidden()) {
+    await page.locator('#view-menu-toggle').click();
+    await expect(popover).toBeVisible();
+  }
+  return popover;
+}
 async function setSource(page, content) {
   await page.getByRole('button', { name: 'Source', exact: true }).click();
   await page.getByRole('textbox', { name: 'Markdown Source' }).fill(content);
@@ -1250,7 +1258,9 @@ test('right-side Document Outline toggles Off/Float/Dock, jumps across modes and
   await expect(page.locator('#outline-floating-rail')).toBeHidden();
   await expect(page.locator('#outline-docked-pane')).toBeHidden();
 
+  await openViewMenu(page);
   await page.getByRole('button', { name: 'Float', exact: true }).click();
+  await page.keyboard.press('Escape');
   await expect(page.locator('#outline-floating-rail')).toBeVisible();
   await expect(page.locator('.outline-tick')).toHaveCount(3);
   await page.locator('#outline-floating-ticks').hover();
@@ -1277,25 +1287,30 @@ test('right-side Document Outline toggles Off/Float/Dock, jumps across modes and
 
 test('global Document Outline mode persists Float, Dock, and Off across launches and tabs', async ({ page }) => {
   await setSource(page, '# Intro\n\nBody\n\n## Details\n\nMore');
+  await openViewMenu(page);
   await page.getByRole('button', { name: 'Float', exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.testDesktop.session?.outlineMode)).toBe('floating');
 
   await page.evaluate(() => localStorage.setItem('seedSession', JSON.stringify(window.testDesktop.session)));
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
+  await openViewMenu(page);
   await expect(page.getByRole('button', { name: 'Float', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('#outline-floating-rail')).toBeVisible();
   await expect(page.locator('.outline-tick')).toHaveCount(2);
 
   await page.getByRole('button', { name: 'Dock', exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.testDesktop.session?.outlineMode)).toBe('docked');
+  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'New', exact: true }).click();
   await expect(page.locator('#outline-docked-pane')).toBeVisible();
 
   await page.evaluate(() => localStorage.setItem('seedSession', JSON.stringify(window.testDesktop.session)));
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
+  await openViewMenu(page);
   await expect(page.getByRole('button', { name: 'Dock', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Escape');
   await expect(page.locator('#outline-docked-pane')).toBeVisible();
 
   await page.getByRole('button', { name: 'Hide Document Outline', exact: true }).click();
@@ -1306,7 +1321,9 @@ test('global Document Outline mode persists Float, Dock, and Off across launches
 test('Lint tab stays unloaded until enabled, lists markdownlint problems, jumps across modes and persists', async ({ page }) => {
   const workerRequested = () => page.evaluate(() => performance.getEntriesByType('resource').some(entry => entry.name.includes('lint-worker')));
   await setSource(page, '# Title\n\n#Bad heading\n\nText with <span style="color: #ff0000">red</span>.\n\n* one\n- two\n');
+  await openViewMenu(page);
   await page.getByRole('button', { name: 'Dock', exact: true }).click();
+  await page.keyboard.press('Escape');
   await expect(page.locator('#lint-status')).toBeHidden();
   await page.getByRole('tab', { name: 'Lint' }).click();
   await expect(page.locator('#lint-list')).toContainText('Markdown linting is off');
@@ -1370,7 +1387,9 @@ test('Settings dialog opens from the gear and Ctrl+, without loading at startup,
   await expect(dialog).toBeHidden();
 
   await page.locator('#target-nexus').click();
+  await openViewMenu(page);
   await page.locator('#viewport-page').click();
+  await page.keyboard.press('Escape');
   await page.getByRole('textbox', { name: 'Visual Markdown Editor' }).click();
   await page.keyboard.press('Control+,');
   await expect(dialog).toBeVisible();
@@ -1402,16 +1421,17 @@ test('title bar maximizes, minimizes and closes through the close guard, and its
   const titleBar = page.locator('#title-bar');
   await expect(titleBar.locator('.fui-window-controls')).toBeVisible();
 
-  // Caption buttons fill the title bar's height; the theme button shares the Settings button's box and centre line.
+  // Caption buttons fill the slim title bar's height; the theme button sits beside them in #title-bar.
   const box = selector => page.locator(selector).evaluate(element => element.getBoundingClientRect().toJSON());
-  const [barBox, closeBox, settingsBox, themeBox] = await Promise.all(['#title-bar', '.fui-caption-close', '#settings-open', '.fui-theme-button'].map(box));
+  const [barBox, closeBox, themeBox] = await Promise.all(['#title-bar', '.fui-caption-close', '.fui-theme-button'].map(box));
+  expect(barBox.height).toBeLessThanOrEqual(42);
   expect(Math.abs(closeBox.top - barBox.top)).toBeLessThanOrEqual(1);
   expect(Math.abs(closeBox.bottom - (barBox.bottom - 1))).toBeLessThanOrEqual(1);
   expect(Math.abs(closeBox.right - barBox.right)).toBeLessThanOrEqual(1);
-  expect(themeBox.width).toBeCloseTo(settingsBox.width, 0);
-  expect(themeBox.height).toBeCloseTo(settingsBox.height, 0);
-  expect(Math.abs((themeBox.top + themeBox.bottom) / 2 - (settingsBox.top + settingsBox.bottom) / 2)).toBeLessThanOrEqual(1);
-  expect(themeBox.left).toBeGreaterThan(settingsBox.right);
+  expect(Math.abs((themeBox.top + themeBox.bottom) / 2 - (closeBox.top + closeBox.bottom) / 2)).toBeLessThanOrEqual(1);
+  expect(themeBox.right).toBeLessThanOrEqual(closeBox.left);
+  await expect(page.locator('#activity-rail #settings-open')).toBeVisible();
+  await expect(page.locator('#activity-rail #copy')).toBeVisible();
 
   // Tauri's own script drags the window and toggles maximize from this attribute, sparing buttons and fields.
   await expect(titleBar).toHaveAttribute('data-tauri-drag-region', 'deep');
@@ -1458,57 +1478,41 @@ test('title bar maximizes, minimizes and closes through the close guard, and its
   await expect.poll(() => page.evaluate(() => window.testDesktop.closed)).toBe(true);
 });
 
-test('title bar stays one row at every width, moving buttons into the More menu as space runs out', async ({ page }) => {
+test('title bar stays one slim row at every width and hides brand name when crowded', async ({ page }) => {
   const titleBar = page.locator('#title-bar');
   const updateButton = page.locator('#update-app');
-  const moreButton = page.getByRole('button', { name: 'More', exact: true });
-  const menuItems = page.getByRole('menu').getByRole('menuitem');
-  // Every visible button shares one line and stops before the window buttons.
-  const expectOneRow = async () => {
-    const { height, centers, rightmost, room } = await titleBar.evaluate(async bar => {
-      // A resize reaches the page with its next frame.
+  const expectSlimRow = async () => {
+    const { height, rightmost, room } = await titleBar.evaluate(async bar => {
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const content = bar.querySelector('.header-content');
-      const boxes = [...content.querySelectorAll('button')].map(button => button.getBoundingClientRect()).filter(box => box.width);
+      const boxes = [...content.children].filter(el => el.id !== 'tabs').map(el => el.getBoundingClientRect()).filter(box => box.width);
       return {
         height: bar.getBoundingClientRect().height,
-        centers: new Set(boxes.map(box => Math.round((box.top + box.bottom) / 2))).size,
         rightmost: Math.max(...boxes.map(box => box.right)),
-        room: content.getBoundingClientRect().right,
+        room: content.getBoundingClientRect().right + 1,
       };
     });
-    expect(height).toBeLessThan(67);
-    expect(centers).toBe(1);
+    expect(height).toBeLessThanOrEqual(42);
     expect(rightmost).toBeLessThanOrEqual(room);
   };
-  const expectOneRowAtEveryWidth = async () => {
-    for (let width = 1400; width >= 720; width -= 40) {
-      await page.setViewportSize({ width, height: 600 });
-      await expectOneRow();
-    }
-  };
 
-  // With room to spare, everything shows in full.
-  await page.setViewportSize({ width: 1120, height: 600 });
-  await expect(page.locator('.brand small')).toBeVisible();
-  await expect(moreButton).toBeHidden();
-  await expectOneRowAtEveryWidth();
+  await page.setViewportSize({ width: 1280, height: 600 });
+  await expect(page.locator('#tabs')).toBeVisible();
+  await expect(page.locator('.brand strong')).toBeVisible();
+  await expect(page.locator('#activity-rail')).toBeVisible();
+  for (let width = 1280; width >= 720; width -= 80) {
+    await page.setViewportSize({ width, height: 600 });
+    await expectSlimRow();
+  }
 
-  // At the narrowest width, the app name is gone and the buttons used least are in the menu, where they still work.
+  // Crowding the tab bar hides the brand name while keeping the # mark and drag spacer visible.
+  for (let i = 0; i < 6; i++) await page.keyboard.press('Control+n');
   await expect(page.locator('.brand strong')).toBeHidden();
-  await expect(page.getByRole('button', { name: 'Export BBCode…', exact: true })).toBeHidden();
-  await moreButton.click();
-  await expect(menuItems).toHaveText(['Save As', 'Import BBCode', 'Export BBCode…', 'Keyboard Shortcuts']);
-  await page.getByRole('menuitem', { name: 'Keyboard Shortcuts' }).click();
-  await expect(page.locator('#shortcuts-dialog')).toBeVisible();
-  await page.keyboard.press('Escape');
-  await moreButton.focus();
-  await page.keyboard.press('Enter');
-  await expect(page.getByRole('menuitem', { name: 'Save As' })).toBeFocused();
-  await page.keyboard.press('Escape');
+  await expect(page.locator('.brand-mark')).toBeVisible();
+  const spacerWidth = await page.locator('.title-bar-drag-spacer').evaluate(el => el.getBoundingClientRect().width);
+  expect(spacerWidth).toBeGreaterThanOrEqual(36);
 
-  // Drafts and Update join without a second row; Update shrinks to an icon that names itself.
-  await page.keyboard.press('Control+n');
+  // Drafts opens cleanly beside the left Activity Rail; Update shrinks to an icon when crowded.
   await page.getByRole('textbox', { name: 'Visual Markdown Editor' }).fill('Kept draft');
   await page.getByRole('tab', { selected: true }).click({ button: 'middle' });
   await page.evaluate(() => {
@@ -1516,35 +1520,27 @@ test('title bar stays one row at every width, moving buttons into the More menu 
   });
   await page.locator('#app-version').click();
   await expect(updateButton).toBeVisible();
-  await expectOneRow();
+  await expectSlimRow();
   await expect(page.locator('#update-label')).toBeHidden();
   await updateButton.hover();
   await expect(page.locator('#button-tooltip')).toHaveText('Update v0.3.0\nDownload And Install Portable Update');
 
-  // The drafts list opens under More, which stands in for its button.
-  await moreButton.click();
-  await expect(menuItems).toHaveText(['Save As', 'Import BBCode', 'Drafts (1)', 'Export BBCode…', 'Keyboard Shortcuts']);
-  await page.getByRole('menuitem', { name: 'Drafts (1)' }).click();
+  const draftsButton = page.locator('#activity-rail #drafts');
+  await expect(draftsButton).toBeVisible();
+  await draftsButton.click();
   const draftsPanel = page.getByRole('dialog', { name: 'Drafts' });
   await expect(draftsPanel).toBeVisible();
-  const [panelBox, moreBox] = [await draftsPanel.boundingBox(), await moreButton.boundingBox()];
-  expect(panelBox.y).toBeCloseTo(moreBox.y + moreBox.height + 4, 0);
-  expect(panelBox.x).toBeGreaterThan(moreBox.x - panelBox.width);
+  const [panelBox, draftsBox] = [await draftsPanel.boundingBox(), await draftsButton.boundingBox()];
+  expect(panelBox.x).toBeGreaterThanOrEqual(draftsBox.x + draftsBox.width);
   await page.keyboard.press('Escape');
-  await expect(moreButton).toBeFocused();
-
-  // Widening gives everything back.
-  await expectOneRowAtEveryWidth();
-  await page.setViewportSize({ width: 1400, height: 600 });
-  await expect(moreButton).toBeHidden();
-  await expect(page.getByRole('button', { name: 'Drafts (1)' })).toBeVisible();
-  await expect(page.locator('#update-label')).toBeVisible();
-  await expect(page.locator('.brand small')).toBeVisible();
+  await expect(draftsButton).toBeFocused();
 });
 
 test('Linting settings toggle rules, set Error severity, clamp timing, open docs and persist across reload', async ({ page }) => {
   await setSource(page, '# Title\n\n#Bad heading\n\nText with <span style="color: #ff0000">red</span>.\n\n* one\n- two\n');
+  await openViewMenu(page);
   await page.getByRole('button', { name: 'Dock', exact: true }).click();
+  await page.keyboard.press('Escape');
   await page.getByRole('tab', { name: 'Lint' }).click();
   await page.getByRole('button', { name: 'Enable Linting', exact: true }).click();
   await expect(page.locator('#lint-list .lint-code')).toHaveText(['MD018', 'MD032', 'MD004']);
@@ -1609,7 +1605,9 @@ test('nearest project .markdownlint.jsonc with extends uses project as base and 
   });
   await page.getByRole('button', { name: 'Open', exact: true }).click();
   await expect(page.locator('.document-crumb-current')).toHaveAttribute('data-tooltip', 'C:\\Repo\\docs\\Page.md');
+  await openViewMenu(page);
   await page.getByRole('button', { name: 'Dock', exact: true }).click();
+  await page.keyboard.press('Escape');
   await page.getByRole('tab', { name: 'Lint' }).click();
   await page.getByRole('button', { name: 'Enable Linting', exact: true }).click();
   // Project config: MD018 off, MD033 (inline HTML) on because markdownlint defaults apply, MD004 is an error.
@@ -1646,7 +1644,9 @@ test('nearest project .markdownlint.jsonc with extends uses project as base and 
 
 async function enableLinting(page, source) {
   await setSource(page, source);
+  await openViewMenu(page);
   await page.getByRole('button', { name: 'Dock', exact: true }).click();
+  await page.keyboard.press('Escape');
   await page.getByRole('tab', { name: 'Lint' }).click();
   await page.getByRole('button', { name: 'Enable Linting', exact: true }).click();
 }
@@ -1684,7 +1684,9 @@ test('inline markers mark Hybrid blocks, underline the active block with a Fix t
   await expect(page.locator('.tiptap > ul.lint-block')).toHaveCount(0);
   await expect(page.locator('.tiptap > h1.lint-block')).toHaveCount(0);
 
+  await openViewMenu(page);
   await page.getByRole('button', { name: 'Float', exact: true }).click();
+  await page.keyboard.press('Escape');
   await expect(page.locator('.outline-problem-tick')).toHaveCount(2);
   await expect(page.locator('#outline-floating-ticks .outline-tick')).toHaveCount(2);
   await page.locator('#outline-floating-ticks').hover();
@@ -1924,7 +1926,9 @@ test('Folder scope audits Markdown files under the Folder Browser root on demand
   });
   await page.getByRole('button', { name: 'Open', exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.testDesktop.session?.folderBrowser?.rootPath)).toBe('C:\\Audit');
+  await openViewMenu(page);
   await page.getByRole('button', { name: 'Dock', exact: true }).click();
+  await page.keyboard.press('Escape');
   await page.getByRole('tab', { name: 'Lint' }).click();
   await page.getByRole('button', { name: 'Enable Linting', exact: true }).click();
   const auditRequested = () => page.evaluate(() => performance.getEntriesByType('resource').some(entry => entry.name.includes('lint-folder-audit')));
@@ -2170,7 +2174,9 @@ test('MD033 never reports in .mdbbcode files, and .md files accept the editor ce
   }, content);
   await page.getByRole('button', { name: 'Open', exact: true }).click();
   await expect(page.locator('.document-crumb-current')).toHaveAttribute('data-tooltip', 'C:\\Guide.md');
+  await openViewMenu(page);
   await page.getByRole('button', { name: 'Dock', exact: true }).click();
+  await page.keyboard.press('Escape');
   await page.getByRole('tab', { name: 'Lint' }).click();
   await page.getByRole('button', { name: 'Enable Linting', exact: true }).click();
   const list = page.locator('#lint-list');
@@ -2201,7 +2207,9 @@ test('regression: a workspace .markdownlint.json with default: true reports no M
     window.testDesktop.openPaths = ['C:\\Coding\\Mods\\Notes.md'];
   }, page1);
   await page.getByRole('button', { name: 'Open', exact: true }).click();
+  await openViewMenu(page);
   await page.getByRole('button', { name: 'Dock', exact: true }).click();
+  await page.keyboard.press('Escape');
   await page.getByRole('tab', { name: 'Lint' }).click();
   await page.getByRole('button', { name: 'Enable Linting', exact: true }).click();
   const list = page.locator('#lint-list');
@@ -2511,12 +2519,14 @@ test('What\'s New opens from Settings About, Command Palette, and post-update st
 test('viewport width segmented toggle switches between Page (800px) and Full across all modes and persists globally', async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 800 });
   const editorPrimary = page.locator('#editor-primary');
+  await openViewMenu(page);
   const pageButton = page.getByRole('button', { name: 'Page', exact: true });
   const fullButton = page.getByRole('button', { name: 'Full', exact: true });
 
   await expect(editorPrimary).toHaveAttribute('data-viewport', 'page');
   await expect(pageButton).toHaveAttribute('aria-pressed', 'true');
   await expect(fullButton).toHaveAttribute('aria-pressed', 'false');
+  await page.keyboard.press('Escape');
 
   await setSource(page, '# Viewport Demo\n\nCentered page reading width across Visual, Hybrid, and Source modes.');
   await page.getByRole('button', { name: 'Visual', exact: true }).click();
@@ -2556,10 +2566,12 @@ test('viewport width segmented toggle switches between Page (800px) and Full acr
   const sourcePagePadding = await sourceMargin();
   expect(sourcePagePadding).toBeGreaterThan(40);
 
+  await openViewMenu(page);
   await fullButton.click();
   await expect(editorPrimary).toHaveAttribute('data-viewport', 'full');
   await expect(fullButton).toHaveAttribute('aria-pressed', 'true');
   await expect(pageButton).toHaveAttribute('aria-pressed', 'false');
+  await page.keyboard.press('Escape');
 
   const sourceFullPadding = await sourceMargin();
   expect(sourceFullPadding).toBe(22);
@@ -2578,6 +2590,7 @@ test('viewport width segmented toggle switches between Page (800px) and Full acr
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await expect(page.locator('#editor-primary')).toHaveAttribute('data-viewport', 'full');
+  await openViewMenu(page);
   await expect(page.getByRole('button', { name: 'Full', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 
@@ -2647,7 +2660,7 @@ test('dark and light modes follow shared zero-chroma neutral and Warm Amber sign
   await expect(page.locator('.brand-mark')).toHaveCSS('color', 'rgb(244, 181, 112)');
   await expect(page.locator('#visual')).toHaveCSS('background-color', 'rgb(64, 64, 64)');
   await expect(page.locator('#visual')).toHaveCSS('color', 'rgb(245, 245, 245)');
-  await expect(page.locator('#new')).toHaveCSS('background-color', 'rgb(38, 38, 38)');
+  await expect(page.locator('#heading')).toHaveCSS('background-color', 'rgb(38, 38, 38)');
   await page.screenshot({ path: 'test-results/theme-dark-design.png' });
 
   await page.emulateMedia({ colorScheme: 'light' });
@@ -3249,7 +3262,9 @@ test('variable-length fenced code blocks work in Visual paste, input rules, BBCo
 
   // Document Outline in Source mode ignores # comments inside 4-backtick blocks and keeps later headings.
   await setSource(page, `${b4}\n${b3}Code inside code${b3}\n# Not a heading\n${b4}\n\n# Real Heading`);
+  await openViewMenu(page);
   await page.getByRole('button', { name: 'Dock', exact: true }).click();
+  await page.keyboard.press('Escape');
   await expect(page.locator('#outline-docked-list .outline-item')).toHaveCount(1);
   await expect(page.locator('#outline-docked-list .outline-item')).toHaveText('Real Heading');
   await page.getByRole('button', { name: 'Hide Document Outline', exact: true }).click();
@@ -3398,7 +3413,9 @@ test('Quick Command Palette (F1) loads on demand and jumps headings, switches ta
   });
   await page.getByRole('button', { name: 'Open', exact: true }).click();
   await expect(page.locator('.document-crumb-current')).toHaveAttribute('data-tooltip', 'C:\\Notes.md');
+  await openViewMenu(page);
   await expect(page.getByRole('button', { name: 'Off', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Escape');
   expect(await paletteRequested()).toBe(false);
 
   // Open palette with F1 and switch to Guide.md tab.
@@ -3972,7 +3989,9 @@ test('full outline always scrolls vertically in both docked and floating panels 
   const headings = Array.from({ length: 40 }, (_, i) => `# Long Heading Title Number ${i + 1} With Extra Words\n\nParagraph ${i + 1}`).join('\n\n');
   await setSource(page, headings);
 
+  await openViewMenu(page);
   await page.getByRole('button', { name: 'Dock', exact: true }).click();
+  await page.keyboard.press('Escape');
   const dockedList = page.locator('#outline-docked-list');
   await expect(dockedList.locator('.outline-item')).toHaveCount(40);
   const dockedMetrics = await dockedList.evaluate(el => ({
@@ -3984,7 +4003,9 @@ test('full outline always scrolls vertically in both docked and floating panels 
   expect(dockedMetrics.sh).toBeGreaterThan(dockedMetrics.ch);
   expect(dockedMetrics.sw).toBeLessThanOrEqual(dockedMetrics.cw + 1);
 
+  await openViewMenu(page);
   await page.getByRole('button', { name: 'Float', exact: true }).click();
+  await page.keyboard.press('Escape');
   await page.locator('#outline-floating-rail').hover();
   const floatingList = page.locator('#outline-floating-list');
   await expect(floatingList).toBeVisible();
@@ -5054,20 +5075,24 @@ test('MDBB-044: Toggle Line Numbers works across Source, Hybrid, and Visual mode
     '- [ ] Task 1',
   ].join('\n');
 
+  await openViewMenu(page);
   const toggle = page.locator('#line-numbers-toggle');
   await expect(toggle).toBeVisible();
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await expect(toggle).toHaveAttribute('data-tooltip', 'Show Line Numbers');
   await expect(page.locator('#editor-primary')).toHaveAttribute('data-line-numbers', 'off');
   await expect(page.locator('.hybrid-line-number, .cm-lineNumbers, .visual-line-num')).toHaveCount(0);
+  await page.keyboard.press('Escape');
 
   await setSource(page, doc);
 
-  // Turn on via document bar toggle.
+  // Turn on via View popover toggle.
+  await openViewMenu(page);
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   await expect(toggle).toHaveAttribute('data-tooltip', 'Hide Line Numbers');
   await expect(page.locator('#editor-primary')).toHaveAttribute('data-line-numbers', 'on');
+  await page.keyboard.press('Escape');
   await expect.poll(() => page.evaluate(() => window.testDesktop.session?.lineNumbers)).toBe(true);
 
   // Source mode: exact 1-based physical lines, soft wrap does not add extra numbers.
@@ -5084,11 +5109,13 @@ test('MDBB-044: Toggle Line Numbers works across Source, Hybrid, and Visual mode
   // Verify Page and Full widths keep source numbers visible without clipping.
   const sourceNumPage = await rows.nth(4).boundingBox();
   expect(sourceNumPage.x).toBeGreaterThanOrEqual(0);
+  await openViewMenu(page);
   await page.locator('#viewport-full').click();
   await expect(page.locator('#editor-primary')).toHaveAttribute('data-viewport', 'full');
   const sourceNumFull = await rows.nth(4).boundingBox();
   expect(sourceNumFull.x).toBeGreaterThanOrEqual(0);
   await page.locator('#viewport-page').click();
+  await page.keyboard.press('Escape');
 
   // Settings > General reflects the toggle cleanly.
   await page.keyboard.press('Control+,');
@@ -5121,13 +5148,17 @@ test('MDBB-044: Toggle Line Numbers works across Source, Hybrid, and Visual mode
   const visualPageNum = await visualNums.first().boundingBox();
   const h1Rect = await page.locator('.tiptap h1').boundingBox();
   expect(visualPageNum.x + visualPageNum.width).toBeLessThan(h1Rect.x - 40);
+  await openViewMenu(page);
   await page.locator('#viewport-full').click();
+  await page.keyboard.press('Escape');
   await expect.poll(async () => {
     const n = await visualNums.first().boundingBox();
     const h = await page.locator('.tiptap h1').boundingBox();
     return Boolean(n && h && n.x + n.width < h.x - 40);
   }).toBe(true);
+  await openViewMenu(page);
   await page.locator('#viewport-page').click();
+  await page.keyboard.press('Escape');
 
   // Command Palette (F1) toggles Line Numbers off and removes all line-number DOM nodes.
   await page.keyboard.press('F1');

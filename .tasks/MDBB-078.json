@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-078",
+  "aliases": [],
+  "title": "Revamp Title Bar With Tabs And Left Activity Rail",
+  "description": "",
+  "type": "improvement",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 22000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "921dcb32-6efb-45a6-88c3-ae1191bade69",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-27)\n\n1. **Selected Layout (Fuzen-Design `markdown-bbcode/title-bar-revamp` — Option A)**: Replace the bulky 64 px header + separate tab row with a slim ~38 px **Tabs-in-Title-Bar** header paired with a 40 px far-left vertical **Activity Rail** (to the left of the Folder Browser), reclaiming ~100 px of vertical writing height.\n2. **Title Bar Contents**:\n   - Left: `#` brand mark + single-line `Markdown BBCode` brand name that **hides automatically whenever the tab bar becomes crowded** (leaving `#` visible).\n   - Center: Open document tabs (`#tabs`) + `+` New Tab button + a minimum drag strip (so window dragging and double-click maximize remain usable even with many tabs).\n   - Right: Conditional `Update` pill (collapsing to icon-only on narrow widths), `Theme` toggle button, and native-styled Windows caption buttons (`Minimize`, `Maximize/Snap Layouts`, `Close`).\n3. **Left Activity Rail (40 px)**:\n   - Top (Workspace & File): `Files` (Folder Browser toggle), `Open`, `Save`, `Save As`, `Find`, conditional `Drafts (N)` badge (only when drafts exist), conditional `Recovered BBCode` badge (only when recovered items exist), and `Import BBCode`.\n   - Divider + BBCode group: `Nexus / Steam` dialect switcher button, `Preview BBCode` toggle, icon-only Warm Amber `Copy BBCode` button (no text label), and `Export BBCode…`.\n   - Bottom-pinned utilities: `Keyboard Shortcuts (?)` and `Settings`.\n4. **Compact Document Bar (`compact-doc-bar: true`)**: Collapse `Width [Page | Full]`, `Outline [Off | Float | Dock]`, and `Lines` into a compact `View ▾` popover inside the slim ~34 px Document Bar, keeping only the document breadcrumb, `View ▾`, and `[Visual | Hybrid | Source]` inline.\n\n**Current state**: `index.html`, `src/title-bar.js` (`installTitleBar`, `keepOneRow`), `src/style.css`, and `src/main.js` currently render four stacked horizontal rows (~208 px): `#title-bar`, `#tabs`, `.document-bar`, and `#format-toolbar`. `tauri-plugin-fuzen-title-bar` + `@fuzen/ui/tauri/vanilla` (`mountTitleBar`, `mountThemeButton`) provide the undecorated title bar and Windows Snap Layouts.\n\n**Assumed, not discussed**: Keep `Ctrl+N` / `+` button for new tabs, keep all existing keyboard shortcuts and `F1` command palette actions unchanged, preserve `data-tooltip` (never native `title`) on every rail icon button, and keep a minimum drag-handle spacer (>= 36 px) inside `#title-bar` ahead of `Theme` + caption buttons so Snap Layouts and window dragging never disappear on narrow (720 px) windows. When `MDBB-071` (Split Editor Panes) lands later, per-pane tab strips will render inside split panes while single-pane keeps tabs in the title bar.\n\n**Effort (`m`)**: Restructuring `index.html`, `src/title-bar.js`, `src/style.css`, and `src/main.js` (including the `View ▾` popover, auto-hiding brand name on tab crowding, and Activity Rail wiring + Playwright UI test updates).",
+      "created_at": "2026-12-27T18:35:17Z",
+      "updated_at": "2026-12-27T18:35:17Z"
+    },
+    {
+      "id": "49432671-85d8-4836-99ff-ed5d26bd2d62",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "> [!abstract] TL;DR\n> Replaced the stacked 4-row top chrome with a slim 38 px tabs-in-title-bar header, a 40 px far-left Activity Rail, and a compact `View ▾` popover inside the Document Bar.\n\n- Moved open document tabs (`#tabs`), `+` New button, and drag spacer into `#title-bar`, hiding the `Markdown BBCode` brand name automatically when crowded while keeping the `#` mark and drag strip visible.\n- Moved workspace, file, BBCode (`Nexus`/`Steam`, Preview, icon-only Warm Amber Copy, Export), and utility (`Shortcuts`, `Settings`) buttons into the 40 px left Activity Rail with count badges on Drafts and Recovered BBCode.\n- Grouped `Width`, `Outline`, and `Line Numbers` into a keyboard-accessible `View ▾` popover inside `.document-bar`.\n- Anchored the Drafts popover cleanly beside the left rail and updated `DESIGN.md`, `FEATURES.md`, and Playwright tests.\n\n> [!note]- Technical Details\n> - Updated `index.html`, `src/title-bar.js`, `src/icons.js`, `src/drafts-panel.js`, `src/main.js`, `src/style.css`, `tests/editor.spec.js`, `tests/hybrid.spec.js`, `DESIGN.md`, `FEATURES.md`, and version files (`0.3.20`).\n> - Verified: `npm test` (336/336 pass), `npm run lint` (0 errors), `npm run build` (clean), and `npm run test:ui` (241/243 on first run; both fixed test expectations re-run and passed 2/2).\n\n> [!tip] **Now:** Done in `v0.3.20`. Unblocks `@MDBB-070` and helps unblock `@MDBB-071`.",
+      "created_at": "2026-12-27T20:14:25Z",
+      "updated_at": "2026-12-27T20:14:25Z"
+    }
+  ],
+  "effort": "m",
+  "template": "improvement",
+  "changelog_entry": "**Slim Title Bar & Activity Rail** - Move open document tabs into the ~38 px title bar (auto-hiding the brand name when crowded), move file/BBCode/settings icons to a 40 px left Activity Rail with count badges, and tuck `Width`, `Outline`, and `Lines` into a `View ▾` popover.",
+  "created_at": "2026-12-27T17:00:29Z",
+  "updated_at": "2026-12-27T20:14:25Z",
+  "closed_at": "2026-12-27T20:14:25Z"
+}

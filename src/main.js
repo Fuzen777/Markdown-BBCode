@@ -680,6 +680,17 @@ async function reorderTab(source, target, after) {
 
 let pendingTabRender = false;
 
+function setRailBadgeButton(button, icon, label, count) {
+  setButtonIcon(button, icon, label);
+  if (count > 0) {
+    const badge = document.createElement('span');
+    badge.className = 'rail-badge';
+    badge.setAttribute('aria-hidden', 'true');
+    badge.textContent = count > 99 ? '99+' : String(count);
+    button.append(badge);
+  }
+}
+
 function render() {
   if (!editor) return;
   const activeDocument = store.active;
@@ -740,10 +751,12 @@ function render() {
   }
   const draftCount = hiddenDrafts(store.documents).length;
   elements.drafts.hidden = draftCount === 0;
-  setButtonIcon(elements.drafts, 'inventory_2', `Drafts (${draftCount})`);
+  setRailBadgeButton(elements.drafts, 'inventory_2', `Drafts (${draftCount})`, draftCount);
   draftsPanel?.refresh();
-  elements.recovered.hidden = store.pendingImports.length === 0;
-  setButtonIcon(elements.recovered, 'history', `Recovered BBCode (${store.pendingImports.length})`);
+  const recoveredCount = store.pendingImports.length;
+  elements.recovered.hidden = recoveredCount === 0;
+  setRailBadgeButton(elements.recovered, 'history', `Recovered BBCode (${recoveredCount})`, recoveredCount);
+  titleBar?.fit();
   renderDocumentPath();
   const sourceMode = editor.sourceMode();
   elements.visual.setAttribute('aria-pressed', String(editor.mode === 'visual'));
@@ -3339,6 +3352,30 @@ async function initialize() {
   if (elements['viewport-page']) elements['viewport-page'].onclick = () => runAction(() => setViewportWidth('page'));
   if (elements['viewport-full']) elements['viewport-full'].onclick = () => runAction(() => setViewportWidth('full'));
   if (elements['line-numbers-toggle']) elements['line-numbers-toggle'].onclick = () => runAction(() => setLineNumbers(!store.lineNumbers));
+  if (elements['view-menu-toggle'] && elements['view-menu-popover']) {
+    const viewToggle = elements['view-menu-toggle'];
+    const viewPopover = elements['view-menu-popover'];
+    const setViewMenuOpen = open => {
+      viewPopover.hidden = !open;
+      viewToggle.setAttribute('aria-expanded', String(open));
+      viewToggle.setAttribute('aria-pressed', String(open));
+    };
+    viewToggle.onclick = event => {
+      event.stopPropagation();
+      setViewMenuOpen(viewPopover.hidden);
+    };
+    document.addEventListener('pointerdown', event => {
+      if (viewPopover.hidden) return;
+      if (!elements['view-menu-wrap']?.contains(event.target)) setViewMenuOpen(false);
+    }, true);
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || viewPopover.hidden) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setViewMenuOpen(false);
+      viewToggle.focus();
+    }, true);
+  }
   elements.resolve.onclick = () => runAction(() => resolveConflict());
   if (elements['close-missing']) elements['close-missing'].onclick = () => runAction(() => closeTab(store.active));
   elements.retry.onclick = () => runAction(() => saveDocument());

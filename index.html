@@ -8,49 +8,57 @@
   <body>
     <header id="title-bar">
       <div class="header-content">
-      <div class="brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="240 240 544 544" width="28" height="28"><path d="M442 292 L394 732 M630 292 L582 732 M308 424 H736 M288 600 H716" fill="none" stroke="currentColor" stroke-width="68" stroke-linecap="round"/></svg></span><div><strong>Markdown BBCode</strong><small>Markdown Editor · Optional BBCode Export</small></div></div>
-      <nav aria-label="Files">
-        <button id="new" title="New Document (Ctrl+N)">New</button>
-        <button id="open" title="Open Document (Ctrl+O)">Open</button>
-        <button id="import">Import BBCode</button>
-        <button id="save" title="Save Markdown (Ctrl+S)">Save</button>
-        <button id="save-as" title="Save As (Ctrl+Shift+S)">Save As</button>
-        <button id="drafts" hidden>Drafts</button>
-        <button id="recovered" hidden>Recovered BBCode</button>
-      </nav>
-      <button id="files-toggle" title="Folder Browser (Ctrl+Shift+E)" aria-pressed="true">Folder Browser</button>
-      <button id="find-toggle" title="Find And Replace (Ctrl+F)">Find</button>
-      <div id="bbcode-target-switch" class="mode-switch outline-switch" role="group" aria-label="BBCode Dialect">
-        <button id="target-nexus" type="button" aria-pressed="true" title="Generate Nexus Mods BBCode">Nexus</button>
-        <button id="target-steam" type="button" aria-pressed="false" title="Generate Steam BBCode">Steam</button>
-      </div>
-      <button id="preview-bbcode" title="Toggle BBCode Preview (Ctrl+Shift+P)" aria-pressed="false">Preview BBCode</button>
-      <button id="update-app" class="update-pill" hidden><span id="update-label">Update Available</span></button>
-      <button id="export">Export BBCode…</button>
-      <button id="copy" class="primary" title="Copy BBCode (Ctrl+Shift+C)">Copy BBCode</button>
-      <button id="shortcuts-help" type="button" aria-label="Keyboard Shortcuts" title="Keyboard Shortcuts">Keyboard Shortcuts</button>
-      <button id="more-actions" type="button" aria-haspopup="menu" hidden>More</button>
-      <button id="settings-open" title="Settings (Ctrl+,)">Settings</button>
+        <div class="brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="240 240 544 544" width="22" height="22"><path d="M442 292 L394 732 M630 292 L582 732 M308 424 H736 M288 600 H716" fill="none" stroke="currentColor" stroke-width="68" stroke-linecap="round"/></svg></span><strong>Markdown BBCode</strong></div>
+        <div id="tabs" role="tablist" aria-label="Documents"></div>
+        <button id="new" class="title-new-tab" type="button" title="New Document (Ctrl+N)">New</button>
+        <div class="title-bar-drag-spacer" aria-hidden="true"></div>
+        <button id="update-app" class="update-pill" hidden><span id="update-label">Update Available</span></button>
       </div>
     </header>
-    <div id="tabs" role="tablist" aria-label="Documents"></div>
-    <main>
-      <div class="document-bar">
-        <div class="document-location"><div id="document-path">Recoverable Markdown Draft</div></div>
-        <div id="viewport-switch" class="mode-switch outline-switch" role="group" aria-label="Viewport Width">
-          <span class="outline-switch-label">Width</span>
-          <button id="viewport-page" type="button" aria-pressed="true" title="Cap Editor Content Width (800px)">Page</button>
-          <button id="viewport-full" type="button" aria-pressed="false" title="Fill Full Editor Viewport">Full</button>
+    <div id="workspace-shell">
+      <aside id="activity-rail" aria-label="Activity Bar">
+        <button id="files-toggle" title="Folder Browser (Ctrl+Shift+E)" aria-pressed="true">Folder Browser</button>
+        <button id="open" title="Open Document (Ctrl+O)">Open</button>
+        <button id="save" title="Save Markdown (Ctrl+S)">Save</button>
+        <button id="save-as" title="Save As (Ctrl+Shift+S)">Save As</button>
+        <button id="find-toggle" title="Find And Replace (Ctrl+F)">Find</button>
+        <button id="drafts" hidden>Drafts</button>
+        <button id="recovered" hidden>Recovered BBCode</button>
+        <button id="import">Import BBCode</button>
+        <span class="rail-divider" aria-hidden="true"></span>
+        <div id="bbcode-target-switch" class="mode-switch outline-switch rail-target-switch" role="group" aria-label="BBCode Dialect">
+          <button id="target-nexus" type="button" aria-pressed="true" title="Generate Nexus Mods BBCode">Nexus</button>
+          <button id="target-steam" type="button" aria-pressed="false" title="Generate Steam BBCode">Steam</button>
         </div>
-        <div id="outline-switch" class="mode-switch outline-switch" role="group" aria-label="Outline Mode">
-          <span class="outline-switch-label">Outline</span>
-          <button id="outline-off" type="button" aria-pressed="true" title="Hide Document Outline">Off</button>
-          <button id="outline-floating" type="button" aria-pressed="false" title="Floating Right-Edge Outline">Float</button>
-          <button id="outline-docked" type="button" aria-pressed="false" title="Docked Right Outline Sidebar">Dock</button>
+        <button id="preview-bbcode" title="Toggle BBCode Preview (Ctrl+Shift+P)" aria-pressed="false">Preview BBCode</button>
+        <button id="copy" class="primary" title="Copy BBCode (Ctrl+Shift+C)">Copy BBCode</button>
+        <button id="export">Export BBCode…</button>
+        <span class="rail-spacer" aria-hidden="true"></span>
+        <button id="shortcuts-help" type="button" aria-label="Keyboard Shortcuts" title="Keyboard Shortcuts">Keyboard Shortcuts</button>
+        <button id="settings-open" title="Settings (Ctrl+,)">Settings</button>
+      </aside>
+      <main>
+        <div class="document-bar">
+          <div class="document-location"><div id="document-path">Recoverable Markdown Draft</div></div>
+          <div id="view-menu-wrap" class="view-menu-wrap">
+            <button id="view-menu-toggle" class="document-bar-toggle" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="view-menu-popover" data-tooltip="View Options">View ▾</button>
+            <div id="view-menu-popover" class="view-menu-popover" role="region" aria-label="View Options" hidden>
+              <div id="viewport-switch" class="mode-switch outline-switch" role="group" aria-label="Viewport Width">
+                <span class="outline-switch-label">Width</span>
+                <button id="viewport-page" type="button" aria-pressed="true" title="Cap Editor Content Width (800px)">Page</button>
+                <button id="viewport-full" type="button" aria-pressed="false" title="Fill Full Editor Viewport">Full</button>
+              </div>
+              <div id="outline-switch" class="mode-switch outline-switch" role="group" aria-label="Outline Mode">
+                <span class="outline-switch-label">Outline</span>
+                <button id="outline-off" type="button" aria-pressed="true" title="Hide Document Outline">Off</button>
+                <button id="outline-floating" type="button" aria-pressed="false" title="Floating Right-Edge Outline">Float</button>
+                <button id="outline-docked" type="button" aria-pressed="false" title="Docked Right Outline Sidebar">Dock</button>
+              </div>
+              <button id="line-numbers-toggle" class="document-bar-toggle" type="button" aria-pressed="false" aria-label="Line Numbers" data-tooltip="Show Line Numbers">Lines</button>
+            </div>
+          </div>
+          <div class="mode-switch" aria-label="Editor Mode"><button id="visual" aria-pressed="true">Visual</button><button id="hybrid" aria-pressed="false">Hybrid</button><button id="source" aria-pressed="false">Source</button></div>
         </div>
-        <button id="line-numbers-toggle" class="document-bar-toggle" type="button" aria-pressed="false" aria-label="Line Numbers" data-tooltip="Show Line Numbers">Lines</button>
-        <div class="mode-switch" aria-label="Editor Mode"><button id="visual" aria-pressed="true">Visual</button><button id="hybrid" aria-pressed="false">Hybrid</button><button id="source" aria-pressed="false">Source</button></div>
-      </div>
       <div id="notice" role="status" hidden><span id="notice-text"></span><button id="view-sync-diff" hidden>View Diff</button><button id="dismiss-sync" hidden>Dismiss</button><button id="resolve" hidden>Resolve Conflict</button><button id="close-missing" hidden>Close Tab</button><button id="retry" hidden>Retry Save</button></div>
       <div id="editor-host">
         <div id="format-toolbar" role="toolbar" aria-label="Formatting">
@@ -203,6 +211,7 @@
         </div>
       </div>
     </main>
+    </div>
     <footer><span id="save-status" role="status">Starting…</span><span id="document-stats"></span><button id="lint-status" class="footer-lint" type="button" hidden>Lint…</button><button id="app-version" class="footer-version" type="button" title="Check For Updates">v0.3.3</button><span>Autosave · Local Markdown</span></footer>
     <dialog id="choice-dialog" aria-labelledby="dialog-title"><h2 id="dialog-title"></h2><p id="dialog-message"></p><input id="dialog-input" aria-label="Value" hidden><label id="dialog-dismiss" class="dialog-dismiss" hidden><input id="dialog-dismiss-input" type="checkbox">Don't Show This Again</label><div id="dialog-actions"></div></dialog>
     <dialog id="settings-dialog" aria-labelledby="settings-title"></dialog>

@@ -1456,7 +1456,9 @@ test('Source keeps the line endings of a file it edits, and undoes across modes 
 
 test('a lint fix in Source works on a file with Windows line endings and keeps them', async ({ page }) => {
   await openDocument(page, '# Title\r\n\r\nIntro\r\n\r\n##Bad\r\n\r\n##Other\r\n', 'source');
+  await page.locator('#view-menu-toggle').click();
   await page.getByRole('button', { name: 'Dock', exact: true }).click();
+  await page.keyboard.press('Escape');
   await page.getByRole('tab', { name: 'Lint' }).click();
   await page.getByRole('button', { name: 'Enable Linting', exact: true }).click();
   const saved = () => page.evaluate(() => window.hybridDesktop.files[window.hybridDesktop.path].content);

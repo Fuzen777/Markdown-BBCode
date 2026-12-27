@@ -115,10 +115,12 @@ export class DraftsPanel {
 
   position() {
     const bounds = this.callbacks.placeUnder().getBoundingClientRect();
-    const top = bounds.bottom + 4;
+    const inLeftRail = bounds.left < 80;
+    const top = inLeftRail ? Math.max(8, Math.min(bounds.top, window.innerHeight - 160)) : bounds.bottom + 4;
     this.element.style.top = `${Math.round(top)}px`;
     this.element.style.maxHeight = `${Math.max(120, Math.round(window.innerHeight - top - 8))}px`;
-    const left = Math.max(8, Math.min(bounds.left, window.innerWidth - this.element.offsetWidth - 8));
+    const preferredLeft = inLeftRail ? bounds.right + 6 : bounds.left;
+    const left = Math.max(8, Math.min(preferredLeft, window.innerWidth - this.element.offsetWidth - 8));
     this.element.style.left = `${Math.round(left)}px`;
   }
 }
