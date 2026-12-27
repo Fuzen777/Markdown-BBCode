@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-061",
+  "aliases": [],
+  "title": "Optimize Large-Document Visual Performance",
+  "description": "## Current\n\nHybrid mode uses lazy preview hydration (`IntersectionObserver` + `content-visibility: auto`) and incremental sibling DOM preservation, whereas Visual mode lays out every ProseMirror block eagerly and re-serializes the full document on edits (mitigated only by whole-body memoization and debounced history capture).\n\n## Proposed\n\nAdopt two large-document optimizations from `inkeep/openknowledge`: (1) ProseMirror decoration-based `content-visibility: auto` block chunking with measured height reservations (`chunk-wrapper-decoration.ts`, zero schema changes, keeping active-selection and freshly inserted blocks eagerly rendered), and (2) a per-block `WeakMap` Markdown serialization cache (`packages/core/src/markdown/serialize-block-memo.ts`) so unchanged top-level ProseMirror blocks reuse their serialized Markdown strings on edits and autosaves. Verify responsiveness and byte-identical serialization on 250 KB–500 KB+ Markdown fixtures.",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 10000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "ddf46c9a-1448-4a2d-86d0-3a9bbf9b1ba3",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-27)\n\n1. **Scope (Split from `@MDBB-056`)**: Implement ProseMirror decoration-based `content-visibility: auto` block chunking with measured height reservations (`chunk-wrapper-decoration.ts`, zero schema changes) and a per-block `WeakMap` Markdown serialization cache (`packages/core/src/markdown/serialize-block-memo.ts`) modeled on `inkeep/openknowledge`.\n2. **Active & Fresh Blocks**: Keep active-selection and freshly inserted blocks eagerly rendered so editing, focus, and scroll measurements never jump.\n3. **Parity & Correctness**: Preserve `src/markdown.js` tight-heading / blank-line rules, lint markers (`src/lint/lint-markers.js`), and byte-identical serialization. Benchmark on 250 KB–500 KB+ fixtures.\n\n**Current state**: Hybrid already uses `IntersectionObserver` + `content-visibility: auto`; Visual lays out all blocks eagerly and relies only on whole-body memoization and debounced history capture.\n\n**Assumed, not discussed**: No ProseMirror schema change; fallback gracefully if `CSS.supports('content-visibility', 'auto')` is false.\n\n**Effort (`m`)**: Two focused perf modules plus large-fixture correctness and scroll-stability tests.",
+      "created_at": "2026-12-27T07:03:59Z",
+      "updated_at": "2026-12-27T07:03:59Z"
+    },
+    {
+      "id": "c0359d4c-f0e9-42c7-bfce-ca38a09b118e",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "## Implementation Summary (2026-12-27)\n\n- **Changes**: (1) Visual reuses the Markdown of every top-level block that didn't change. (2) Not in the task, but the larger cost: several block checks re-read the whole rest of the document at every block; they now read only what they need. On a 500 KB file, two runs each, old against new: parsing 3.6–3.8 s to 0.7–0.8 s, splitting into blocks 3.4–3.6 s to 0.4–0.5 s, Markdown after one edit 116–133 ms to 3–4 ms.\n- **Not shipped, decision wanted**: the `content-visibility` part. I built three versions (decorations with measured heights, one stylesheet rule, fully hidden blocks) and measured them on a 270 KB file in Edge. The best one made typing slightly faster (34 ms to 24–30 ms per key) and width changes faster (about 65 ms to 5 ms), but scrolling slower (11 ms to 21–26 ms per frame) and added a pause of about 0.37 s shortly after opening. Block heights stayed right to within 14 px of 297,000. I removed it because scrolling got worse. I recommend leaving it out.\n- **Verification**: 24,664 random documents, each also with a block removed or repeated, gave exactly the same result as the original code. Unit tests 320 of 320, including a new 500 KB test. Browser tests 227 of 228: \"Navigator Delete\" (MDBB-033) failed once in the full run, as it did during MDBB-058, then passed 14 of 14 repeats. I did not find its cause. Lint and build pass.\n- **Why Review**: only for the decision above; there is nothing to test by hand.",
+      "created_at": "2026-12-27T08:57:01Z",
+      "updated_at": "2026-12-27T08:57:01Z"
+    }
+  ],
+  "effort": "m",
+  "template": "improvement",
+  "review_since": "2026-12-27T08:57:01Z",
+  "changelog_entry": "**Faster Large Documents** - Very long documents open and save much faster.",
+  "created_at": "2026-12-27T07:03:23Z",
+  "updated_at": "2026-12-27T08:57:01Z",
+  "closed_at": null
+}

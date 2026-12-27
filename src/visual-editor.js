@@ -13,7 +13,7 @@ import { closeHistory } from '@tiptap/pm/history';
 import { isInTable } from '@tiptap/pm/tables';
 import { sourceToggleTarget } from './toggle-block.js';
 import { contentBlocks, sourceToVisual, visualToSource } from './mode-position.js';
-import { editorExtensions, parseMarkdown, serializeMarkdown, isHttpUrl, isImageUrl, stripMarkdownFormatting } from './markdown.js';
+import { editorExtensions, parseMarkdown, serializeDocument, isHttpUrl, isImageUrl, stripMarkdownFormatting } from './markdown.js';
 import { formatMarkdownSelection, inspectMarkdownFormatting, moveSourceLines, deleteSourceLines, duplicateSourceLines } from './source-formatting.js';
 import { FileLinkPicker, detectFileLinkTrigger, getTextareaCaretRect } from './file-link-picker.js';
 import { linkTitleFromFile, relativeMarkdownHref, formatWikiTarget } from './file-link-index.js';
@@ -728,7 +728,7 @@ export class MarkdownEditor {
         return this.cachedVisualBody;
       }
     }
-    let body = serializeMarkdown(this.editor.getJSON());
+    let body = serializeDocument(doc);
     if (this.visualEol === '\r\n') body = body.replace(/\r?\n/g, '\r\n');
     if (this.visualTrailingNewline && body && !/\r?\n$/.test(body)) body += this.visualEol;
     this.cachedVisualDoc = doc;

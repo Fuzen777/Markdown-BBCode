@@ -30,6 +30,14 @@ import { isStandaloneHtmlComment } from './html-sanitize.js';
 import { normalizeFontName, normalizeFontStack, FONT_SPAN_OPENING, fontSpanOpening } from './fonts.js';
 import { parseCssColor } from './colors.js';
 
+// Where a tag such as `<div` first appears, in any case. Marked asks this for every paragraph with the whole rest of the document.
+function indexOfTag(source, tag) {
+  for (let index = source.indexOf('<'); index >= 0; index = source.indexOf('<', index + 1)) {
+    if (source.slice(index, index + tag.length).toLowerCase() === tag) return index;
+  }
+  return -1;
+}
+
 function closingDelimiter(source, openingLength, closingPattern, openingPattern, lineOnly = false) {
   let depth = 1;
   for (let index = openingLength; index < source.length; index++) {
@@ -157,7 +165,7 @@ const SpoilerBlock = Node.create({
   parseMarkdown: (token, helpers) => helpers.createNode('spoilerBlock', {}, helpers.parseChildren(token.tokens)),
   renderMarkdown: (node, helpers) => `||\n\n${helpers.renderChildren(node, '\n\n')}\n\n||`,
   markdownTokenizer: {
-    name: 'spoilerBlock', level: 'block', start: source => source.search(/^\|\|[ \t]*$/m),
+    name: 'spoilerBlock', level: 'block', start: source => (source.includes('||') ? source.search(/^\|\|[ \t]*$/m) : -1),
     tokenize(source, tokens, lexer) {
       const opening = source.match(/^\|\|[ \t]*\n/);
       if (!opening) return;
@@ -250,7 +258,7 @@ function createAlignmentBlock(name, align, commandName, otherName) {
       return { [commandName]: () => toggleAlignmentCommand(name, otherName) };
     },
     markdownTokenizer: {
-      name, level: 'block', start: source => source.toLowerCase().indexOf('<div'),
+      name, level: 'block', start: source => indexOfTag(source, '<div'),
       tokenize(source, tokens, lexer) {
         const opening = source.match(openingPattern);
         if (!opening) return;
@@ -277,7 +285,7 @@ const TextColor = Mark.create({
   parseMarkdown: (token, helpers) => helpers.applyMark('textColor', helpers.parseInline(token.tokens), { color: token.color }),
   renderMarkdown: (node, helpers) => `<span style="color: ${normalizeColor(node.attrs.color)}">${helpers.renderChildren(node)}</span>`,
   markdownTokenizer: {
-    name: 'textColor', level: 'inline', start: source => source.toLowerCase().indexOf('<span'),
+    name: 'textColor', level: 'inline', start: source => indexOfTag(source, '<span'),
     tokenize(source, tokens, lexer) {
       const opening = source.match(/^<span\s+style=(['"])\s*color:\s*(#[\da-f]{3}(?:[\da-f]{3})?)\s*;?\s*\1\s*>/i);
       if (!opening) return;
@@ -301,7 +309,7 @@ const FontFamily = Mark.create({
   parseMarkdown: (token, helpers) => helpers.applyMark('fontFamily', helpers.parseInline(token.tokens), { font: token.font }),
   renderMarkdown: (node, helpers) => `${fontSpanOpening(normalizeFontName(node.attrs.font) || 'Georgia')}${helpers.renderChildren(node)}</span>`,
   markdownTokenizer: {
-    name: 'fontFamily', level: 'inline', start: source => source.toLowerCase().indexOf('<span'),
+    name: 'fontFamily', level: 'inline', start: source => indexOfTag(source, '<span'),
     tokenize(source, tokens, lexer) {
       const opening = source.match(FONT_SPAN_OPENING);
       const font = normalizeFontName(opening?.[2]);
@@ -1333,12 +1341,36 @@ const UniversalBlockInputRules = Extension.create({
 // so they doubled the blank lines around every table (MD012).
 const EditorTable = Table.extend({
   renderMarkdown(node, helpers) { return this.parent(node, helpers).replace(/^\n+|\n+$/g, ''); },
+  // The stock check splits the whole rest of the document into lines and reads the first two.
+  markdownTokenizer: {
+    ...Table.config.markdownTokenizer,
+    start(source) {
+      const secondLineEnd = source.indexOf('\n', source.indexOf('\n') + 1);
+      return Table.config.markdownTokenizer.start(secondLineEnd < 0 ? source : source.slice(0, secondLineEnd));
+    },
+  },
+});
+
+// The stock tokenizer splits the whole rest of the document into lines at every block. A task list always ends before the first
+// unindented line that isn't a task item, so only the text up to there is read.
+const TASK_ITEM_NEXT = /^\s*[-+*]\s+\[[ xX]\]\s/;
+const UNINDENTED_OTHER = /^(?![-+*]\s+\[[ xX]\]\s)\S/gm;
+const BoundedTaskList = TaskList.extend({
+  markdownTokenizer: {
+    ...TaskList.config.markdownTokenizer,
+    tokenize(source, tokens, lexer) {
+      if (!TASK_ITEM_NEXT.test(source)) return;
+      UNINDENTED_OTHER.lastIndex = 0;
+      const end = UNINDENTED_OTHER.exec(source)?.index ?? source.length;
+      return TaskList.config.markdownTokenizer.tokenize.call(this, source.slice(0, end), tokens, lexer);
+    },
+  },
 });
 
 export const editorExtensions = [
   EditorStarterKit.configure({ trailingNode: false, link: { openOnClick: false, autolink: false } }),
   Image.configure({ inline: true, allowBase64: false, HTMLAttributes: { referrerpolicy: 'no-referrer' } }), RawInlineHtml, HtmlComment, HtmlBlock, WikiLink, Highlight, InlineSpoiler, SpoilerBlock, CenterBlock, RightBlock, TextColor, FontFamily, Callout, ToggleSummary, ToggleBlock,
-  TaskList, TaskItem.configure({ nested: true }), EditorTable, TableRow, TableCell, TableHeader, SearchHighlight, Ligatures, CodeHighlight, BlockHighlight, ActivePlaceholder, SmartUrlPaste, MarkdownPaste, EditingCraft, ListIndentShortcuts, VisualListItems, UniversalBlockInputRules,
+  BoundedTaskList, TaskItem.configure({ nested: true }), EditorTable, TableRow, TableCell, TableHeader, SearchHighlight, Ligatures, CodeHighlight, BlockHighlight, ActivePlaceholder, SmartUrlPaste, MarkdownPaste, EditingCraft, ListIndentShortcuts, VisualListItems, UniversalBlockInputRules,
 ];
 // The upstream serializer does not know that literal pipes delimit our custom spoiler marks.
 // Inline HTML tags become RawInlineHtml text instead of going through Tiptap's HTML parsing,
@@ -1510,6 +1542,31 @@ export function parseMarkdown(source) {
 
 export function serializeMarkdown(documentModel) {
   return markdownManager.serialize(documentModel);
+}
+
+// The Markdown of a ProseMirror document, the same as serializeMarkdown(doc.toJSON()). A top-level block that didn't change
+// since the last call reuses its Markdown: its text depends only on itself, the block before it, and whether the two are tight.
+const serializedBlocks = new WeakMap();
+export function serializeDocument(doc) {
+  let markdown = '';
+  let previous = null;
+  doc.forEach(node => {
+    const cached = serializedBlocks.get(node);
+    let entry = cached?.previous === previous ? cached : null;
+    if (!entry) {
+      const json = node.toJSON();
+      const previousJson = previous?.toJSON();
+      const parent = { type: 'doc', content: previousJson ? [previousJson, json] : [json] };
+      const tight = Boolean(previousJson) && isTightBoundary(previousJson, json);
+      const rendered = markdownManager.renderNodeToMarkdown(json, parent, previousJson ? 1 : 0, 0);
+      entry = { previous, tight, rendered: tight ? rendered.replace(/^\n+/, '') : rendered };
+      serializedBlocks.set(node, entry);
+    }
+    if (previous) markdown += entry.tight ? '\n' : '\n\n';
+    markdown += entry.rendered;
+    previous = node;
+  });
+  return markdownManager.isEmptyOutput(markdown) ? '' : markdown;
 }
 
 // ==> Section 3 - Nexus BBCode Output <==

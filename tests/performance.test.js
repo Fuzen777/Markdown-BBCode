@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
-import { parseMarkdown, segmentMarkdown } from '../src/markdown.js';
+import { getSchema } from '@tiptap/core';
+import { editorExtensions, parseMarkdown, segmentMarkdown, serializeDocument, serializeMarkdown } from '../src/markdown.js';
 import { inspectMarkdownFormatting } from '../src/source-formatting.js';
 import { isMarkdownLigatureExcludedAt, LIGATURE_LARGE_DOC_CEILING } from '../src/ligatures.js';
 
@@ -74,4 +75,26 @@ test('MDBB-001: 270 KB Markdown document parses, segments, inspects formatting, 
   }
   const ligElapsed = performance.now() - ligStart;
   assert.ok(ligElapsed < 1000, `Expected 100 tail exclusion checks on 270 KB doc under 1000ms, took ${ligElapsed.toFixed(1)}ms`);
+});
+
+test('MDBB-061: unchanged blocks reuse their Markdown, and the result matches a full serialization', () => {
+  const schema = getSchema(editorExtensions);
+  const doc = schema.nodeFromJSON(parseMarkdown(buildLargeMarkdownDocument(500_000)));
+  const same = document => assert.equal(serializeDocument(document), serializeMarkdown(document.toJSON()));
+  same(doc);
+  const middle = Math.floor(doc.childCount / 2);
+  const blocks = [];
+  doc.forEach(node => blocks.push(node));
+  const withBlocks = list => doc.copy(doc.content.constructor.from(list));
+  const paragraph = text => schema.nodes.paragraph.create(null, text ? schema.text(text) : null);
+  const edited = withBlocks(blocks.toSpliced(middle, 1, paragraph('Edited')));
+  const started = performance.now();
+  const markdown = serializeDocument(edited);
+  const elapsed = performance.now() - started;
+  assert.equal(markdown, serializeMarkdown(edited.toJSON()));
+  assert.ok(elapsed < 40, `Expected one edited block in 500 KB to serialize under 40ms, took ${elapsed.toFixed(1)}ms`);
+  // A block's Markdown can depend on the one before it: tight headings, and empty paragraphs that stand for blank lines.
+  same(withBlocks(blocks.toSpliced(middle, 1)));
+  same(withBlocks(blocks.toSpliced(middle, 0, paragraph(''), paragraph(''), paragraph('x'))));
+  same(schema.nodeFromJSON(parseMarkdown('# A\ntight\n\n## B\n- x\n\n<!-- c -->\ntext')));
 });
