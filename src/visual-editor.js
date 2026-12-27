@@ -12,6 +12,7 @@ import { Selection, TextSelection } from '@tiptap/pm/state';
 import { closeHistory } from '@tiptap/pm/history';
 import { isInTable } from '@tiptap/pm/tables';
 import { sourceToggleTarget } from './toggle-block.js';
+import { contentBlocks, sourceToVisual, visualToSource } from './mode-position.js';
 import { editorExtensions, parseMarkdown, serializeMarkdown, isHttpUrl, isImageUrl, stripMarkdownFormatting } from './markdown.js';
 import { formatMarkdownSelection, inspectMarkdownFormatting, moveSourceLines, deleteSourceLines, duplicateSourceLines } from './source-formatting.js';
 import { FileLinkPicker, detectFileLinkTrigger, getTextareaCaretRect } from './file-link-picker.js';
@@ -247,6 +248,7 @@ export class MarkdownEditor {
           scroller: this.hybridElement,
           onAddProperties: () => this.showProperties({ add: true }),
           onInlineCommand: (command, value) => this.onBubbleCommand(command, value),
+          onViewInSource: ({ from, to }) => this.onBubbleCommand('viewInSource', { from: this.documentOffset(from), to: this.documentOffset(to) }),
           onHideBubbleMenu: () => this.bubbleMenu?.hide(),
           getLigaturesMode: () => this.ligaturesMode,
           lineNumbers: this.lineNumbersEnabled,
@@ -346,6 +348,10 @@ export class MarkdownEditor {
           onAddProperties: () => this.showProperties({ add: true }),
           onStylePresets: request => this.overlayCallbacks.onStylePresets?.(request),
           onInlineCommand: (command, value) => this.onBubbleCommand(command, value),
+          onViewInSource: position => {
+            const offset = this.documentOffset(visualToSource(this.editor.state.doc, position, this.visualBody()));
+            this.onBubbleCommand('viewInSource', { from: offset, to: offset });
+          },
           onHideBubbleMenu: () => this.bubbleMenu?.hide(),
           getSavedColors: () => this.overlayCallbacks.getSavedColors?.() ?? [],
           getFormatFilter: () => this.overlayCallbacks.getFormatFilter?.() ?? null,
@@ -1028,6 +1034,84 @@ export class MarkdownEditor {
     const { state, view } = this.editor;
     view.dispatch(state.tr.setSelection(Selection.near(state.doc.resolve(position), 1)));
     view.focus();
+  }
+
+  // ==> Section 1D - One Position Across Modes <==
+  // Offsets here count every line break as one character, as Source's text field does, whatever the file uses.
+  documentOffset(bodyOffset) {
+    const text = this.documentSource.prefix + (this.mode === 'hybrid' ? this.hybridView.val() : this.visualBody());
+    const offset = this.documentSource.prefix.length + bodyOffset;
+    return offset - (text.slice(0, offset).match(/\r\n/g)?.length ?? 0);
+  }
+  bodyOffset(offset, body) {
+    let at = Math.max(0, offset - this.documentSource.prefix.replaceAll('\r\n', '\n').length);
+    for (let next = body.indexOf('\r\n'); next >= 0 && next < at; next = body.indexOf('\r\n', next + 2)) at++;
+    return at;
+  }
+  // The selection as offsets in the whole document's Markdown; null while Hybrid has no active block.
+  documentSelection() {
+    if (this.sourceMode()) return { from: this.sourceElement.selectionStart, to: this.sourceElement.selectionEnd };
+    if (this.mode === 'hybrid') {
+      const range = this.hybridView?.bodySelection();
+      return range ? { from: this.documentOffset(range.from), to: this.documentOffset(range.to) } : null;
+    }
+    const { doc, selection } = this.editor.state;
+    const body = this.visualBody();
+    const from = this.documentOffset(visualToSource(doc, selection.from, body));
+    return { from, to: selection.empty ? from : Math.max(from, this.documentOffset(visualToSource(doc, selection.to, body))) };
+  }
+  // Selects the same passage in the current mode and focuses it, without scrolling.
+  selectDocumentRange({ from, to = from }) {
+    if (this.sourceMode()) {
+      this.sourceElement.setSelectionRange(from, to);
+      this.sourceElement.focus({ preventScroll: true });
+      return;
+    }
+    const body = this.mode === 'hybrid' ? this.hybridView.val() : this.visualBody();
+    const range = { from: this.bodyOffset(from, body), to: this.bodyOffset(to, body) };
+    if (this.mode === 'hybrid') { this.hybridView.selectBody(range); return; }
+    const { state, view } = this.editor;
+    const start = Selection.near(state.doc.resolve(sourceToVisual(state.doc, range.from, body)));
+    const end = range.to > range.from ? Selection.near(state.doc.resolve(sourceToVisual(state.doc, range.to, body)), -1) : start;
+    view.dispatch(state.tr.setSelection(end === start || end.to <= start.from ? start : TextSelection.between(start.$from, end.$to)));
+    view.focus();
+  }
+  // Where the n-th content block starts in the document's Markdown.
+  blockOffset(index) {
+    const block = contentBlocks(this.mode === 'hybrid' ? this.hybridView.val() : this.visualBody())[index];
+    return block ? this.documentOffset(block.start) : null;
+  }
+  // The caret's place on screen, or null when there is none.
+  caretRect() {
+    if (this.sourceMode()) return getTextareaCaretRect(this.sourceElement, this.sourceElement.selectionStart);
+    if (this.mode === 'hybrid') {
+      const code = this.hybridView?.code;
+      return code ? code.coordsAtPos(code.state.selection.main.from) || code.dom.getBoundingClientRect() : null;
+    }
+    const { view, state } = this.editor;
+    try { return view.coordsAtPos(state.selection.from); } catch { return null; }
+  }
+  // Briefly tints the block the caret landed in (its line in Source). Animations leave the editors' DOM untouched.
+  flashLanding() {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const frames = [{ backgroundColor: 'var(--landing-flash)' }, { backgroundColor: 'transparent' }];
+    const timing = { duration: 900, easing: 'ease-out', id: 'landing-flash' };
+    if (this.mode === 'hybrid') { this.hybridView?.code?.dom.closest('.hybrid-block')?.animate(frames, timing); return; }
+    if (this.mode === 'visual') {
+      const { state, view } = this.editor;
+      const { $from } = state.selection;
+      const element = $from.depth ? view.nodeDOM($from.before(1)) : view.nodeDOM($from.pos);
+      if (element instanceof HTMLElement) element.animate(frames, timing);
+      return;
+    }
+    const caret = this.caretRect();
+    const field = this.sourceElement.getBoundingClientRect();
+    if (caret.bottom <= field.top || caret.top >= field.bottom) return;
+    const line = document.createElement('div');
+    line.className = 'landing-flash';
+    Object.assign(line.style, { left: `${field.left}px`, width: `${this.sourceElement.clientWidth}px`, top: `${caret.top}px`, height: `${caret.bottom - caret.top}px` });
+    document.body.append(line);
+    line.animate(frames, timing).finished.finally(() => line.remove());
   }
   // setEditable(…, false): Tiptap otherwise emits a content-free `update`, which would mark Visual as
   // edited and re-serialize (normalize) the document every time a dialog opens.

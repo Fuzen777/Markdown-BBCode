@@ -16,6 +16,7 @@
   --signature-fill: #b45309;
   --signature-on-fill: #ffffff;
   --signature-text: #9a3412;
+  --landing-flash: color-mix(in srgb, var(--signature-fill) 28%, transparent);
   --error-text: #dc2626;
   --error-fill: rgba(220, 38, 38, 0.10);
   --error-fill-hover: rgba(220, 38, 38, 0.18);
@@ -375,6 +376,7 @@ dialog p { line-height: 1.6; white-space: pre-wrap; max-height: 50vh; overflow: 
 .block-drop-indicator { height: 3px; background: var(--accent); z-index: 30; pointer-events: none; }
 .block-drag-ghost { position: fixed; z-index: 50; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 5px 10px; border: 1px solid var(--accent); border-radius: 6px; background: var(--surface); color: var(--text); box-shadow: var(--shadow-float); font-size: 12px; pointer-events: none; opacity: .94; }
 .block-menu-target { background: var(--active-fill); border-radius: 4px; }
+.landing-flash { position: fixed; z-index: 5; pointer-events: none; }
 .bubble-menu { position: fixed; z-index: 45; display: flex; align-items: center; gap: 2px; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: var(--shadow-float); }
 .bubble-menu .icon-button { width: 28px; height: 28px; padding: 4px; border-color: transparent; background: transparent; color: var(--muted); }
 .bubble-menu button:not(.color-swatch):not(.color-swatch-remove):hover { background: var(--control); color: var(--text); border-color: transparent; }

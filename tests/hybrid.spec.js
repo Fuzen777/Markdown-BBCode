@@ -141,7 +141,8 @@ test('editing a heading marker preserves frontmatter and all untouched whitespac
   await page.getByRole('button', { name: 'Source', exact: true }).click();
   await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveValue(saved.replaceAll('\r\n', '\n'));
   await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
-  await expect(page.locator('.hybrid-preview h1')).toHaveText('Change Me');
+  // The caret keeps its place, so the heading comes back as the active block.
+  await expect(page.locator('.hybrid-block.active')).toContainText('# Change Me');
 });
 
 test('unsupported HTML is displayed safely and preserved when another block changes', async ({ page }) => {
@@ -1033,4 +1034,47 @@ test('MDBB-012: Ctrl+/ opens inline command menu when text is selected in Hybrid
   await expect(page.locator('.hybrid-inline-menu')).toHaveCount(0);
   await expect(page.locator('.hybrid-turn-standalone').getByRole('menuitem', { name: 'Heading 2', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
+});
+
+// ==> Caret Across Modes <==
+for (const [ending, newline] of [['Unix', '\n'], ['Windows', '\r\n']]) test(`the caret stays on the same word through every mode, and View In Source selects the passage (${ending} line endings)`, async ({ page }) => {
+  const paragraphs = Array.from({ length: 60 }, (_, index) => `Paragraph ${index + 1} has **bold${index + 1}** words and a [link](https://example.com/${index + 1}) inside.`);
+  const source = `---\ntitle: Test\n---\n${paragraphs.join('\n\n')}\n`.replaceAll('\n', newline);
+  await openDocument(page, source, 'visual');
+  await page.locator('.tiptap p').nth(40).scrollIntoViewIfNeeded();
+  await page.locator('.tiptap strong', { hasText: 'bold41' }).dblclick();
+  await page.keyboard.press('ArrowRight');
+  const field = page.getByLabel('Markdown Source', { exact: true });
+  const mode = name => page.getByRole('button', { name, exact: true }).click();
+  const lines = source.replaceAll('\r\n', '\n');
+  const sourceCaret = () => field.evaluate(element => ({ before: element.value.slice(0, element.selectionStart), focused: document.activeElement === element }));
+  const expected = lines.slice(0, lines.indexOf('bold41') + 6);
+
+  await mode('Source');
+  await expect.poll(async () => (await sourceCaret()).focused).toBe(true);
+  expect((await sourceCaret()).before).toBe(expected);
+  expect(await field.evaluate(element => element.scrollTop)).toBeGreaterThan(200);
+
+  await mode('Hybrid');
+  await expect(page.locator('.hybrid-block.active')).toContainText('Paragraph 41');
+  await expect(page.locator('.hybrid-block.active')).toBeInViewport();
+  await mode('Source');
+  expect((await sourceCaret()).before).toBe(expected);
+
+  await mode('Visual');
+  await page.keyboard.type('!');
+  await expect(page.locator('.tiptap p').nth(40)).toHaveText('Paragraph 41 has bold41! words and a link inside.');
+  await expect(page.locator('.tiptap p').nth(40)).toBeInViewport();
+
+  await page.locator('.tiptap a', { hasText: 'link' }).nth(40).dblclick();
+  await page.locator('.bubble-menu').getByRole('button', { name: 'View Selection In Source', exact: true }).click();
+  await expect(field).toBeVisible();
+  expect(await field.evaluate(element => element.value.slice(element.selectionStart, element.selectionEnd))).toBe('link');
+
+  await mode('Hybrid');
+  const block = page.locator('.hybrid-block.active');
+  await block.hover();
+  await block.getByRole('button', { name: / Actions$/ }).click();
+  await block.getByRole('menuitem', { name: 'View In Source', exact: true }).click();
+  expect((await sourceCaret()).before.endsWith('.\n\n')).toBe(true);
 });

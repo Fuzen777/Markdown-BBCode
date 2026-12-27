@@ -2241,6 +2241,13 @@ export class HybridEditor {
           this.callbacks.onStylePresets({ ...presetRequest, x: rect.left, y: rect.bottom + 4 });
         });
       }
+      if (presetBlock && presetBlock.type !== 'space') {
+        appendAction('viewSource', 'View In Source', false, () => {
+          const { start } = this.blocks[liveIndex];
+          this.closeMenus();
+          this.callbacks.onViewInSource?.({ from: start, to: start });
+        });
+      }
       appendAction('duplicate', 'Duplicate', false, () => { this.closeMenus(); this.blockAction(liveIndex, 'duplicate'); });
       appendAction('delete', 'Delete', false, () => { this.closeMenus(); this.blockAction(liveIndex, 'delete'); });
 
@@ -4218,6 +4225,29 @@ export class HybridEditor {
     const index = this.blocks.findIndex(block => block.type !== 'space' && ++seen === contentIndex);
     if (index < 0) { this.focus(); return; }
     this.activate(index, true, 0);
+  }
+
+  // The active block's selection as offsets in the body, and the block and selection for such offsets.
+  bodySelection() {
+    const block = this.blocks[this.activeIndex];
+    if (!block || !this.code) return null;
+    const { from, to } = this.code.state.selection.main;
+    const windows = block.raw.includes('\r\n');
+    const rawOffset = position => position + (windows ? this.code.state.doc.lineAt(position).number - 1 : 0);
+    return { from: block.start + rawOffset(from), to: block.start + rawOffset(to) };
+  }
+
+  selectBody({ from, to }) {
+    const found = this.blocks.findIndex(block => from < block.end);
+    const index = found < 0 ? this.blocks.length - 1 : found;
+    if (index < 0) { this.focus(); return; }
+    const block = this.blocks[index];
+    const position = offset => block.raw.slice(0, Math.max(0, offset - block.start)).replaceAll('\r\n', '\n').length;
+    this.activate(index, true, position(from));
+    if (to > from && this.code) {
+      const { length } = this.code.state.doc;
+      this.code.dispatch({ selection: { anchor: Math.min(position(from), length), head: Math.min(position(to), length) } });
+    }
   }
 
   selectionBookmark() { return this.code ? { from: this.code.state.selection.main.from, to: this.code.state.selection.main.to } : { from: 0, to: 0 }; }

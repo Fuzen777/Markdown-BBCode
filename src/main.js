@@ -989,12 +989,53 @@ function restoreScrollAnchor(anchor) {
   scroller.scrollTop = anchor.ratio * maxScroll;
 }
 
+// The caret's distance from the top of the view, or null when it is scrolled out of view or there is none.
+function visibleCaretOffset() {
+  const caret = editor.caretRect();
+  if (!caret) return null;
+  const view = activeEditorScroller().getBoundingClientRect();
+  return caret.bottom > view.top && caret.top < view.bottom ? caret.top - view.top : null;
+}
+
+// Scrolls until the caret is this far from the top of the view, always leaving its line in view.
+function scrollCaretTo(offset) {
+  const caret = editor.caretRect();
+  if (!caret) return;
+  const scroller = activeEditorScroller();
+  const highest = Math.max(0, scroller.clientHeight - (caret.bottom - caret.top) - 24);
+  scroller.scrollTop += caret.top - scroller.getBoundingClientRect().top - Math.max(0, Math.min(offset, highest));
+}
+
+// Opens Source at the selection, or at `range` (offsets in the document's Markdown), a third of the way down.
+async function viewInSource(range = null) {
+  capture();
+  const target = range || editor.documentSelection();
+  await changeMode('source');
+  if (!target || editor.mode !== 'source') return;
+  editor.selectDocumentRange(target);
+  scrollCaretTo(activeEditorScroller().clientHeight / 3);
+  editor.flashLanding();
+}
+
 async function changeMode(mode) {
   if (mode !== editor.mode) await finishEditingBlock();
   const anchor = captureScrollAnchor();
+  const caretOffset = visibleCaretOffset();
   capture();
+  // A caret in view keeps its passage and its height on screen; otherwise the view itself is kept.
+  const selection = caretOffset === null ? null : editor.documentSelection();
+  const topBlock = mode === 'source' && !anchor.atTop && anchor.index >= 0 ? editor.blockOffset(anchor.index) : null;
   store.active.mode = mode;
   showDocument();
+  if (selection || topBlock !== null) {
+    editor.selectDocumentRange({ from: selection ? selection.from : topBlock });
+    const settle = () => scrollCaretTo(selection ? caretOffset : anchor.viewportOffset);
+    settle();
+    editor.flashLanding();
+    requestAnimationFrame(() => { if (editor.mode === mode) settle(); });
+    await persist();
+    return;
+  }
   restoreScrollAnchor(anchor);
   const blockAnchored = anchor.index >= 0 && activeEditorBlockElements().length === anchor.count;
   if (blockAnchored) editor.focusBlock(anchor.index); else editor.focus();
@@ -2859,6 +2900,7 @@ async function initialize() {
     capture,
     () => { renderFormatting(); queueEditingBlockUpdate(); queueDocumentStats(); },
     (command, value) => {
+      if (command === 'viewInSource') return runAction(() => viewInSource(value));
       if (command === 'color') return runAction(() => applyColor(store.preferences.lastColor));
       if (command === 'setColor') return runAction(() => applyColor(value));
       if (command === 'chooseColor') return runAction(chooseAndApplyColor);

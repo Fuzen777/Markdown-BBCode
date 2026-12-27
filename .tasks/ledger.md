@@ -28,6 +28,7 @@
 
 ### Improved
 
+- **MDBB-059** - **Same Place In Every Mode** - Switching between Visual, Hybrid and Source keeps the caret on the same word, and View In Source opens the selected passage in Source.
 - **MDBB-058** - **Cleaner Pasting** - Text copied from Google Docs, Google Sheets, Word, Notion, Slack, GitHub, Gmail and Apple Notes now pastes with its lists, tables and checkboxes intact and without the app's own fonts and colors. Code from VS Code becomes a code block in Visual.
 - **MDBB-063** - **Path, Counts And Heading Links** - The document path is now a trail of clickable folders, the footer counts the selected words and characters, and hovering a heading offers a button that copies its link.
 - **MDBB-057** - **Smoother Visual Editing** - Web addresses and typed `[label](address)` become links as you type, Enter moves down a table column, and the arrow keys step out of inline code and past line breaks beside images.

@@ -174,6 +174,15 @@ export class BubbleMenu {
     this.colorWrap.append(this.colorMoreButton, this.colorMenu);
     this.menu.append(this.colorWrap);
 
+    this.sourceButton = document.createElement('button');
+    this.sourceButton.type = 'button';
+    setButtonIcon(this.sourceButton, 'view_source', 'View Selection In Source', 'View In Source');
+    this.sourceButton.onclick = () => {
+      this.closeDropdowns();
+      this.onCommand('viewInSource');
+    };
+    this.menu.append(this.sourceButton);
+
     document.body.append(this.menu);
 
     this.boundUpdate = () => this.update();

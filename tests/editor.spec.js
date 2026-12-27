@@ -171,6 +171,8 @@ test.beforeEach(async ({ page }) => {
 async function setSource(page, content) {
   await page.getByRole('button', { name: 'Source', exact: true }).click();
   await page.getByRole('textbox', { name: 'Markdown Source' }).fill(content);
+  // Mode switches keep the caret: start every document at its top.
+  await page.getByRole('textbox', { name: 'Markdown Source' }).evaluate(field => field.setSelectionRange(0, 0));
 }
 async function saveDraft(page, path = 'C:\\Page.md') {
   await page.evaluate(selected => { window.testDesktop.savePath = selected; }, path);
@@ -670,7 +672,7 @@ test('Font menu previews Nexus fonts and applies, reflects and removes them acro
   await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
   await expect(page.locator('#hybrid-blocks span[style*="font-family"]').first()).toHaveCSS('font-family', 'Georgia');
   // ...and in the live preview of the block being edited.
-  await page.locator('#hybrid-blocks span[style*="font-family"]').first().click();
+  await page.locator('#hybrid-blocks .hybrid-block:not(.blank-block)').first().click();
   await expect(page.locator('#hybrid-blocks .cm-content [style*="font-family: Georgia"]').first()).toHaveCSS('font-family', 'Georgia');
 
   // Default removes the font in Visual.
@@ -5357,7 +5359,7 @@ test('hovering a heading offers a button that copies its link', async ({ page })
   const button = page.getByRole('button', { name: 'Copy Heading Link', exact: true });
   for (const mode of ['Visual', 'Hybrid']) {
     await page.getByRole('button', { name: mode, exact: true }).click();
-    await page.locator('#editor-primary p:visible', { hasText: 'Text' }).click();
+    await page.locator('#editor-primary').getByText('Text', { exact: true }).filter({ visible: true }).click();
     await expect(button).toBeHidden();
     await page.locator('#editor-primary h1:visible').hover();
     await button.click();
@@ -5396,7 +5398,7 @@ test('highlights and emoji work while typing in Visual and Hybrid', async ({ pag
   expect(await source()).toBe('Start ==big== news 🎉\n\n==🚀 go==');
 
   await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
-  await page.locator('.hybrid-preview', { hasText: 'go' }).click();
+  await page.locator('.hybrid-block', { hasText: 'go' }).click();
   const active = page.getByLabel('Active Block Markdown', { exact: true });
   await active.press('Control+a');
   await page.keyboard.type('/emoji');

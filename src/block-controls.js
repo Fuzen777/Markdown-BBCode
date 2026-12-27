@@ -1253,6 +1253,11 @@ export class BlockControls {
           this.closeMenu();
           this.callbacks.onStylePresets({ ...presetRequest, x: rect.left, y: rect.bottom + 4 });
         }]] : []),
+        ['View In Source', 'viewSource', false, () => {
+          const { position } = current;
+          this.closeMenu();
+          this.callbacks.onViewInSource?.(position);
+        }],
         ['Duplicate Block', 'duplicate', false, () => this.duplicateBlock()],
         ['Move Up', 'up', !canMoveUp, () => this.moveByStep(-1)],
         ['Move Down', 'down', !canMoveDown, () => this.moveByStep(1)],

@@ -91,7 +91,11 @@ export class FileLinkPicker {
     this.onChoose = onChoose;
     let matches = [];
     try {
-      if (isEmoji) matches = (await import('./emoji-data.js')).searchEmoji(trigger.query);
+      if (isEmoji) {
+        // Loaded once, then searched without waiting, so a fast Enter picks from the current results.
+        this.searchEmoji ??= (await import('./emoji-data.js')).searchEmoji;
+        matches = this.searchEmoji(trigger.query);
+      }
       else matches = isHeading
         ? await searchHeadings(trigger)
         : await searchFiles(trigger.query, { filterKind: trigger.filterKind || 'all' });

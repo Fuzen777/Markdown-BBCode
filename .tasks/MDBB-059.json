@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-059",
+  "aliases": [],
+  "title": "Preserve Cursor Position On Mode Switch And Add View In Source",
+  "description": "## Current\n\nSwitching between Visual and Hybrid preserves the top visible block (`captureScrollAnchor`/`restoreScrollAnchor` in `src/main.js`), while switching to or from Source mode only preserves scroll ratio and does not land the caret on the active passage. There is no quick action to jump from a Visual/Hybrid selection straight to its raw Markdown in Source.\n\n## Proposed\n\nImplement a block + character-offset position resolver across Visual, Hybrid, and Source modeled on `inkeep/openknowledge` (`mode-switch-position-resolver.ts`, `landing-flash-source.ts`, `ViewInSourceBubbleButton.tsx`). Resolve target location via `exact` content match → `same-type-ordinal` → `ordinal` → `clamped`, place the caret on the exact passage, scroll it into view, flash the landed line/block briefly (respecting `prefers-reduced-motion`), and add a `View In Source` button to the Visual/Hybrid Bubble Bar (and block menu) that jumps directly to that selection in Source mode.",
+  "type": "improvement",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 8000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "MDBB-056"
+  ],
+  "comments": [
+    {
+      "id": "f61e3a4f-e3e8-43e7-bad2-c017bccbcf7e",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-27)\n\n1. **Scope (Split from `@MDBB-056`)**: Build a block + character-offset position resolver across Visual, Hybrid, and Source modeled on `inkeep/openknowledge` (`mode-switch-position-resolver.ts`, `landing-flash-source.ts`, `ViewInSourceBubbleButton.tsx`).\n2. **Resolution Order**: Match target positions via `exact` content match → `same-type-ordinal` → `ordinal` → `clamped`, place the caret on the matched passage, scroll it into view, and trigger a brief landing flash respecting `prefers-reduced-motion`.\n3. **View In Source Action**: Add a `View In Source` button to the Visual/Hybrid Bubble Bar (and block menu) that jumps directly to that selection in Source mode.\n4. **Source Compatibility**: Must work cleanly with both the current `<textarea>` Source mode and the planned CodeMirror 6 upgrade (`@MDBB-056`).\n\n**Current state**: `captureScrollAnchor`/`restoreScrollAnchor` in `src/main.js` preserve top visible block only between Visual and Hybrid; switching to/from Source keeps only scroll ratio.\n\n**Assumed, not discussed**: Reuse the existing `src/source-formatting.js` / `segmentMarkdown` block segmentation where practical rather than duplicating parsers.\n\n**Effort (`m`)**: Shared resolver, landing highlight animation, Source caret placement, Bubble Bar button, and cross-mode navigation tests.",
+      "created_at": "2026-12-27T07:03:58Z",
+      "updated_at": "2026-12-27T07:03:58Z"
+    },
+    {
+      "id": "5dd2f389-db5c-4462-b177-6218ff64b787",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "## Implementation Summary (2026-12-27)\n\n- **Changes**: A shared resolver maps the caret between Visual, Hybrid and Source (exact text, same-type ordinal, ordinal, clamped). A mode switch keeps the caret on its word and at its height on screen, then briefly tints the block or line (off under reduced motion). View In Source is in the selection bar and in both block menus. Positions are plain Markdown offsets, so the planned Source editor (MDBB-056) can reuse them. Also fixed: pressing Enter quickly in the emoji picker could insert an emoji from the previous search.\n- **Verification**: 228 of 228 browser tests and 319 of 319 unit tests pass (the MDBB-001 timing test passed in this run); lint and build pass. New tests cover word-by-word mapping, repeated blocks, images and Windows line endings. The tint itself is not covered by a test.\n- **Decided autonomously**: A caret scrolled out of view does not pull the view to it; the visible passage is kept instead, as before. Mode switches place a caret, not a selection, so the selection bar doesn't pop up; View In Source does select. Some existing browser tests assumed the caret always starts in the first block after a switch: their shared setup now puts it there, and five tests were adjusted.",
+      "created_at": "2026-12-27T08:41:59Z",
+      "updated_at": "2026-12-27T08:41:59Z"
+    }
+  ],
+  "effort": "m",
+  "template": "improvement",
+  "changelog_entry": "**Same Place In Every Mode** - Switching between Visual, Hybrid and Source keeps the caret on the same word, and View In Source opens the selected passage in Source.",
+  "created_at": "2026-12-27T07:03:22Z",
+  "updated_at": "2026-12-27T08:41:59Z",
+  "closed_at": "2026-12-27T08:41:59Z"
+}

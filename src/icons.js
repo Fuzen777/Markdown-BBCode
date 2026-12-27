@@ -28,7 +28,7 @@ const menuIcons = {
   code: 'code', callout: 'info', table: 'table', duplicate: 'content_copy', up: 'arrow_upward', down: 'arrow_downward',
   delete: 'delete', add: 'add', divider: 'horizontal_rule', spoiler: 'visibility_off', center: 'format_align_center', right: 'format_align_right',
   image: 'image', toggle: 'arrow_drop_down', wrap: 'info', properties: 'list_alt', comment: 'notes',
-  presets: 'format_color_text', emoji: 'mood', highlight: 'ink_highlighter',
+  presets: 'format_color_text', viewSource: 'view_source', emoji: 'mood', highlight: 'ink_highlighter',
   bold: 'format_bold', italic: 'format_italic', underline: 'format_underlined', strike: 'format_strikethrough',
   inlineCode: 'code', link: 'link', clear: 'format_clear', color: 'format_color_text',
 };

@@ -842,6 +842,7 @@ test('space-insensitive @ / [[ search, smart space continuation, navigator drag 
 
   // Hybrid inactive and active live-preview also tag local links with data-local-link.
   await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  await page.keyboard.press('Escape');
   await expect(page.locator('.hybrid-preview a[data-local-link="file"]')).toHaveCount(1);
   await expect(page.locator('.hybrid-preview a[data-local-link="folder"]')).toHaveCount(1);
   await page.locator('.hybrid-preview a[data-local-link="file"]').first().click();
