@@ -53,6 +53,7 @@
 
 ### Fixed
 
+- **MDBB-075** - **Linked Images** - An image that is also a link, or that sits inside bold, highlighted or other formatted text, keeps its link and formatting when you edit the document in Visual mode.
 - **MDBB-076** - **Window On Startup** - The window appears again the first time you open the app.
 - **MDBB-050** - **Blank Lines Around Tables** - Editing in Visual no longer doubles the blank lines around tables, and lines doubled earlier shrink back on the next edit.
 - **MDBB-002** - Added Collapse Sibling Folders toggle in the Folder Browser header and Settings > General, plus 210px sidebar min-width.

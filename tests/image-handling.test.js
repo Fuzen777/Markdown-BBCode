@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isImageUrl, markdownToBBCode } from '../src/markdown.js';
+import { isImageUrl, markdownToBBCode, parseMarkdown, serializeMarkdown } from '../src/markdown.js';
 import { replaceMarkdownImageAt } from '../src/image-loader.js';
 
 test('MDBB-030: isImageUrl recognizes extensionless CDN URLs while rejecting normal pages', () => {
@@ -44,4 +44,28 @@ test('MDBB-030: Nexus BBCode export preserves outer links around images and enco
     markdownToBBCode('![Shot](https://example.com/img[1].png)', 'nexus'),
     '[img]https://example.com/img%5B1%5D.png[/img]',
   );
+});
+
+test('MDBB-075: links and formatting around images are written back', () => {
+  for (const source of [
+    '[![i](a.png)](https://x.test)',
+    '[![i](a.png "Title")](https://x.test)',
+    'a [![i](a.png)](https://x.test) [![j](b.png)](https://y.test) b',
+    '[before ![i](a.png) after](https://x.test)',
+    '**![i](a.png)**',
+    '**before ![i](a.png) after**',
+    '==![i](a.png)==',
+    '[![i][pic]](https://x.test)\n\n[pic]: a.png',
+    '[![i](a.png)][site]\n\n[site]: https://x.test',
+    '- [![i](a.png)](https://x.test)',
+    '![i](a.png)',
+  ]) assert.equal(serializeMarkdown(parseMarkdown(source)), source);
+  assert.match(serializeMarkdown(parseMarkdown('| h |\n| --- |\n| [![i](a.png)](https://x.test) |')), /\| \[!\[i\]\(a\.png\)\]\(https:\/\/x\.test\) \|/);
+});
+
+test('MDBB-075: code formatting over an image never turns the image into literal text', () => {
+  const code = [{ type: 'code' }];
+  const image = { type: 'image', attrs: { src: 'a.png', alt: 'i' }, marks: code };
+  const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'one', marks: code }, image, { type: 'text', text: 'two', marks: code }] }] };
+  assert.equal(serializeMarkdown(doc), '`one`![i](a.png)`two`');
 });

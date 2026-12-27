@@ -1427,6 +1427,8 @@ function isTightBoundary(previous, next) {
     || (keepsSpacing(next?.type) && Boolean(next.attrs?.tightBefore));
 }
 
+const isMarkedImage = node => node?.type === 'image' && Boolean(node.marks?.length);
+
 class EditorMarkdownManager extends MarkdownManager {
   // Literal equals signs are escaped only where they would read as a highlight, so `a == b` stays as typed.
   escapeMarkdownSyntax(text) { return escapeMathInText(super.escapeMarkdownSyntax(text)).replaceAll('|', '\\|').replace(new RegExp(HIGHLIGHT_SPAN.source, 'g'), '\\==$1=='); }
@@ -1486,10 +1488,15 @@ class EditorMarkdownManager extends MarkdownManager {
       }
       return result;
     }
-    // An equation or a footnote reference inside formatting is written like text, or the formatting would close and reopen around it.
+    // An equation, a footnote reference or an image inside formatting or a link is written like text, or the marks around it would be lost
+    // or would close and reopen around it. Code is left out for images: it would turn their Markdown into literal text.
     if (Array.isArray(nodeOrNodes)) nodeOrNodes = withReferenceLabels(nodeOrNodes, text => this.escapeMarkdownSyntax(text));
-    if (Array.isArray(nodeOrNodes) && nodeOrNodes.some(isRawInline)) {
-      nodeOrNodes = nodeOrNodes.map(node => (isRawInline(node) ? { type: 'text', text: node.attrs.raw, marks: node.marks, isRaw: true } : node));
+    if (Array.isArray(nodeOrNodes) && nodeOrNodes.some(node => isRawInline(node) || isMarkedImage(node))) {
+      nodeOrNodes = nodeOrNodes.map((node, position) => {
+        if (isRawInline(node)) return { type: 'text', text: node.attrs.raw, marks: node.marks, isRaw: true };
+        if (isMarkedImage(node)) return { type: 'text', text: this.renderNodeToMarkdown(node, parentNode, position, level), marks: node.marks.filter(mark => mark.type !== 'code'), isRaw: true };
+        return node;
+      });
     }
     return super.renderNodes(nodeOrNodes, parentNode, separator, index, level);
   }
