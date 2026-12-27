@@ -5368,3 +5368,44 @@ test('hovering a heading offers a button that copies its link', async ({ page })
     await expect(button).toBeHidden();
   }
 });
+
+test('highlights and emoji work while typing in Visual and Hybrid', async ({ page }) => {
+  await setSource(page, 'Start');
+  const source = () => page.getByLabel('Markdown Source', { exact: true }).evaluate(field => field.value.trim());
+  const picker = page.getByRole('listbox', { name: 'Insert Emoji' });
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await page.locator('.tiptap p').click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' ==big== news :tad');
+  await expect(page.locator('.tiptap mark')).toHaveText('big');
+  await expect(picker.getByRole('option').first()).toContainText('🎉');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.tiptap p')).toHaveText('Start big news 🎉');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('/emoji');
+  await page.keyboard.press('Enter');
+  await expect(picker).toBeVisible();
+  await page.keyboard.type('rocket');
+  await expect(picker.getByRole('option').first()).toContainText('🚀');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type(' go');
+  await page.keyboard.press('Shift+Home');
+  await page.keyboard.press('Control+Shift+h');
+  await expect(page.locator('.tiptap mark')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  expect(await source()).toBe('Start ==big== news 🎉\n\n==🚀 go==');
+
+  await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  await page.locator('.hybrid-preview', { hasText: 'go' }).click();
+  const active = page.getByLabel('Active Block Markdown', { exact: true });
+  await active.press('Control+a');
+  await page.keyboard.type('/emoji');
+  await page.keyboard.press('Enter');
+  await expect(picker).toBeVisible();
+  await page.keyboard.type('fire');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type(' ==hot==');
+  await expect(page.locator('.hybrid-live-highlight')).toHaveText('hot');
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  expect(await source()).toBe('Start ==big== news 🎉\n\n🔥 ==hot==');
+});

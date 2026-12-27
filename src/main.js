@@ -2626,6 +2626,7 @@ function keyboardShortcut(event) {
     if (key === 'i' && !event.shiftKey) { event.preventDefault(); event.stopPropagation(); void runAction(() => formatDocument('italic')); return; }
     if (key === 'u' && !event.shiftKey) { event.preventDefault(); event.stopPropagation(); void runAction(() => formatDocument('underline')); return; }
     if (key === 'k' && !event.shiftKey) { event.preventDefault(); event.stopPropagation(); void runAction(() => formatDocument('link')); return; }
+    if (key === 'h' && event.shiftKey) { event.preventDefault(); event.stopPropagation(); void runAction(() => formatDocument('highlight')); return; }
     if (key === 'x' && event.shiftKey) { event.preventDefault(); event.stopPropagation(); void runAction(() => formatDocument('strike')); return; }
     if (key === 'e' && !event.shiftKey) { event.preventDefault(); event.stopPropagation(); void runAction(() => formatDocument('inlineCode')); return; }
     if (key === 'd' && !event.shiftKey) { event.preventDefault(); event.stopPropagation(); event.stopImmediatePropagation(); if (editor.duplicateCurrent()) capture(); return; }

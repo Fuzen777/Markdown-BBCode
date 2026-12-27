@@ -20,6 +20,7 @@ import { codeFenceFor, matchOpeningFence, isClosingFence } from './code-fence.js
 import { MarkdownManager } from '@tiptap/markdown';
 import { VisualListItems, indentAcrossListBoundary } from './visual-list-items.js';
 import { localLinkKind, wikiLinkKind } from './file-link-index.js';
+import { HIGHLIGHT_SPAN, HIGHLIGHT_WARNING } from './highlight-syntax.js';
 import { INTERNAL_LINK_WARNING, isInternalAnchorHref } from './heading-links.js';
 import { isCdnImageUrl } from './image-loader.js';
 import { Marked } from 'marked';
@@ -111,6 +112,24 @@ export function isImageUrl(value) {
     return false;
   }
 }
+
+const Highlight = Mark.create({
+  name: 'highlight', priority: 1090,
+  parseHTML: () => [{ tag: 'mark' }],
+  renderHTML: () => ['mark', 0],
+  parseMarkdown: (token, helpers) => helpers.applyMark('highlight', helpers.parseInline(token.tokens)),
+  renderMarkdown: (node, helpers) => `==${helpers.renderChildren(node)}==`,
+  markdownTokenizer: {
+    name: 'highlight', level: 'inline', start: source => source.search(/(?<!=)==(?![=\s])/),
+    tokenize(source, tokens, lexer) {
+      if (!/^==(?![=\s])/.test(source)) return;
+      const match = closingDelimiter(source, 2, /^==(?!=)/);
+      if (!match || !match.content || /\s$|\n\n/.test(match.content)) return;
+      return { type: 'highlight', ...match, tokens: lexer.inlineTokens(match.content) };
+    },
+  },
+  addInputRules() { return [markInputRule({ find: /(?:^|[^=])(==([^\s=](?:[^=]*[^\s=])?)==)$/, type: this.type })]; },
+});
 
 const InlineSpoiler = Mark.create({
   name: 'spoiler', priority: 1100,
@@ -667,7 +686,7 @@ function hasExplicitMarkdown(docJson, rawText) {
   if (hasNonLinkFormatting) return true;
   if (hasLinkMark && /\[[^\]]*\]\([^)]+\)|<(?:https?:\/\/|mailto:)/i.test(rawText)) return true;
   const maskedRaw = rawText.replace(WINDOWS_PATH_SPAN_PATTERN, match => match.replaceAll('\\', '/'));
-  if (/\\[\\`*_{}[\]()#+\-.!|>~]/.test(maskedRaw)) {
+  if (/\\[\\`*_{}[\]()#+\-.!|>~=]/.test(maskedRaw)) {
     const normalizedRaw = rawText.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
     const plainText = (docJson.content || []).map(node => (node.content || []).map(child => child.text || '').join('')).join('\n\n');
     if (plainText !== normalizedRaw) return true;
@@ -1291,7 +1310,7 @@ const EditorTable = Table.extend({
 
 export const editorExtensions = [
   EditorStarterKit.configure({ trailingNode: false, link: { openOnClick: false, autolink: false } }),
-  Image.configure({ inline: true, allowBase64: false, HTMLAttributes: { referrerpolicy: 'no-referrer' } }), RawInlineHtml, HtmlComment, HtmlBlock, WikiLink, InlineSpoiler, SpoilerBlock, CenterBlock, RightBlock, TextColor, FontFamily, Callout, ToggleSummary, ToggleBlock,
+  Image.configure({ inline: true, allowBase64: false, HTMLAttributes: { referrerpolicy: 'no-referrer' } }), RawInlineHtml, HtmlComment, HtmlBlock, WikiLink, Highlight, InlineSpoiler, SpoilerBlock, CenterBlock, RightBlock, TextColor, FontFamily, Callout, ToggleSummary, ToggleBlock,
   TaskList, TaskItem.configure({ nested: true }), EditorTable, TableRow, TableCell, TableHeader, SearchHighlight, Ligatures, CodeHighlight, BlockHighlight, ActivePlaceholder, SmartUrlPaste, MarkdownPaste, EditingCraft, ListIndentShortcuts, VisualListItems, UniversalBlockInputRules,
 ];
 // The upstream serializer does not know that literal pipes delimit our custom spoiler marks.
@@ -1318,7 +1337,8 @@ function isTightBoundary(previous, next) {
 }
 
 class EditorMarkdownManager extends MarkdownManager {
-  escapeMarkdownSyntax(text) { return super.escapeMarkdownSyntax(text).replaceAll('|', '\\|'); }
+  // Literal equals signs are escaped only where they would read as a highlight, so `a == b` stays as typed.
+  escapeMarkdownSyntax(text) { return super.escapeMarkdownSyntax(text).replaceAll('|', '\\|').replace(new RegExp(HIGHLIGHT_SPAN.source, 'g'), '\\==$1=='); }
   parseValidated(markdown, validateTokenFn) {
     if (!this.hasMarked()) throw new Error('No marked instance available for parsing');
     const previousParseLexer = this.activeParseLexer;
@@ -1623,7 +1643,7 @@ export function bbcodeNode(node, allowEmbed = true) {
     const marks = rawMarks.filter(mark => !(mark.type === 'link' && isInternalAnchorHref(mark.attrs?.href)));
     const hasCode = marks.some(mark => mark.type === 'code');
     for (const mark of [...marks].reverse()) {
-      if (hasCode && mark.type === 'fontFamily') continue;
+      if (mark.type === 'highlight' || (hasCode && mark.type === 'fontFamily')) continue;
       const wrappers = { bold: ['[b]', '[/b]'], italic: ['[i]', '[/i]'], underline: ['[u]', '[/u]'], strike: ['[s]', '[/s]'], spoiler: ['[spoiler]', '[/spoiler]'], code: ['[font=Courier New]', '[/font]'] };
       const wrapper = mark.type === 'textColor' ? [`[color=${normalizeColor(mark.attrs.color)}]`, '[/color]']
         : mark.type === 'fontFamily' ? [`[font=${normalizeFontName(mark.attrs.font) || 'Georgia'}]`, '[/font]']
@@ -1896,6 +1916,7 @@ function convertMarkdownToBBCode(source, target) {
     if (node.type === 'callout') warnings.add('Callouts are exported as titled quotes; collapsible callouts use spoilers.');
     if ((isRawInlineHtml(node) && !isInlineHtmlComment(node)) || node.type === 'htmlBlock') warnings.add(RAW_HTML_WARNING);
     if (isWikiLink(node)) warnings.add(WIKI_LINK_WARNING);
+    if ((node.marks || []).some(mark => mark.type === 'highlight')) warnings.add(HIGHLIGHT_WARNING);
     if ((node.marks || []).some(mark => mark.type === 'link' && isInternalAnchorHref(mark.attrs?.href))) warnings.add(INTERNAL_LINK_WARNING);
     node.content?.forEach(inspect);
   };

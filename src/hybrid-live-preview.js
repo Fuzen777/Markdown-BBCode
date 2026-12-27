@@ -1,5 +1,6 @@
 // ==> Section 1 - Offset Mapping And Pure Markdown Line Helpers <==
 import { syntaxTree, HighlightStyle, syntaxHighlighting } from '@codemirror/language';
+import { HIGHLIGHT_SPAN } from './highlight-syntax.js';
 import { tags } from '@lezer/highlight';
 import { StateEffect } from '@codemirror/state';
 import { EditorView, Decoration, ViewPlugin, WidgetType } from '@codemirror/view';
@@ -37,6 +38,7 @@ function advanceInlinePlain(line, startIndex, remainingPlain) {
   let openBold = false;
   let openStrike = false;
   let openSpoiler = false;
+  let highlightEnd = -1;
   let openItalic = false;
   let openCode = false;
   let openUnderline = false;
@@ -71,6 +73,19 @@ function advanceInlinePlain(line, startIndex, remainingPlain) {
       openStrike = !openStrike;
       rawPos += 2;
       continue;
+    }
+    if (rawPos === highlightEnd) {
+      highlightEnd = -1;
+      rawPos += 2;
+      continue;
+    }
+    if (rest.startsWith('==') && highlightEnd < 0) {
+      const highlight = HIGHLIGHT_SPAN.exec(rest);
+      if (highlight?.index === 0 && line[rawPos - 1] !== '=' && line[rawPos - 1] !== '\\') {
+        highlightEnd = rawPos + 2 + highlight[1].length;
+        rawPos += 2;
+        continue;
+      }
     }
     if (rest.startsWith('||') && (openSpoiler || line.indexOf('||', rawPos + 2) > rawPos + 2)) {
       openSpoiler = !openSpoiler;
@@ -374,6 +389,7 @@ const inlineRules = [
   { regex: /(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)/g, dynamicFence: true, cls: 'hybrid-live-code' },
   { regex: /\*\*([^*\n]+?)\*\*/g, openLen: 2, closeLen: 2, cls: 'hybrid-live-bold' },
   { regex: /~~([^~\n]+?)~~/g, openLen: 2, closeLen: 2, cls: 'hybrid-live-strike' },
+  { regex: new RegExp(HIGHLIGHT_SPAN.source, 'g'), openLen: 2, closeLen: 2, cls: 'hybrid-live-highlight' },
   { regex: /<u>([^\n]+?)<\/u>/gi, openLen: 3, closeLen: 4, cls: 'hybrid-live-underline' },
   { regex: /\|\|([^|\n]+?)\|\|/g, openLen: 2, closeLen: 2, cls: 'hybrid-live-spoiler' },
   { regex: /(?<!\*)\*(?!\*)([^*\n]+?)(?<!\*)\*(?!\*)/g, openLen: 1, closeLen: 1, cls: 'hybrid-live-italic' },

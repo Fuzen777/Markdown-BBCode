@@ -15,6 +15,9 @@ export function buildInlineCommands({ format = null, savedColors = [] } = {}) {
       ? [{ label: 'Underline', command: 'underline', icon: 'underline', aliases: ['u'] }]
       : []),
     { label: 'Strikethrough', command: 'strike', icon: 'strike', aliases: ['strike', 'del', 's'] },
+    ...(isFormatFeatureVisible(format, 'highlight')
+      ? [{ label: 'Highlight', command: 'highlight', icon: 'highlight', aliases: ['mark', 'marker'] }]
+      : []),
     ...(isFormatFeatureVisible(format, 'inlineCode')
       ? [{ label: 'Inline Code', command: 'inlineCode', icon: 'inlineCode', aliases: ['code', 'monospace', 'backtick'] }]
       : []),

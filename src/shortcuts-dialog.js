@@ -24,6 +24,8 @@ export const SHORTCUT_SECTIONS = [
       { label: 'Paste Without Formatting (Insert)', keys: ['Ctrl', 'Shift', 'Insert'] },
       { label: 'Bold / Italic / Underline', keys: ['Ctrl', 'B', '/', 'Ctrl', 'I', '/', 'Ctrl', 'U'] },
       { label: 'Strikethrough / Inline Code', keys: ['Ctrl', 'Shift', 'X', '/', 'Ctrl', 'E'] },
+      { label: 'Highlight', keys: ['Ctrl', 'Shift', 'H'] },
+      { label: 'Insert Emoji (Visual & Hybrid)', keys: [':', 'or', '/emoji'] },
       { label: 'Insert Or Edit Link', keys: ['Ctrl', 'K'] },
       { label: 'Hard Line Break (Or Tight Heading Split)', keys: ['Shift', 'Enter'] },
       { label: 'Delete Next Word', keys: ['Ctrl', 'Delete'] },

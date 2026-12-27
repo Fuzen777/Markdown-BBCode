@@ -28,7 +28,7 @@ const menuIcons = {
   code: 'code', callout: 'info', table: 'table', duplicate: 'content_copy', up: 'arrow_upward', down: 'arrow_downward',
   delete: 'delete', add: 'add', divider: 'horizontal_rule', spoiler: 'visibility_off', center: 'format_align_center', right: 'format_align_right',
   image: 'image', toggle: 'arrow_drop_down', wrap: 'info', properties: 'list_alt', comment: 'notes',
-  presets: 'format_color_text',
+  presets: 'format_color_text', emoji: 'mood', highlight: 'ink_highlighter',
   bold: 'format_bold', italic: 'format_italic', underline: 'format_underlined', strike: 'format_strikethrough',
   inlineCode: 'code', link: 'link', clear: 'format_clear', color: 'format_color_text',
 };
@@ -48,7 +48,7 @@ export function initializeIcons() {
     'find-toggle': 'search', 'preview-bbcode': 'preview', 'preview-close': 'close',
     'find-prev': 'arrow_upward', 'find-next': 'arrow_downward', 'find-close': 'close',
   };
-  const formats = { bold: 'format_bold', italic: 'format_italic', underline: 'format_underlined', strike: 'format_strikethrough', bullet: 'format_list_bulleted', numbered: 'format_list_numbered', task: 'checklist', table: 'table', callout: 'info', quote: 'format_quote', code: 'code', link: 'link', image: 'image', spoiler: 'visibility_off', center: 'format_align_center', right: 'format_align_right', clear: 'format_clear' };
+  const formats = { bold: 'format_bold', italic: 'format_italic', underline: 'format_underlined', strike: 'format_strikethrough', highlight: 'ink_highlighter', bullet: 'format_list_bulleted', numbered: 'format_list_numbered', task: 'checklist', table: 'table', callout: 'info', quote: 'format_quote', code: 'code', link: 'link', image: 'image', spoiler: 'visibility_off', center: 'format_align_center', right: 'format_align_right', clear: 'format_clear' };
   for (const [id, name] of Object.entries(actions)) {
     const button = document.getElementById(id);
     setButtonIcon(button, name, undefined, button.title || button.textContent.trim());

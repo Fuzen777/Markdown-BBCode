@@ -10,7 +10,6 @@ import { installBlockClipboard } from './block-clipboard.js';
 import { sourceToggleTarget } from './toggle-block.js';
 import { setButtonIcon, setMenuItemLabel, createIcon } from './icons.js';
 import { isTurnIntoShortcut, shortcutKey } from './shortcuts.js';
-import { detectFileLinkTrigger } from './file-link-picker.js';
 import { linkTitleFromFile, relativeMarkdownHref, formatWikiTarget } from './file-link-index.js';
 import {
   formatMarkdownSelection,
@@ -224,6 +223,7 @@ const hybridBlockItems = [
   { key: 'divider', label: 'Divider', aliases: ['hr', 'div', 'line', 'separator'] },
   { key: 'comment', label: 'Comment', aliases: ['html', 'note', 'remark', '<!--'] },
   { key: 'image', label: 'Image', aliases: ['img', 'picture', 'photo'] },
+  { key: 'emoji', label: 'Emoji', aliases: ['emoticon', 'smiley', 'symbol'] },
   { key: 'table', label: 'Table', aliases: ['grid'] },
   { key: 'properties', label: 'Properties', aliases: ['yaml', 'frontmatter', 'metadata', 'meta', 'tags'] },
 ];
@@ -1692,7 +1692,7 @@ export class HybridEditor {
     const line = view.state.doc.lineAt(cursor.head);
     const cleanText = line.text.endsWith('\r') ? line.text.slice(0, -1) : line.text;
     const col = Math.min(cursor.head - line.from, cleanText.length);
-    const trigger = detectFileLinkTrigger(cleanText.slice(0, col), cleanText.slice(col));
+    const trigger = picker.detectTrigger(cleanText.slice(0, col), cleanText.slice(col));
     if (!trigger) { picker.close(); return; }
     this.closeSlashMenu();
     const coords = view.coordsAtPos(cursor.head);
@@ -1708,7 +1708,9 @@ export class HybridEditor {
         const replaceTo = Math.min(this.code.state.doc.length, head + activeTrigger.consumeAfter);
         const docPath = this.callbacks.path || null;
         let inserted;
-        if (activeTrigger.kind === 'wiki-heading') {
+        if (activeTrigger.kind === 'emoji') {
+          inserted = entry.emoji;
+        } else if (activeTrigger.kind === 'wiki-heading') {
           const prefix = entry.filePrefix ?? activeTrigger.fileQuery ?? '';
           inserted = `[[${prefix}#${entry.text}]]`;
         } else if (activeTrigger.kind === 'at-heading' || activeTrigger.kind === 'hash-heading') {
@@ -1881,6 +1883,11 @@ export class HybridEditor {
       this.callbacks.onInsertImage?.();
       return;
     }
+    if (item.key === 'emoji') {
+      code.focus();
+      this.insertEmojiAt(context.from, context.to);
+      return;
+    }
     const rawTemplate = blockTemplateForKey(item.key, this.newline);
     if (context.isWholeSingleLine && this.activeIndex !== null) {
       const block = this.blocks[this.activeIndex];
@@ -1899,6 +1906,12 @@ export class HybridEditor {
       selection: { anchor: context.from + rawTemplate.length },
     });
     code.focus();
+  }
+
+  // Writes the colon that starts an emoji search, with the picker already open.
+  insertEmojiAt(from, to) {
+    if (this.callbacks.linkPicker) this.callbacks.linkPicker.browseEmoji = true;
+    this.code.dispatch({ changes: { from, to, insert: ':' }, selection: { anchor: from + 1 } });
   }
 
   continueOnEnter(view) {
@@ -2832,7 +2845,7 @@ export class HybridEditor {
       this.closeMenus();
       if (chosenKey === 'properties') { this.callbacks.onAddProperties?.(); return; }
       const block = this.blocks[index];
-      if (chosenKey === 'image') {
+      if (chosenKey === 'image' || chosenKey === 'emoji') {
         this.remember(true);
         const before = this.body.slice(0, block.end);
         const separator = before && !/\r?\n[ \t]*\r?\n$/.test(before) ? (before.endsWith('\n') ? this.newline : this.newline.repeat(2)) : '';
@@ -2840,7 +2853,8 @@ export class HybridEditor {
         this.body = before + separator + this.newline.repeat(2) + this.body.slice(block.end);
         this.render(offset, true);
         this.onChange();
-        this.callbacks.onInsertImage?.();
+        if (chosenKey === 'emoji') this.insertEmojiAt(0, 0);
+        else this.callbacks.onInsertImage?.();
         return;
       }
       this.remember(true);

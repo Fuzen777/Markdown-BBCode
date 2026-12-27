@@ -1,5 +1,6 @@
 // ==> Section 1 - Markdown Selection Formatting <==
 import { codeFenceFor, matchOpeningFence, isClosingFence, unwrapFencedCodeBlock } from './code-fence.js';
+import { HIGHLIGHT_SPAN } from './highlight-syntax.js';
 import { normalizeFontName, fontSpanOpening } from './fonts.js';
 
 // Color and font spans written by the editor; group 2 is the wrapped text.
@@ -11,6 +12,7 @@ const toggleWrappers = {
   italic: ['*', '*'],
   underline: ['<u>', '</u>'],
   strike: ['~~', '~~'],
+  highlight: ['==', '=='],
   spoiler: ['||', '||'],
   inlineCode: ['`', '`'],
 };
@@ -54,6 +56,7 @@ function clearInlineFormatting(text) {
       .replace(FONT_SPAN, '$2')
       .replace(/<u>([\s\S]*?)<\/u>/gi, '$1')
       .replace(/\|\|([^|\n]+)\|\|/g, '$1')
+      .replace(new RegExp(HIGHLIGHT_SPAN.source, 'g'), '$1')
       .replace(/(\*\*|__|~~)([\s\S]*?)\1/g, '$2')
       .replace(/(\*|_)([^\s*_](?:[\s\S]*?[^\s*_])?)\1/g, '$2')
       .replace(/(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)/g, (_, _fence, inner) => (
@@ -68,7 +71,7 @@ function clearInlineFormatting(text) {
 
 export function formatMarkdownSelection(source, start, end, command, value) {
   const selected = source.slice(start, end);
-  if (toggleWrappers[command] && (!['spoiler', 'inlineCode', 'underline'].includes(command) || !selected.includes('\n'))) {
+  if (toggleWrappers[command] && (!['spoiler', 'inlineCode', 'underline', 'highlight'].includes(command) || !selected.includes('\n'))) {
     const [open, close] = toggleWrappers[command];
     if (isSelectedWrapped(selected, open, close)) {
       const inner = selected.slice(open.length, -close.length);
@@ -260,7 +263,7 @@ export function inspectMarkdownFormatting(source, start, end) {
   const styles = new Set();
   const state = {
     heading: '0',
-    bold: false, italic: false, underline: false, strike: false,
+    bold: false, italic: false, underline: false, strike: false, highlight: false,
     task: false, table: false, callout: false,
     bullet: false, numbered: false, quote: false,
     code: false, link: false, image: false,
@@ -337,6 +340,7 @@ export function inspectMarkdownFormatting(source, start, end) {
     ) state.italic = true;
     if (inlineSpanMatches(text, relStart, relEnd, /<u>([^\n]*?)<\/u>/gi).length) state.underline = true;
     if (inlineSpanMatches(text, relStart, relEnd, /~~([^~\n]+?)~~/g).length) state.strike = true;
+    if (inlineSpanMatches(text, relStart, relEnd, new RegExp(HIGHLIGHT_SPAN.source, 'g')).length) state.highlight = true;
     if (inlineSpanMatches(text, relStart, relEnd, /\|\|([^|\n]+?)\|\|/g).length) state.spoiler = true;
     if (inlineSpanMatches(text, relStart, relEnd, /(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)/g).length) state.code = true;
     if (inlineSpanMatches(text, relStart, relEnd, /(?<!!)\[[^\]]+\]\([^)]+\)/g).length) state.link = true;

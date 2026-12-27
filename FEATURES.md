@@ -43,6 +43,10 @@ With linting enabled, the active block or list item defers MD009 trailing-space 
 
 **Heading links.** Hover a heading in Visual, or in a Hybrid preview, and click the `#` beside it to copy a link to that heading (`#load-order`).
 
+**Highlights.** `==text==` is a highlight in every mode. Type it, press Ctrl+Shift+H, or use the toolbar or the selection bar. BBCode has no highlight tag, so exports keep the text, drop the highlight and say so.
+
+**Emoji.** In Visual and Hybrid, type `:` and at least two letters after a space (`:rocket`), or use `/emoji` to browse. Arrow keys choose, Enter inserts the emoji itself, and Escape keeps what you typed.
+
 **Table sorting.** In Visual, click a column's drag handle (or right-click a column edge) and pick Sort Ascending or Sort Descending to order the rows by that column. Whole rows move together and the header row stays on top. Negative numbers, decimals (including decimal commas like `1,5`), currency, percentages, thousands separators, and simple units sort by numeric value, while columns containing version tokens (`v1.2`, `1.2.0`) keep dotted values in natural version order. Text and numbers inside text sort naturally (Item 2 before Item 10), case and accents are ignored, numeric cells group before text cells, and empty cells go last in both directions. The table isn't re-sorted as you type, and one Undo restores the previous order.
 
 **Block clipboard.** In Visual and Hybrid, Ctrl+C and Ctrl+X copy the selected blocks as Markdown. Ctrl+V replaces them once at the first selection, preserving gaps and nested children. Cut and paste support Undo.

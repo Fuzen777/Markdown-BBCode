@@ -161,7 +161,7 @@ export function detectTextFormat(content) {
   if (bbcodePattern.test(stripped)) return 'bbcode';
 
   const hasFencedCode = normalized.split('\n').some(line => Boolean(matchOpeningFence(line)));
-  const markdownPattern = /(?:^[ \t]*#{1,6}[ \t]+\S|^[ \t]*>[ \t]+\S|^[ \t]*(?:[-*+]|\d+\.)[ \t]+\S|^[ \t]*(?:-{3,}|\*{3,}|_{3,})[ \t]*$|\*\*[^*\n]+\*\*|~~[^~\n]+~~|\|\|[^|\n]+\|\||!?\[[^\]]+\]\([^)]+\))/m;
+  const markdownPattern = /(?:^[ \t]*#{1,6}[ \t]+\S|^[ \t]*>[ \t]+\S|^[ \t]*(?:[-*+]|\d+\.)[ \t]+\S|^[ \t]*(?:-{3,}|\*{3,}|_{3,})[ \t]*$|\*\*[^*\n]+\*\*|~~[^~\n]+~~|==[^\s=][^=\n]*==|\|\|[^|\n]+\|\||!?\[[^\]]+\]\([^)]+\))/m;
   if (hasFencedCode || markdownPattern.test(normalized)) return 'markdown';
 
   return 'plain';

@@ -337,6 +337,12 @@ export class MarkdownEditor {
         }
         this.blockControls = new BlockControls(this.editor, this.visualElement, {
           onInsertImage: () => this.overlayCallbacks.onInsertImage?.(),
+          onInsertEmoji: range => {
+            this.editor.view.focus();
+            this.editor.commands.insertContentAt(range, ':');
+            this.linkPicker.browseEmoji = true;
+            this.updateVisualLinkPicker();
+          },
           onAddProperties: () => this.showProperties({ add: true }),
           onStylePresets: request => this.overlayCallbacks.onStylePresets?.(request),
           onInlineCommand: (command, value) => this.onBubbleCommand(command, value),
@@ -436,7 +442,7 @@ export class MarkdownEditor {
     const { $from } = selection;
     const before = $from.parent.textBetween(0, $from.parentOffset);
     const after = $from.parent.textBetween($from.parentOffset, $from.parent.content.size);
-    const trigger = detectFileLinkTrigger(before, after);
+    const trigger = this.linkPicker.detectTrigger(before, after);
     if (!trigger) { this.linkPicker.close(); return; }
     const coords = this.editor.view.coordsAtPos(selection.from);
     void this.linkPicker.openOrUpdate({
@@ -452,7 +458,9 @@ export class MarkdownEditor {
         const replaceTo = Math.min(curState.selection.$from.end(), from + activeTrigger.consumeAfter);
         const existingMarks = curState.selection.$from.marks().filter(mark => mark.type.name !== 'link' && mark.type.name !== 'wikiLink');
         let node;
-        if (activeTrigger.kind === 'wiki-heading') {
+        if (activeTrigger.kind === 'emoji') {
+          node = schema.text(entry.emoji, existingMarks);
+        } else if (activeTrigger.kind === 'wiki-heading') {
           const prefix = entry.filePrefix ?? activeTrigger.fileQuery ?? '';
           const target = `${prefix}#${entry.text}`;
           const wikiMark = schema.marks.wikiLink?.create({ target, hasAlias: false });
@@ -839,7 +847,7 @@ export class MarkdownEditor {
     }
     return {
       heading: paragraphStyles.size === 1 ? [...paragraphStyles][0] : 'mixed',
-      bold: active('bold'), italic: active('italic'), underline: active('underline'), strike: active('strike'),
+      bold: active('bold'), italic: active('italic'), underline: active('underline'), strike: active('strike'), highlight: active('highlight'),
       task: active('taskList'), table: active('table'), tableHeader, callout: active('callout'),
       bullet: active('bulletList'), numbered: active('orderedList'), quote: active('blockquote'),
       code: active('codeBlock') || active('code'), link: active('link'), image: active('image'),
@@ -1121,6 +1129,7 @@ export class MarkdownEditor {
     const chain = this.editor.chain().focus();
     const actions = {
       bold: () => chain.toggleBold(), italic: () => chain.toggleItalic(), underline: () => chain.toggleUnderline(), strike: () => chain.toggleStrike(),
+      highlight: () => chain.toggleMark('highlight'),
       bullet: () => chain.formatListItem('bulletList', true), numbered: () => chain.formatListItem('orderedList', true), quote: () => chain.toggleBlockquote(),
       task: () => chain.formatListItem('taskList', true),
       table: () => {

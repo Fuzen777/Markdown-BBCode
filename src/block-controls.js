@@ -50,6 +50,7 @@ const blockTypes = [
   { key: 'horizontalRule', label: 'Divider', aliases: ['hr', 'div', 'line', 'separator'], insertOnly: true },
   { key: 'htmlComment', label: 'Comment', aliases: ['html', 'note', 'remark', '<!--'], insertOnly: true },
   { key: 'image', label: 'Image', aliases: ['img', 'picture', 'photo'], insertOnly: true },
+  { key: 'emoji', label: 'Emoji', aliases: ['emoticon', 'smiley', 'symbol'], insertOnly: true },
   { key: 'table', label: 'Table', aliases: ['grid'], insertOnly: true },
   { key: 'properties', label: 'Properties', aliases: ['yaml', 'frontmatter', 'metadata', 'meta', 'tags'], insertOnly: true },
 ];
@@ -1190,7 +1191,7 @@ export class BlockControls {
     const format = this.callbacks.getFormatFilter?.() ?? null;
     const types = blockTypes.filter(type => {
       const schemaKey = type.key.replace(/heading\d/, 'heading').replace('toggle', 'toggleBlock');
-      return (type.key === 'properties' || Boolean(this.editor.schema.nodes[schemaKey])) && isFormatFeatureVisible(format, type.key);
+      return (type.key === 'properties' || type.key === 'emoji' || Boolean(this.editor.schema.nodes[schemaKey])) && isFormatFeatureVisible(format, type.key);
     });
     const typeButtons = [];
     const promoButtons = [];
@@ -1754,6 +1755,18 @@ export class BlockControls {
       const current = insert && !slash ? this.currentUnit() : null;
       this.closeMenu();
       insertHtmlComment(this.editor, { afterPosition: current ? current.position : null });
+      return;
+    }
+    if (type === 'emoji') {
+      let range = slash && this.slashRange;
+      const current = !range && insert ? this.currentUnit() : null;
+      if (current) {
+        const insertPos = current.position + current.node.nodeSize;
+        this.dispatch(state.tr.insert(insertPos, schema.nodes.paragraph.create()), insertPos + 1);
+      }
+      this.closeMenu();
+      range ||= { from: this.editor.state.selection.from, to: this.editor.state.selection.to };
+      this.callbacks.onInsertEmoji?.(range);
       return;
     }
     if (type === 'image') {

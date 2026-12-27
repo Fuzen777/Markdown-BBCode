@@ -1,5 +1,6 @@
 // ==> Section 1 - Steam BBCode Rules <==
 import { calloutTitle } from './callout.js';
+import { HIGHLIGHT_WARNING } from './highlight-syntax.js';
 import { INTERNAL_LINK_WARNING, isInternalAnchorHref } from './heading-links.js';
 
 const YOUTUBE_HOSTS = new Set(['youtube.com', 'm.youtube.com', 'youtu.be']);
@@ -131,6 +132,10 @@ function filterSteamMarks(marks, warnings) {
     }
     if (mark.type === 'fontFamily') {
       warnings.add(FONT_WARNING);
+      continue;
+    }
+    if (mark.type === 'highlight') {
+      warnings.add(HIGHLIGHT_WARNING);
       continue;
     }
     if (mark.type === 'code') {

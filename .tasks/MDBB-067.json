@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-067",
+  "aliases": [],
+  "title": "Add Inline Highlight Syntax And Emoji Picker",
+  "description": "## Goal\n\nAdd `==highlighted text==` inline highlight formatting and a lightweight searchable Emoji Picker for Visual and Hybrid modes.\n\n## Behavior\n\nModeled on `inkeep/openknowledge` (`highlight-promoter.ts`, `EmojiInsertPopover.tsx`, `emoji-picker-event.ts`): (1) support `==text==` inline highlight marks (`<mark>` styled with subtle theme-safe Warm Amber highlight tokens) across Visual, Hybrid Live Preview, Bubble Bar, formatting shortcuts, and Source, with BBCode export fallback/warning and `src/format-capabilities.js` filtering; and (2) add a lazy-loaded searchable Emoji Picker triggered by `/emoji` or inline `:query` in Visual and Hybrid that inserts standard Unicode emoji characters.\n\n## Out of Scope\n\nCustom image/workspace emoji packs and multi-color highlight syntax beyond standard `==text==`.",
+  "type": "feature",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 16000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "34a11065-61aa-4adb-b473-1c897908d7bd",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-27)\n\n1. **Scope (Split from `@MDBB-056`)**: Keep `==highlighted text==` inline highlight formatting and a lightweight searchable Emoji Picker paired as one small task modeled on `inkeep/openknowledge` (`highlight-promoter.ts`, `EmojiInsertPopover.tsx`, `emoji-picker-event.ts`).\n2. **Highlight**: Support `==text==` (`<mark>` styled with subtle theme-safe Warm Amber highlight tokens) across Visual, Hybrid Live Preview, Bubble Bar, formatting shortcuts, and Source, with BBCode export fallback/warning and `src/format-capabilities.js` filtering.\n3. **Emoji Picker**: Lazy-load searchable emoji dataset triggered by `/emoji` or inline `:query` in Visual and Hybrid to insert standard Unicode emoji characters.\n\n**Current state**: Neither `==highlight==` marks nor an emoji picker exist in Markdown BBCode.\n\n**Assumed, not discussed**: Keep emoji dataset out of the main bundle (lazy chunk) and keep highlight syntax strictly standard `==text==`.\n\n**Effort (`s`)**: Small inline mark extension + compact lazy emoji picker popup with BBCode warning/fallback.",
+      "created_at": "2026-12-27T07:04:18Z",
+      "updated_at": "2026-12-27T07:04:18Z"
+    },
+    {
+      "id": "26aa3f00-0479-4096-a92f-047b5be59b43",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "## Implementation Summary (2026-12-27)\n\n- **Changes**: `==text==` highlights in Visual, Hybrid (preview and active block) and Source, with a toolbar button, selection bar button, `Ctrl+/` entry and Ctrl+Shift+H. BBCode exports keep the text and warn that highlighting was removed. `:query` and `/emoji` open a searchable emoji picker in Visual and Hybrid; its data is a separate lazy file.\n- **Verification**: 222 of 223 browser tests passed in the full run. The remaining one (\"universal start conversions\" in block-controls) timed out under full load, then passed 8 of 8 on its own. Lint and build pass. Unit tests: 311 pass, 1 fails: the MDBB-001 timing test (3.0 s against 2.5 s), which failed before this task too. Rust tests and native smoke not run (no Rust change besides the version).\n- **Decided autonomously**: The highlight controls are hidden while a file targets Nexus or Steam, like other formats without a tag. `a == b` is never a highlight. Emoji search needs two letters, so `:D` and times stay text. Emoji names come from Unicode 13 data, so no new dependency; country flags and skin tones are left out. Two icons (highlighter, face) were drawn by hand in the existing style because the originals are not in the project.",
+      "created_at": "2026-12-27T08:22:29Z",
+      "updated_at": "2026-12-27T08:22:29Z"
+    }
+  ],
+  "effort": "s",
+  "template": "feature",
+  "changelog_entry": "**Highlights And Emoji** - Highlight text with `==text==`, Ctrl+Shift+H or the toolbar, and insert emoji by typing `:` and a word or using `/emoji`.",
+  "created_at": "2026-12-27T07:03:25Z",
+  "updated_at": "2026-12-27T08:22:29Z",
+  "closed_at": "2026-12-27T08:22:29Z"
+}

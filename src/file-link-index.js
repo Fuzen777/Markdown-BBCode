@@ -423,6 +423,17 @@ export function wikiLinkKind(target) {
 const MAX_LINK_QUERY_LENGTH = 60;
 const BLOCK_PREFIX_ONLY_RE = /^[ \t]*(?:>+|\d+[.)]|[-*+])(?:[ \t]+(?:>+|\d+[.)]|[-*+]))*[ \t]*$/;
 
+// `:query` after a space or an opening bracket, from two letters on so `:D` and `10:30` stay text. `browse` (set by /emoji)
+// also accepts a bare colon.
+export function detectEmojiTrigger(textBeforeCaret, { browse = false } = {}) {
+  const before = String(textBeforeCaret || '');
+  if ((before.match(/`/g) || []).length % 2) return null;
+  const match = before.match(/(?:^|[\s([{"'*_])(:([a-z][\w+-]*|[+-]1?)?)$/i);
+  const query = match?.[2] || '';
+  if (!match || query.length > 32 || (!browse && query.length < 2)) return null;
+  return { kind: 'emoji', query, hasQuerySpace: false, triggerLength: match[1].length, consumeAfter: 0 };
+}
+
 export function detectFileLinkTrigger(textBeforeCaret, textAfterCaret = '') {
   const before = String(textBeforeCaret || '');
   const wikiHeading = before.match(/\[\[([^[\]\r\n#|]*)#([\p{L}\p{N}_-]+(?: [\p{L}\p{N}_-]+)* ?)?$/u);

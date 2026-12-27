@@ -1,7 +1,7 @@
 // ==> Section 1 - Floating @ And [[ Workspace File Link Picker <==
 import { createIcon } from './icons.js';
 import { fileIconName, fileTypeForEntry } from './folder-browser-model.js';
-import { detectFileLinkTrigger, linkTitleFromFile } from './file-link-index.js';
+import { detectEmojiTrigger, detectFileLinkTrigger, linkTitleFromFile } from './file-link-index.js';
 export { detectFileLinkTrigger };
 
 export function getTextareaCaretRect(textarea, position) {
@@ -51,11 +51,18 @@ export class FileLinkPicker {
     this.requestToken = 0;
     this.currentTrigger = null;
     this.onChoose = null;
+    // Set by /emoji: the picker then lists common emoji for a bare colon, until it closes.
+    this.browseEmoji = false;
 
     this.boundOutside = event => {
       if (!this.menu.hidden && !this.menu.contains(event.target)) this.close();
     };
     document.addEventListener('pointerdown', this.boundOutside);
+  }
+
+  // The trigger before the caret: a file or heading link, or an emoji.
+  detectTrigger(before, after) {
+    return detectFileLinkTrigger(before, after) || detectEmojiTrigger(before, { browse: this.browseEmoji });
   }
 
   isOpen() {
@@ -64,6 +71,7 @@ export class FileLinkPicker {
 
   close() {
     this.requestToken++;
+    this.browseEmoji = false;
     this.menu.hidden = true;
     this.results = [];
     this.activeIndex = 0;
@@ -73,7 +81,8 @@ export class FileLinkPicker {
 
   async openOrUpdate({ trigger, anchorRect, searchFiles, searchHeadings, onChoose }) {
     const isHeading = trigger?.kind === 'wiki-heading' || trigger?.kind === 'at-heading' || trigger?.kind === 'hash-heading';
-    if (!trigger || (isHeading ? typeof searchHeadings !== 'function' : typeof searchFiles !== 'function')) {
+    const isEmoji = trigger?.kind === 'emoji';
+    if (!trigger || (!isEmoji && (isHeading ? typeof searchHeadings !== 'function' : typeof searchFiles !== 'function'))) {
       this.close();
       return;
     }
@@ -82,20 +91,21 @@ export class FileLinkPicker {
     this.onChoose = onChoose;
     let matches = [];
     try {
-      matches = isHeading
+      if (isEmoji) matches = (await import('./emoji-data.js')).searchEmoji(trigger.query);
+      else matches = isHeading
         ? await searchHeadings(trigger)
         : await searchFiles(trigger.query, { filterKind: trigger.filterKind || 'all' });
     } catch {
       matches = [];
     }
     if (token !== this.requestToken) return;
-    if (!matches.length && (trigger.kind === 'hash-heading' || trigger.hasQuerySpace)) {
+    if (!matches.length && (isEmoji || trigger.kind === 'hash-heading' || trigger.hasQuerySpace)) {
       this.close();
       return;
     }
     this.results = matches;
     this.activeIndex = 0;
-    this.menu.setAttribute('aria-label', isHeading ? 'Link Heading' : 'Link File');
+    this.menu.setAttribute('aria-label', isEmoji ? 'Insert Emoji' : isHeading ? 'Link Heading' : 'Link File');
     this.render(anchorRect);
   }
 
@@ -127,7 +137,13 @@ export class FileLinkPicker {
         const pathLabel = document.createElement('span');
         pathLabel.className = 'file-link-path';
 
-        if (isHeading) {
+        if (this.currentTrigger?.kind === 'emoji') {
+          const glyph = document.createElement('span');
+          glyph.className = 'emoji-glyph';
+          glyph.textContent = entry.emoji;
+          title.textContent = entry.name.replace(/(^|[\s-])\p{L}/gu, letter => letter.toUpperCase());
+          option.append(glyph, title);
+        } else if (isHeading) {
           const badge = document.createElement('span');
           badge.className = 'file-link-heading-badge';
           badge.textContent = `H${entry.level || 1}`;
