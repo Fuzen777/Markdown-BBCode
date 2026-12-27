@@ -2261,11 +2261,8 @@ fn main() {
             configureContextMenuFilter(&window);
             let _ = window.restore_state(windowStateFlags());
             rescueWindowIfOffScreen(&window);
-            // The window is created hidden. `false` means a normal start, which this call leaves for the app to show;
-            // `true` means a background update already placed the window.
-            if !tauri_plugin_fuzen_updater::restore_window_after_update(&window).unwrap_or(false) {
-                let _ = window.show();
-            }
+            // The window is created hidden. This shows it, or puts it back as it was after a background update.
+            let _ = tauri_plugin_fuzen_updater::show_window_on_startup(&window);
             Ok(())
         })
         .on_window_event(|window, event| {

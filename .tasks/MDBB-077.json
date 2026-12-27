@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-077",
+  "aliases": [],
+  "title": "Use Fuzen-Kit's Startup Window Function",
+  "description": "Replace the app's own startup code with `show_window_on_startup` from Fuzen-Kit 0.9.3 (APPS-044), so one fix covers every app. A normal launch now also asks for the focus.\n\nAsked by Fuzen on 2026-12-27, once silent updates were shown not to take the focus (APPS-045).",
+  "type": "chore",
+  "status": "done",
+  "priority": 5,
+  "labels": [],
+  "order": 1000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "57d6ba58-e1f6-4d51-9305-556e22e61c59",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Done in 0.3.18: startup uses `show_window_on_startup` from Fuzen-Kit 0.9.3.\n\nChecked with a release test copy under its own identifier, started from a process that wasn't in front:\n- Normal launch: visible and focused.\n- `--fuzen-updated=hidden`: hidden.\n- `--fuzen-updated=background` and `=minimized`: put back that way, without taking the focus.\n\nTwo older problems were in the way of the checks, both fixed in commits of their own:\n- `main.rs` failed the formatting check in lines this change didn't touch. Formatted, no change in behavior.\n- The native smoke test was outdated: it clicked a tab's Close button without hovering the tab, and expected the color window straight from the toolbar button instead of from its menu. Only the test changed.\n\nUnit tests, 243 UI tests, ESLint, the build, formatting, Clippy, Rust tests and the native smoke test pass.",
+      "created_at": "2026-12-27T15:40:26Z",
+      "updated_at": "2026-12-27T15:40:26Z"
+    },
+    {
+      "id": "1bdc7398-b51c-4892-bb42-cf7f96917713",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Installed 0.3.18 with Build-Portable. It opened with its window.",
+      "created_at": "2026-12-27T15:43:57Z",
+      "updated_at": "2026-12-27T15:43:57Z"
+    }
+  ],
+  "effort": "xs",
+  "template": "chore",
+  "include_in_changelog": false,
+  "created_at": "2026-12-27T15:25:01Z",
+  "updated_at": "2026-12-27T15:43:57Z",
+  "closed_at": "2026-12-27T15:43:57Z"
+}

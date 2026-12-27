@@ -1,6 +1,6 @@
 [package]
 name = "markdown-bbcode"
-version = "0.3.17"
+version = "0.3.18"
 description = "Markdown editor with optional Nexus BBCode export"
 edition = "2021"
 
@@ -12,9 +12,9 @@ tauri = { version = "2", features = [] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-dialog = "2"
 # Kept at the version of package.json's @fuzen/ui.
-tauri-plugin-fuzen-title-bar = { git = "https://github.com/Fuzen777/Fuzen-Kit", tag = "v0.9.2" }
-fuzen-launch = { git = "https://github.com/Fuzen777/Fuzen-Kit", tag = "v0.9.2" }
-tauri-plugin-fuzen-updater = { git = "https://github.com/Fuzen777/Fuzen-Kit", tag = "v0.9.2" }
+tauri-plugin-fuzen-title-bar = { git = "https://github.com/Fuzen777/Fuzen-Kit", tag = "v0.9.3" }
+fuzen-launch = { git = "https://github.com/Fuzen777/Fuzen-Kit", tag = "v0.9.3" }
+tauri-plugin-fuzen-updater = { git = "https://github.com/Fuzen777/Fuzen-Kit", tag = "v0.9.3" }
 tauri-plugin-window-state = "2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 serde = { version = "1", features = ["derive"] }
