@@ -1729,6 +1729,79 @@ fn move_data_location(
     Ok(())
 }
 
+fn markdownBbcodeAssociationsSpec() -> fuzen_launch::AppAssociationsSpec {
+    let mut spec = fuzen_launch::AppAssociationsSpec::new(
+        "Markdown BBCode",
+        "Markdown editor with optional Nexus and Steam BBCode export",
+    );
+    spec.exe_name = Some("Markdown BBCode.exe".into());
+    spec.prog_ids = vec![
+        fuzen_launch::ProgIdSpec::new("MarkdownBBCode.Markdown", "Markdown Document"),
+        fuzen_launch::ProgIdSpec::new("MarkdownBBCode.MarkdownBBCode", "Markdown BBCode Document"),
+        fuzen_launch::ProgIdSpec::new("MarkdownBBCode.BBCode", "BBCode Document"),
+        fuzen_launch::ProgIdSpec::new("MarkdownBBCode.Text", "Plain Text Document"),
+    ];
+    spec.entries = vec![
+        fuzen_launch::AssociationEntrySpec::file_ext(".md", "MarkdownBBCode.Markdown")
+            .with_default_selected(true),
+        fuzen_launch::AssociationEntrySpec::file_ext(".markdown", "MarkdownBBCode.Markdown")
+            .with_default_selected(true),
+        fuzen_launch::AssociationEntrySpec::file_ext(".mdbbcode", "MarkdownBBCode.MarkdownBBCode")
+            .with_default_selected(true),
+        fuzen_launch::AssociationEntrySpec::file_ext(".bbcode", "MarkdownBBCode.BBCode")
+            .with_default_selected(false),
+        fuzen_launch::AssociationEntrySpec::file_ext(".txt", "MarkdownBBCode.Text")
+            .with_default_selected(false),
+    ];
+    spec
+}
+
+#[tauri::command]
+fn get_file_associations_status(
+    state: tauri::State<AppState>,
+    selectedIds: Option<Vec<String>>,
+) -> fuzen_launch::FileAssociationsStatus {
+    let spec = markdownBbcodeAssociationsSpec();
+    let explicit = selectedIds.as_deref().unwrap_or(&[]);
+    fuzen_launch::file_associations_status(
+        &fuzen_launch::WindowsRegistry,
+        &spec,
+        &state.executablePath,
+        Some(explicit),
+        Some(false),
+        state.isPortable,
+    )
+}
+
+#[tauri::command]
+fn apply_file_associations(
+    state: tauri::State<AppState>,
+    selectedIds: Vec<String>,
+) -> Result<fuzen_launch::FileAssociationsStatus, StorageError> {
+    let spec = markdownBbcodeAssociationsSpec();
+    fuzen_launch::apply_file_associations(
+        &fuzen_launch::WindowsRegistry,
+        &spec,
+        &state.executablePath,
+        &selectedIds,
+    )
+    .map_err(StorageError::io)?;
+    Ok(fuzen_launch::file_associations_status(
+        &fuzen_launch::WindowsRegistry,
+        &spec,
+        &state.executablePath,
+        Some(&selectedIds),
+        Some(false),
+        state.isPortable,
+    ))
+}
+
+#[tauri::command]
+fn open_default_apps() -> Result<(), StorageError> {
+    fuzen_launch::open_default_apps_settings(&markdownBbcodeAssociationsSpec().app_name)
+        .map_err(StorageError::io)
+}
+
 // ==> Section 3 - Portable Window Lifecycle <==
 const GRACEFUL_CLOSE_FLAG: &str = "--graceful-close";
 const MAX_DIAGNOSTIC_LOG_BYTES: usize = 16 * 1024;
@@ -1737,11 +1810,13 @@ const DIAGNOSTIC_LOG_FILE: &str = "launch-diagnostics.log";
 fn deelevateOptions() -> fuzen_launch::DeelevateOptions {
     fuzen_launch::DeelevateOptions::new()
         .with_opt_out_flag(GRACEFUL_CLOSE_FLAG)
+        .with_opt_out_flag(fuzen_launch::REMOVE_HANDLERS_ARG)
         .with_opt_out_env("MBB_NO_DEELEVATE")
 }
 
 fn isKnownAppFlag(argument: &str) -> bool {
     matches!(argument, GRACEFUL_CLOSE_FLAG)
+        || argument == fuzen_launch::REMOVE_HANDLERS_ARG
         || argument == fuzen_launch::NO_DEELEVATE_FLAG
         || argument.starts_with(tauri_plugin_fuzen_updater::WAIT_PID_ARG_PREFIX)
         || argument.starts_with(tauri_plugin_fuzen_updater::UPDATED_ARG_PREFIX)
@@ -2039,6 +2114,17 @@ fn main() {
         .to_path_buf();
     let workingDirectory = std::env::current_dir().unwrap_or_default();
     let rawArgs: Vec<String> = std::env::args().skip(1).collect();
+    if rawArgs
+        .iter()
+        .any(|arg| arg == fuzen_launch::REMOVE_HANDLERS_ARG)
+    {
+        let _ = fuzen_launch::unregister_file_associations(
+            &fuzen_launch::WindowsRegistry,
+            &markdownBbcodeAssociationsSpec(),
+            &executablePath,
+        );
+        std::process::exit(0);
+    }
     let mut startupNotes: Vec<String> = Vec::new();
     match fuzen_launch::try_deelevate_current_process(&deelevateOptions()) {
         fuzen_launch::DeelevateOutcome::Relaunched => std::process::exit(0),
@@ -2323,7 +2409,10 @@ fn main() {
             save_style_presets,
             set_updater_busy,
             open_data_folder,
-            move_data_location
+            move_data_location,
+            get_file_associations_status,
+            apply_file_associations,
+            open_default_apps
         ])
         .run(tauri::generate_context!())
         .expect("Could not start Markdown BBCode. Ensure Microsoft Edge WebView2 is installed and the application folder is writable.");
@@ -3321,5 +3410,66 @@ mod tests {
         assert!(validateRemoteImageUrl("http://10.0.0.1/a.png").is_err());
         assert!(validateRemoteImageUrl("http://169.254.169.254/latest/meta-data").is_err());
         assert!(validateRemoteImageUrl("http://[::1]/a.png").is_err());
+    }
+
+    #[test]
+    fn manages_opt_in_windows_file_associations_with_ownership_safety() {
+        let spec = markdownBbcodeAssociationsSpec();
+        let defaultIds: Vec<&str> = spec
+            .entries
+            .iter()
+            .filter(|entry| entry.default_selected)
+            .map(|entry| entry.id.as_str())
+            .collect();
+        assert_eq!(defaultIds, vec![".md", ".markdown", ".mdbbcode"]);
+
+        let registry = fuzen_launch::FakeRegistry::default();
+        let exeA = Path::new(r"D:\Apps\Markdown BBCode\Markdown BBCode.exe");
+        let exeB = Path::new(r"C:\Other\Markdown BBCode.exe");
+
+        // Fresh opt-in status reports unregistered and empty effectiveIds.
+        let initial = fuzen_launch::file_associations_status(
+            &registry,
+            &spec,
+            exeA,
+            Some(&[]),
+            Some(false),
+            true,
+        );
+        assert!(!initial.registered);
+        assert!(initial.effective_ids.is_empty());
+
+        let selected = vec![".md".to_owned(), ".mdbbcode".to_owned()];
+        fuzen_launch::apply_file_associations(&registry, &spec, exeA, &selected).unwrap();
+        let active = fuzen_launch::file_associations_status(
+            &registry,
+            &spec,
+            exeA,
+            Some(&selected),
+            Some(false),
+            true,
+        );
+        assert!(active.registered);
+        assert!(active.owned_by_this_copy);
+        assert_eq!(active.effective_ids, selected);
+
+        // Unregistering from a different copy leaves exeA's registration intact.
+        fuzen_launch::unregister_file_associations(&registry, &spec, exeB).unwrap();
+        assert!(fuzen_launch::is_associations_registered(&registry, &spec));
+
+        // Unregistering from the owning copy removes its handlers cleanly.
+        fuzen_launch::unregister_file_associations(&registry, &spec, exeA).unwrap();
+        assert!(!fuzen_launch::is_associations_registered(&registry, &spec));
+
+        // `--remove-handlers` is ignored as a document path argument.
+        let paths = argumentPaths(
+            [
+                fuzen_launch::REMOVE_HANDLERS_ARG.to_owned(),
+                "doc.md".to_owned(),
+            ]
+            .into_iter(),
+            Path::new(r"C:\Workspace"),
+        );
+        assert_eq!(paths, vec![r"C:\Workspace\doc.md".to_owned()]);
     }
 }

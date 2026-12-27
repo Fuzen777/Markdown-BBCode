@@ -3,7 +3,7 @@ import { keepLineEndings } from './line-endings.js';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
-import { DocumentStore, documentName, pathKey, outputPath, normalizeViewportWidth, normalizeBBCodeTarget, normalizeOutlineMode, normalizeLineNumbers, normalizeAutoSyncMdbbcodeTxt, normalizePropertiesPanel, normalizeTabCloseButton, normalizePreviewTabs, normalizeLigaturesMode, normalizeWhatsNewPreferences, normalizeUpdateMode, propertiesPanelCollapsed } from './documents.js';
+import { DocumentStore, documentName, pathKey, outputPath, normalizeViewportWidth, normalizeBBCodeTarget, normalizeOutlineMode, normalizeLineNumbers, normalizeAutoSyncMdbbcodeTxt, normalizePropertiesPanel, normalizeTabCloseButton, normalizePreviewTabs, normalizeFileAssociations, normalizeLigaturesMode, normalizeWhatsNewPreferences, normalizeUpdateMode, propertiesPanelCollapsed } from './documents.js';
 import { computeTabFolderHints, resolvePreviewOpenPlan, wheelScrollDelta } from './tab-strip-model.js';
 import { createWhatsNewController } from './whats-new.js';
 import { createUpdaterController } from '@fuzen/ui/tauri/vanilla';
@@ -71,6 +71,9 @@ const backend = {
   setUpdaterBusy: busy => invoke('set_updater_busy', { busy }),
   openDataFolder: () => invoke('open_data_folder'),
   moveDataLocation: toLocal => invoke('move_data_location', { toLocal }),
+  getFileAssociationsStatus: selectedIds => invoke('get_file_associations_status', { selectedIds }),
+  applyFileAssociations: selectedIds => invoke('apply_file_associations', { selectedIds }),
+  openDefaultApps: () => invoke('open_default_apps'),
 };
 const store = new DocumentStore(backend, render, handleExternalSync);
 let editor;
@@ -86,6 +89,7 @@ let commandPalette = null;
 let stylePresetsModule = null;
 // Applied natively before the window shows (appearance.json); only read once Settings opens.
 let themePreference = null;
+let fileAssociationsStatus = null;
 let titleBar = null;
 let projectConfigFinder = null;
 let projectLintState = null;
@@ -1762,6 +1766,8 @@ function settingsHost() {
       propertiesPanel: store.propertiesPanel.behavior,
       tabCloseButton: normalizeTabCloseButton(store.preferences.tabCloseButton),
       previewTabs: normalizePreviewTabs(store.preferences.previewTabs),
+      fileAssociations: normalizeFileAssociations(store.preferences.fileAssociations),
+      fileAssociationsStatus,
       ligatures: normalizeLigaturesMode(store.preferences.ligatures),
       collapseSiblings: Boolean(store.folderBrowser.collapseSiblings),
       linkSearch: normalizeLinkSearchSettings(store.preferences.linkSearch),
@@ -1806,6 +1812,20 @@ function settingsHost() {
       settingsDialog?.sync();
       await persist();
     }),
+    setFileAssociations: nextIds => runAction(async () => {
+      const normalized = normalizeFileAssociations(nextIds);
+      store.preferences.fileAssociations = normalized;
+      try {
+        fileAssociationsStatus = await backend.applyFileAssociations(normalized);
+      } catch (error) {
+        globalError = errorMessage(error);
+        render();
+      }
+      settingsDialog?.syncFileAssociations?.();
+      await persist();
+    }),
+    refreshFileAssociationsStatus: () => refreshFileAssociationsStatus(),
+    openDefaultApps: () => runAction(() => backend.openDefaultApps()),
     setLigatures: mode => runAction(async () => {
       store.preferences.ligatures = normalizeLigaturesMode(mode);
       editor.setLigaturesMode(store.preferences.ligatures);
@@ -1841,6 +1861,13 @@ async function setCollapseSiblings(enabled) {
   folderBrowser?.syncCollapseSiblings();
   settingsDialog?.sync();
   await persist();
+}
+
+async function refreshFileAssociationsStatus() {
+  try {
+    fileAssociationsStatus = await backend.getFileAssociationsStatus(normalizeFileAssociations(store.preferences.fileAssociations));
+    settingsDialog?.syncFileAssociations?.();
+  } catch { /* ignore status read failures in non-Windows or mock environments */ }
 }
 
 async function openSettings(page) {
@@ -3608,7 +3635,9 @@ async function initialize() {
     void store.checkExternal(store.active);
   };
   const handleWindowActivated = () => {
-    if (!startupComplete || closingWindow || anyDialogOpen()) return;
+    if (!startupComplete || closingWindow) return;
+    if (settingsDialog?.isOpen()) void refreshFileAssociationsStatus();
+    if (anyDialogOpen()) return;
     void drainPendingPaths();
     runExternalCheck();
     fileLinkIndex?.invalidate();

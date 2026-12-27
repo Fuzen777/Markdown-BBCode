@@ -66,6 +66,49 @@ test.beforeEach(async ({ page }) => {
         if (command === 'plugin:fuzen-title-bar|place_maximize_button') { desktop.maximizePlace = argumentsObject.place; return; }
         if (command === 'get_theme_preference') return desktop.theme ?? 'auto';
         if (command === 'set_theme_preference') { desktop.theme = ['light', 'dark'].includes(argumentsObject.theme) ? argumentsObject.theme : 'auto'; return desktop.theme; }
+        if (command === 'get_file_associations_status') {
+          desktop.fileAssocStatusCalls = (desktop.fileAssocStatusCalls || 0) + 1;
+          const selected = Array.isArray(argumentsObject.selectedIds) ? argumentsObject.selectedIds : [];
+          const registered = Boolean(desktop.fileAssocRegistered && selected.length > 0);
+          return {
+            registered,
+            ownedByThisCopy: registered,
+            defaultAppsUri: 'ms-settings:defaultapps?registeredAppUser=Markdown%20BBCode',
+            effectiveIds: selected,
+            entries: ['.md', '.markdown', '.mdbbcode', '.bbcode', '.txt'].map(id => ({
+              id,
+              kind: 'fileExtension',
+              target: id,
+              label: id,
+              ownerKind: registered && selected.includes(id) ? 'thisAppDirect' : 'unclaimed',
+              canDirectClaim: true,
+            })),
+          };
+        }
+        if (command === 'apply_file_associations') {
+          desktop.fileAssocApplies = desktop.fileAssocApplies || [];
+          const selected = Array.isArray(argumentsObject.selectedIds) ? [...argumentsObject.selectedIds] : [];
+          desktop.fileAssocApplies.push(selected);
+          desktop.fileAssocRegistered = selected.length > 0;
+          return {
+            registered: desktop.fileAssocRegistered,
+            ownedByThisCopy: desktop.fileAssocRegistered,
+            defaultAppsUri: 'ms-settings:defaultapps?registeredAppUser=Markdown%20BBCode',
+            effectiveIds: selected,
+            entries: ['.md', '.markdown', '.mdbbcode', '.bbcode', '.txt'].map(id => ({
+              id,
+              kind: 'fileExtension',
+              target: id,
+              label: id,
+              ownerKind: desktop.fileAssocRegistered && selected.includes(id) ? 'thisAppDirect' : 'unclaimed',
+              canDirectClaim: true,
+            })),
+          };
+        }
+        if (command === 'open_default_apps') {
+          desktop.openedDefaultApps = (desktop.openedDefaultApps || 0) + 1;
+          return;
+        }
         if (command === 'plugin:fuzen-updater|get_state') return structuredClone(desktop.updaterState);
         if (command === 'plugin:fuzen-updater|set_mode') {
           desktop.updaterState = { ...desktop.updaterState, mode: argumentsObject.mode };
@@ -5527,4 +5570,45 @@ test('code from VS Code pastes as a code block, and pasted HTML never runs', asy
   await expect(page.locator('.tiptap strong')).toHaveText('Hi');
   await expect(page.locator('.tiptap img[src]')).toHaveCount(0);
   expect(await page.evaluate(() => window.pwned)).toBeUndefined();
+});
+
+test('Windows File Associations are strictly opt-in, support presets, persist, refresh on focus, and open Default Apps', async ({ page }) => {
+  // Never auto-registers on startup.
+  expect(await page.evaluate(() => window.testDesktop.fileAssocApplies?.length || 0)).toBe(0);
+
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const dialog = page.locator('#settings-dialog');
+  await expect(dialog).toBeVisible();
+  const picker = dialog.locator('.fui-fa');
+  await expect(picker).toBeVisible();
+  for (const ext of ['.md', '.markdown', '.mdbbcode', '.bbcode', '.txt']) {
+    await expect(picker.locator('.fui-fa-ext', { hasText: new RegExp(`^\\${ext}$`) })).toBeVisible();
+  }
+  await expect(picker.getByRole('button', { name: 'Open Windows Default Apps' })).toBeDisabled();
+
+  // Clicking Markdown preset opts into .md, .markdown, and .mdbbcode and persists in session.json.
+  await picker.getByRole('button', { name: 'Markdown', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.testDesktop.session?.preferences?.fileAssociations))
+    .toEqual(['.markdown', '.md', '.mdbbcode']);
+  await expect(picker.getByRole('button', { name: 'Open Windows Default Apps' })).toBeEnabled();
+
+  await picker.getByRole('button', { name: 'Open Windows Default Apps' }).click();
+  await expect.poll(() => page.evaluate(() => window.testDesktop.openedDefaultApps || 0)).toBe(1);
+
+  // Manual Refresh and window focus refresh live association status.
+  const callsBeforeRefresh = await page.evaluate(() => window.testDesktop.fileAssocStatusCalls || 0);
+  await picker.getByRole('button', { name: 'Refresh Association Status' }).click();
+  await expect.poll(() => page.evaluate(() => window.testDesktop.fileAssocStatusCalls || 0)).toBeGreaterThan(callsBeforeRefresh);
+
+  const callsBeforeFocus = await page.evaluate(() => window.testDesktop.fileAssocStatusCalls || 0);
+  await page.evaluate(() => window.testDesktop.emit('window-focused'));
+  await expect.poll(() => page.evaluate(() => window.testDesktop.fileAssocStatusCalls || 0)).toBeGreaterThan(callsBeforeFocus);
+
+  // All and None presets work cleanly.
+  await picker.getByRole('button', { name: 'All', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.testDesktop.session?.preferences?.fileAssociations))
+    .toEqual(['.bbcode', '.markdown', '.md', '.mdbbcode', '.txt']);
+  await picker.getByRole('button', { name: 'None', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.testDesktop.session?.preferences?.fileAssociations)).toEqual([]);
+  await expect(picker.getByRole('button', { name: 'Open Windows Default Apps' })).toBeDisabled();
 });

@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-054",
+  "aliases": [],
+  "title": "Add Opt-In Windows File Associations",
+  "description": "",
+  "type": "feature",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 3000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "468af178-bbcc-49c6-bdf2-f0c1857a7662",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-27)\n\n1. **Shared Engine & UI (`Fuzen-Kit v0.10.0`)**: Upgrade `@fuzen/ui`, `fuzen-launch`, `tauri-plugin-fuzen-title-bar`, and `tauri-plugin-fuzen-updater` together to `v0.10.0` (keeping `tauri-plugin-fuzen-title-bar` version-matched with `@fuzen/ui`). Use `fuzen_launch::file_associations` in `src-tauri/src/main.rs` (`AppAssociationsSpec`, `ProgIdSpec`, `AssociationEntrySpec`, `apply`, `unregister`, `status`, `open_default_apps_settings`, and `--remove-handlers`) and mount `createFileAssociationsPicker` from `@fuzen/ui/vanilla` in `Settings > General`. Works identically across Portable and NSIS Installed builds without admin/UAC.\n2. **Supported Extensions**: Per-extension checkboxes for `.md`, `.markdown`, `.mdbbcode`, `.bbcode`, and `.txt` — with `.md`, `.markdown`, and `.mdbbcode` marked `default_selected: true` (plus quick presets such as `Markdown` / `All` / `None`), and `.bbcode` / `.txt` optional (`default_selected: false`).\n3. **File-Type Associations Only**: Strictly Windows `Open With` + `Windows Default Apps` integration; do not add Explorer right-click shell context menu entries.\n4. **Opt-In Default**: Never auto-register on startup. Persist explicit selected extension IDs in `session.json` (defaulting to `[]` until the user opts in via Settings) and refresh live association status on window focus and manual Refresh clicks.\n\n**Current state**: `src-tauri/src/main.rs` already handles OS file launches (`argumentPaths`, single-instance `open-files` handoff, de-elevation, canonical open-tab dedupe, `.txt`/`.bbcode` auto-detection). `package.json` and `src-tauri/Cargo.toml` are currently pinned to `Fuzen-Kit v0.9.3`; `Fuzen-Kit v0.10.0` already ships `fuzen_launch::file_associations` and `@fuzen/ui/vanilla`'s `createFileAssociationsPicker`. Update `DESIGN.md` to replace \"No automatic system file associations\" with opt-in user-managed associations.\n\n**Assumed, not discussed**: Use current app identity (`Markdown BBCode`, `MarkdownBBCode.*` ProgIDs, `<exe>,0` default icon); any future rebrand (`@MDBB-055`) will handle key cleanup/migration. Handle `REMOVE_HANDLERS_ARG` (`--remove-handlers`) early in `src-tauri/src/main.rs` for clean NSIS uninstall cleanup.\n\n**Effort (`s`)**: Wiring Fuzen-Kit `v0.10.0`'s existing Rust association engine and vanilla Settings picker into `main.rs`, `settings-dialog.js`, `session.json`, tests, and docs.",
+      "created_at": "2026-12-27T18:21:38Z",
+      "updated_at": "2026-12-27T18:21:38Z"
+    },
+    {
+      "id": "e04822fb-c8ac-4c20-8d8f-e4f8f77d5a3d",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Implementation Summary (2026-12-27)\n\n> [!abstract] TL;DR\n> Users can now opt into per-user Windows file associations for `.md`, `.markdown`, `.mdbbcode`, `.bbcode`, and `.txt` from Settings > General without admin rights or Explorer context menu entries. Nothing is registered automatically on startup, and NSIS uninstall cleans up only keys owned by this copy.\n\n- **What changed**:\n  - Upgraded Fuzen-Kit (`@fuzen/ui`, `fuzen-launch`, `tauri-plugin-fuzen-title-bar`, `tauri-plugin-fuzen-updater`) together from `v0.9.3` to `v0.10.0`.\n  - Wired `fuzen_launch::file_associations` in Rust with ProgIDs for Markdown, Markdown BBCode, BBCode, and Text documents, Tauri commands to inspect/apply/open Windows Default Apps, early `--remove-handlers` cleanup, and an NSIS pre-uninstall hook.\n  - Mounted `@fuzen/ui/vanilla`'s `createFileAssociationsPicker` in Settings > General with `Markdown` / `All` / `None` presets, persisted opt-in selections in `session.json` (defaulting to `[]`), manual Refresh, and window-focus status refresh.\n- **Decided autonomously**:\n  - Fixed `SettingsDialog.sync()` to pass `{ refreshAssociations: false }` when re-rendering General on external setting changes, keeping all General toggles synced without triggering redundant status IPC calls.\n\n> [!note]- Technical Details\n> - **Implementation**: `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json`, `src-tauri/nsis/hooks.nsh`, `src-tauri/src/main.rs`, `src/documents.js`, `src/main.js`, `src/settings/settings-dialog.js`, `src/style.css`, `tests/file-associations.test.js`, `tests/colors.test.js`, `tests/editor.spec.js`, `DESIGN.md`, `FEATURES.md`, version files bumped to `0.3.22`.\n> - **Verification**: `npm test` (341/341), `npm run lint` (0 errors), `npm run build` (clean), `cargo fmt` + `cargo clippy --all-targets -- -D warnings` + `cargo test` (28/28 pass), Playwright UI suite (`task-596`: 240/242 pass before `sync()` fix; `task-612`: 6/6 Settings/paste/file-association tests pass after fix).\n\n> [!tip] **Now:** Verified locally — marked Done.",
+      "created_at": "2026-12-27T20:37:12Z",
+      "updated_at": "2026-12-27T20:37:12Z"
+    }
+  ],
+  "effort": "s",
+  "template": "feature",
+  "changelog_entry": "**Opt-In Windows File Associations** - Added per-user Windows Open With and Default Apps registration for .md, .markdown, .mdbbcode, .bbcode, and .txt in Settings > General (with Markdown, All, and None presets, live status refresh, and clean uninstall cleanup). Nothing is registered until you opt in.",
+  "created_at": "2026-12-26T23:53:20Z",
+  "updated_at": "2026-12-27T20:37:12Z",
+  "closed_at": "2026-12-27T20:37:12Z"
+}

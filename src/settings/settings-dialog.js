@@ -1,5 +1,6 @@
 // ==> Section 1 - Settings Dialog Shell <==
 // Dynamically imported the first time Settings opens, so none of this costs startup time.
+import { createFileAssociationsPicker } from '@fuzen/ui/vanilla';
 import { setButtonIcon } from '../icons.js';
 import { DISMISSABLE_PROMPTS } from '../prompts.js';
 import { LINT_PRESETS, LINT_DEBOUNCE_RANGE, LINT_LARGE_FILE_RANGE, BBCODE_SCOPES, FILE_TYPE_RULE_NOTES, clampInteger, resolveBaseLintConfig } from '../lint/lint-config.js';
@@ -56,13 +57,22 @@ export class SettingsDialog {
     this.onlyModified = false;
     this.expanded = new Set();
     this.aboutSection = null;
+    this.fileAssociationsPicker = null;
     this.build();
-    this.dialog.addEventListener('close', () => this.cleanupAbout());
+    this.dialog.addEventListener('close', () => {
+      this.cleanupAbout();
+      this.cleanupFileAssociations();
+    });
   }
 
   cleanupAbout() {
     this.aboutSection?.destroy();
     this.aboutSection = null;
+  }
+
+  cleanupFileAssociations() {
+    this.fileAssociationsPicker?.destroy();
+    this.fileAssociationsPicker = null;
   }
 
   build() {
@@ -101,6 +111,7 @@ export class SettingsDialog {
   async show(page) {
     this.page = PAGES.some(([id]) => id === page) ? page : 'general';
     if (this.page !== 'about') this.cleanupAbout();
+    if (this.page !== 'general') this.cleanupFileAssociations();
     for (const tab of this.nav.children) {
       const selected = tab.id === `settings-tab-${this.page}`;
       tab.setAttribute('aria-selected', String(selected));
@@ -117,7 +128,7 @@ export class SettingsDialog {
   // Called by the app whenever settings change elsewhere (header controls, Lint tab, window focus).
   sync() {
     if (!this.dialog.open) return;
-    if (this.page === 'general') this.renderGeneral();
+    if (this.page === 'general') this.renderGeneral({ refreshAssociations: false });
     else if (this.page === 'prompts') this.renderPrompts();
     else if (this.page === 'about') {
       if (this.aboutSection) {
@@ -213,11 +224,58 @@ export class SettingsDialog {
   }
 
   // ==> Section 2 - General Page <==
-  renderGeneral() {
+  syncFileAssociations() {
+    if (!this.fileAssociationsPicker) return;
+    const state = this.host.getState();
+    this.fileAssociationsPicker.update({
+      selectedIds: state.fileAssociations || [],
+      status: state.fileAssociationsStatus || this.emptyFileAssociationsStatus(),
+    });
+  }
+
+  emptyFileAssociationsStatus() {
+    return {
+      registered: false,
+      ownedByThisCopy: false,
+      defaultAppsUri: 'ms-settings:defaultapps',
+      effectiveIds: [],
+      entries: [
+        { id: '.md', kind: 'fileExtension', target: '.md', label: '.md', ownerKind: 'unclaimed', canDirectClaim: true },
+        { id: '.markdown', kind: 'fileExtension', target: '.markdown', label: '.markdown', ownerKind: 'unclaimed', canDirectClaim: true },
+        { id: '.mdbbcode', kind: 'fileExtension', target: '.mdbbcode', label: '.mdbbcode', ownerKind: 'unclaimed', canDirectClaim: true },
+        { id: '.bbcode', kind: 'fileExtension', target: '.bbcode', label: '.bbcode', ownerKind: 'unclaimed', canDirectClaim: true },
+        { id: '.txt', kind: 'fileExtension', target: '.txt', label: '.txt', ownerKind: 'unclaimed', canDirectClaim: true },
+      ],
+    };
+  }
+
+  renderGeneral({ refreshAssociations = true } = {}) {
+    this.cleanupFileAssociations();
     const state = this.host.getState();
     const linkSearch = state.linkSearch || { maxDepth: 5, maxUp: 1 };
     const depthField = this.numberField('Subfolder Depth', 'levels', linkSearch.maxDepth, LINK_DEPTH_RANGE, maxDepth => this.host.setLinkSearch({ maxDepth }), 1);
     const upField = this.numberField('Parent Folders Up', 'folders', linkSearch.maxUp, LINK_UP_RANGE, maxUp => this.host.setLinkSearch({ maxUp }), 1);
+    const assocHost = element('div', { className: 'settings-file-associations' });
+    this.fileAssociationsPicker = createFileAssociationsPicker({
+      appName: 'Markdown BBCode',
+      selectedIds: state.fileAssociations || [],
+      status: state.fileAssociationsStatus || this.emptyFileAssociationsStatus(),
+      presets: [
+        { id: 'markdown', label: 'Markdown', ids: ['.md', '.markdown', '.mdbbcode'], tooltip: 'Select .md, .markdown, and .mdbbcode' },
+        { id: 'all', label: 'All', ids: ['.md', '.markdown', '.mdbbcode', '.bbcode', '.txt'], tooltip: 'Select all supported extensions' },
+        { id: 'none', label: 'None', ids: [], tooltip: 'Unregister all file associations' },
+      ],
+      onChangeSelected: nextIds => {
+        void this.host.setFileAssociations?.(nextIds);
+      },
+      onRefreshStatus: () => {
+        void this.host.refreshFileAssociationsStatus?.();
+      },
+      onOpenDefaultApps: () => {
+        void this.host.openDefaultApps?.();
+      },
+    });
+    assocHost.append(this.fileAssociationsPicker.element);
     this.content.replaceChildren(
       element('h3', { text: 'General' }),
       settingRow('Theme', segmented('Theme', [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']], state.theme, value => this.host.setTheme(value)), 'Auto follows Windows.'),
@@ -234,7 +292,11 @@ export class SettingsDialog {
       element('div', { className: 'settings-section-header' }, [element('h3', { text: 'File Linking (@ / [[)' })]),
       settingRow('Subfolder Depth', depthField, 'Maximum subfolders below the workspace root to index (0–12).'),
       settingRow('Parent Folders Up', upField, 'Parent folders above the current file or unlocked root to include (0–6). Ignored when locked.'),
+      element('div', { className: 'settings-section-header' }, [element('h3', { text: 'Windows File Associations' })]),
+      element('p', { className: 'settings-hint', text: 'Opt-in per-user Open With and Windows Default Apps registration (no admin rights or Explorer context menu entries). Nothing is registered until you select an extension.' }),
+      assocHost,
     );
+    if (refreshAssociations) void this.host.refreshFileAssociationsStatus?.();
   }
 
   // ==> Section 3 - Linting Page <==

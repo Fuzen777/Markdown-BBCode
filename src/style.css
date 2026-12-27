@@ -1366,3 +1366,6 @@ button.drafts-delete.icon-button:hover { background: var(--active-fill); color: 
 @media (prefers-reduced-motion: reduce) {
   ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
 }
+
+.settings-file-associations { margin-top: 8px; width: 100%; }
+.settings-file-associations .fui-fa { width: 100%; }
