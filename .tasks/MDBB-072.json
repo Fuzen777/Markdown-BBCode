@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-072",
+  "aliases": [],
+  "title": "Show Hover Excerpt Preview On Local File Links",
+  "description": "## Goal\n\nShow a lightweight hover preview card (title, folder, and short 3-line excerpt) when hovering local `@` or `[[` Markdown file links.\n\n## Behavior\n\nModeled on `inkeep/openknowledge` (`InternalDocPreviewCard.tsx`, `doc-excerpt.ts`, `use-internal-doc-preview.ts`), reading local workspace Markdown targets safely on hover without full PKM/backlink graph indexing.\n\n## Out of Scope\n\nBacklink counts, graph views, remote URL unfurling/scraping, and non-Markdown file previews.",
+  "type": "feature",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "design",
+    "agent-ready"
+  ],
+  "order": 21000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "d0fcbf28-5292-43bd-b49a-2dad2f8fa23a",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-27 — Partial)\n\n**Decided**:\n1. **Scope (Split from `@MDBB-056`)**: Show a lightweight hover preview card (title, folder, and short 3-line excerpt) when hovering local `@` or `[[` Markdown file links, modeled on `inkeep/openknowledge` (`InternalDocPreviewCard.tsx`, `doc-excerpt.ts`, `use-internal-doc-preview.ts`). Explicitly excludes PKM backlink counts, graph indexing, remote URL unfurling, and non-Markdown previews.\n\n**Open (needs grill / `ui-lab` mockup before building)**:\n1. Hover open/dismiss delay and interaction when moving the pointer onto the card.\n2. Integration with the existing link hover popover (`Open Link` / `Reveal In Explorer`).\n3. Whether target `#heading` links should excerpt from that heading section instead of the top of the file.\n4. Whether to expose a Settings toggle to disable hover excerpts.\n\n`agent-ready` was intentionally withheld until the UI choices above are confirmed.\n\n**Effort (`s`)**: Lightweight lazy file read + compact excerpt card anchored to local link hover.",
+      "created_at": "2026-12-27T07:04:20Z",
+      "updated_at": "2026-12-27T07:04:20Z"
+    },
+    {
+      "id": "8c6cdbf4-2083-402c-b10c-c61a93cad2ad",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-27)\n\n1. **Card Layout (`1B — Unified Card: Actions Top · Excerpt Below`)**:\n   - Keep the existing link action popover bar (`href` + `Open Link` / `Reveal In Explorer` / `Copy Link URL` / `Edit Link` / `Unlink`) along the top edge and expand a compact excerpt section (title, folder/file path, and 3-line clamped snippet) directly underneath for local Markdown links (`@` and `[[`).\n2. **Heading-Section Excerpts (`heading-section-excerpt: true`)**:\n   - When a local link targets a `#heading` anchor (e.g. `docs/install.md#load-order`), start the 3-line excerpt from the text under that heading instead of the top of the file (falling back to the top if the anchor is missing).\n3. **Settings Toggle (`settings-toggle: true`)**:\n   - Add a `Link Hover Previews` (`On | Off`, default `On`) toggle under `Settings > General` (persisted in `session.json`) to hide the excerpt section while keeping the standard link action popover.\n4. **Hybrid Parity & Hover Timing (`hybrid-parity: true`)**:\n   - Trigger the same hover excerpt card over local links inside Hybrid inactive `.hybrid-preview` blocks as well as Visual mode.\n   - Open the excerpt after a `250 ms` hover delay; keep the card interactive while moving the pointer onto it; dismiss `150 ms` after leaving both link and card (or immediately on `Escape`).\n5. **Safe Lazy Read & Cache**:\n   - Strip YAML front matter when generating the plain-text excerpt (`src/doc-excerpt.js`, Node-safe), read workspace Markdown targets safely through the existing Tauri read command (no backlink graph indexing, no remote URL unfurling, no non-Markdown previews), and keep a bounded in-memory cache invalidated on window focus.\n\n**Current state**: `src/inline-overlays.js` (`createLinkPopover`, `updateLinkPopover`, `scheduleHideLink`) already renders the top action bar for links; `src/heading-links.js` resolves `#heading` targets.\n\n**Effort (`s`)**: Pure `src/doc-excerpt.js` helper, cached local read wiring in `src/inline-overlays.js` + Hybrid preview hover hook, `Settings > General` toggle, and unit/Playwright tests.",
+      "created_at": "2026-12-27T19:45:14Z",
+      "updated_at": "2026-12-27T19:45:14Z"
+    },
+    {
+      "id": "e97e09a2-92a5-4d58-a5dd-2db0b5d6bde6",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Implementation Summary (2026-12-27)\n\n> [!abstract] TL;DR\n> Hovering local Markdown (`@`) or wiki (`[[`) links now expands a unified preview card underneath the existing link action bar with the document title, path, and a 3-line plain-text excerpt across Visual and Hybrid modes. Targeted `#heading` links excerpt from under that section, external links keep the compact action bar only, and `Settings > General > Link Hover Previews` lets users turn excerpts off.\n\n- **What changed**:\n  - Added a pure Node-safe excerpt extractor stripping YAML front matter, resolving H1/front-matter/filename titles, excerpting targeted `#heading` sections with top-of-file fallback, and clamping text cleanly to 3 lines / 240 chars.\n  - Added a shared excerpt card controller underneath `.link-popover-actions` in both Visual and Hybrid inactive previews (`250 ms` open delay, interactive hover retention, `150 ms` hide delay, immediate `Escape` close, and viewport re-clamping when expanded).\n  - Added a bounded 64-entry in-memory cache invalidated on window focus, save, rename, delete, and Settings toggle, plus `Link Hover Previews` (`On | Off`, default `On`) in `Settings > General`.\n\n> [!note]- Technical Details\n> - **Implementation**: `src/doc-excerpt.js`, `src/link-preview-card.js`, `src/inline-overlays.js`, `src/hybrid-editor.js`, `src/documents.js`, `src/main.js`, `src/settings/settings-dialog.js`, `src/style.css`, `tests/doc-excerpt.test.js`, `tests/colors.test.js`, `tests/folder-browser.spec.js`, `DESIGN.md`, `FEATURES.md`, version files bumped to `0.3.23`.\n> - **Verification**: `npm test` (344/344 pass), `npm run lint` (0 errors), `npm run build` (clean), `npm run test:ui` (247/247 pass).\n\n> [!tip] **Now:** Verified locally — marked Done.",
+      "created_at": "2026-12-27T20:45:11Z",
+      "updated_at": "2026-12-27T20:45:11Z"
+    }
+  ],
+  "effort": "s",
+  "template": "feature",
+  "changelog_entry": "**Local Link Hover Previews** - Hovering local Markdown or wiki links now expands a compact 3-line excerpt underneath the link action bar (stripping front matter and starting at targeted #headings), across both Visual and Hybrid modes, with a Settings > General toggle to turn previews off.",
+  "created_at": "2026-12-27T07:04:02Z",
+  "updated_at": "2026-12-27T20:45:11Z",
+  "closed_at": "2026-12-27T20:45:11Z"
+}

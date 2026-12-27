@@ -1,6 +1,7 @@
 // ==> Section 1 - Inline Link, Code Block And Image Overlays <==
 import { setButtonIcon, createIcon } from './icons.js';
 import { loadImageViaProxy, reloadImageSafely } from './image-loader.js';
+import { createLinkExcerptController, LINK_HIDE_DELAY_MS } from './link-preview-card.js';
 
 const isLocalHref = href => Boolean(href) && !/^(?:https?:\/\/|mailto:|#)/i.test(href);
 const isFolderHref = href => isLocalHref(href) && href.split(/[?#]/)[0].endsWith('/');
@@ -40,6 +41,7 @@ export class InlineOverlays {
     this.callbacks = callbacks;
     this.hoveredLink = null;
     this.activeLinkData = null;
+    this.lastLinkAnchorRect = null;
     this.hoveredCodePre = null;
     this.activeCodePos = null;
     this.hoveredImage = null;
@@ -100,6 +102,9 @@ export class InlineOverlays {
     popover.setAttribute('aria-label', 'Link Actions');
     popover.hidden = true;
 
+    const actionsRow = document.createElement('div');
+    actionsRow.className = 'link-popover-actions';
+
     this.linkUrlLabel = document.createElement('span');
     this.linkUrlLabel.className = 'link-popover-url';
 
@@ -112,33 +117,49 @@ export class InlineOverlays {
       return button;
     };
 
+    const openActiveLink = (rect) => {
+      const data = this.activeLinkData;
+      if (!data?.href) return;
+      const coords = rect ? { x: rect.left, y: rect.bottom + 4 } : {};
+      if (data.isWiki) this.callbacks.onOpenLocalLink?.(data.href, { ...coords, isWiki: true });
+      else this.callbacks.onOpenUrl?.(data.href, coords);
+    };
+
     this.linkOpenBtn = makeBtn('open_in_new', 'Open Link', () => {
-      if (this.activeLinkData?.href) {
-        const rect = this.linkOpenBtn.getBoundingClientRect();
-        this.callbacks.onOpenUrl?.(this.activeLinkData.href, { x: rect.left, y: rect.bottom + 4 });
-      }
+      openActiveLink(this.linkOpenBtn.getBoundingClientRect());
     });
     this.linkRevealBtn = makeBtn('folder_open', 'Reveal In Explorer', () => {
-      if (this.activeLinkData?.href) this.callbacks.onRevealLocalLink?.(this.activeLinkData.href);
+      const data = this.activeLinkData;
+      if (data?.href) this.callbacks.onRevealLocalLink?.(data.href, { isWiki: Boolean(data.isWiki) });
     });
     this.linkCopyBtn = makeBtn('content_copy', 'Copy Link URL', () => {
       if (this.activeLinkData?.href) navigator.clipboard?.writeText(this.activeLinkData.href).catch(() => {});
     });
     this.linkEditBtn = makeBtn('edit', 'Edit Link', () => {
       const data = this.activeLinkData;
-      if (!data) return;
+      if (!data || data.isWiki) return;
       this.selectLinkData(data);
       this.callbacks.onEditLink?.(data.href);
     });
     this.linkUnlinkBtn = makeBtn('link_off', 'Unlink', () => {
       const data = this.activeLinkData;
-      if (!data) return;
+      if (!data || data.isWiki) return;
       this.selectLinkData(data);
       this.editor.chain().focus().extendMarkRange('link').unsetLink().run();
       this.hideLink();
     });
 
-    popover.append(this.linkUrlLabel, this.linkOpenBtn, this.linkRevealBtn, this.linkCopyBtn, this.linkEditBtn, this.linkUnlinkBtn);
+    actionsRow.append(this.linkUrlLabel, this.linkOpenBtn, this.linkRevealBtn, this.linkCopyBtn, this.linkEditBtn, this.linkUnlinkBtn);
+    popover.append(actionsRow);
+    this.linkExcerpt = createLinkExcerptController(popover, {
+      loadPreview: (target, options) => this.callbacks.loadLocalLinkPreview?.(target, options),
+      onReposition: () => {
+        if (this.lastLinkAnchorRect && !this.linkPopover.hidden) {
+          this.positionLinkPopover(this.lastLinkAnchorRect, this.host.getBoundingClientRect());
+        }
+      },
+      onOpenTarget: () => openActiveLink(this.linkOpenBtn.getBoundingClientRect()),
+    });
     popover.addEventListener('pointerenter', () => clearTimeout(this.linkHideTimer));
     popover.addEventListener('pointerleave', () => this.scheduleHideLink());
     return popover;
@@ -181,6 +202,7 @@ export class InlineOverlays {
       navigator.clipboard?.writeText(node.textContent || '').catch(() => {});
       this.codeCopyLabel.textContent = 'Copied';
       clearTimeout(this.copiedTimer);
+    this.linkExcerpt?.clear();
       this.copiedTimer = setTimeout(() => { this.codeCopyLabel.textContent = 'Copy'; }, 1200);
     };
 
@@ -297,7 +319,7 @@ export class InlineOverlays {
         this.hoveredLink = null;
         this.updateLinkPopover();
       }
-    }, 150);
+    }, LINK_HIDE_DELAY_MS);
   }
 
   scheduleHideCode() {
@@ -325,7 +347,7 @@ export class InlineOverlays {
     const hostRect = this.host.getBoundingClientRect();
     const inHost = event.clientX >= hostRect.left && event.clientX <= hostRect.right && event.clientY >= hostRect.top && event.clientY <= hostRect.bottom;
 
-    const anchor = inHost ? event.target.closest?.('.tiptap a') : null;
+    const anchor = inHost ? event.target.closest?.('.tiptap a, .tiptap span.wiki-link[data-wiki-target]') : null;
     const pre = inHost ? event.target.closest?.('.tiptap pre') : null;
     const rawImg = inHost ? event.target.closest?.('.tiptap img') : null;
     const img = rawImg && !rawImg.classList.contains('ProseMirror-separator') ? rawImg : null;
@@ -414,16 +436,39 @@ export class InlineOverlays {
     return null;
   }
 
+  positionLinkPopover(anchorRect, hostRect) {
+    const width = this.linkPopover.offsetWidth || 260;
+    const height = this.linkPopover.offsetHeight || 34;
+    const maxRight = Math.min(window.innerWidth - 8, hostRect.right - 6);
+    const left = Math.max(hostRect.left + 6, Math.min(anchorRect.left, maxRight - width));
+    const belowTop = anchorRect.bottom + 8;
+    let top = belowTop + height <= Math.min(window.innerHeight - 8, hostRect.bottom) ? belowTop : Math.max(hostRect.top + 4, anchorRect.top - height - 8);
+    const bubble = document.querySelector('.bubble-menu:not([hidden])');
+    if (bubble) {
+      const bRect = bubble.getBoundingClientRect();
+      if (left < bRect.right && left + width > bRect.left && top < bRect.bottom && top + height > bRect.top) {
+        const belowBubble = bRect.bottom + 6;
+        top = belowBubble + height <= window.innerHeight - 8 ? belowBubble : Math.max(8, bRect.top - height - 6);
+      }
+    }
+    this.linkPopover.style.left = `${Math.round(left)}px`;
+    this.linkPopover.style.top = `${Math.round(top)}px`;
+  }
+
   updateLinkPopover() {
     const openBlockMenu = document.querySelector('.block-menu:not([hidden])');
     if (openBlockMenu) { this.hideLink(); return; }
     let anchorRect = null;
     let href = '';
+    let isWiki = false;
     let from = null;
+    let fromHover = false;
 
     if (this.hoveredLink?.isConnected) {
-      href = this.hoveredLink.getAttribute('href') || '';
+      isWiki = this.hoveredLink.matches('span.wiki-link[data-wiki-target]');
+      href = isWiki ? (this.hoveredLink.getAttribute('data-wiki-target') || '') : (this.hoveredLink.getAttribute('href') || '');
       anchorRect = this.hoveredLink.getBoundingClientRect();
+      fromHover = true;
       try { from = this.editor.view.posAtDOM(this.hoveredLink, 0); } catch { from = null; }
     } else if (this.editor.isActive('link') && (this.editor.view.hasFocus() || this.linkPopover.contains(document.activeElement))) {
       href = this.editor.getAttributes('link').href || '';
@@ -441,31 +486,24 @@ export class InlineOverlays {
     const hostRect = this.host.getBoundingClientRect();
     if (hostRect.height < 24 || hostRect.width < 100 || anchorRect.bottom < hostRect.top || anchorRect.top > hostRect.bottom) { this.hideLink(); return; }
 
-    this.activeLinkData = { href, from };
+    this.activeLinkData = { href, isWiki, from };
+    this.lastLinkAnchorRect = anchorRect;
     const folderTarget = isFolderHref(href);
     setButtonIcon(this.linkOpenBtn, folderTarget ? 'folder' : 'open_in_new', folderTarget ? 'Open Folder' : 'Open Link');
-    this.linkRevealBtn.hidden = !isLocalHref(href);
-    this.linkUrlLabel.textContent = href;
+    this.linkRevealBtn.hidden = !isWiki && !isLocalHref(href);
+    this.linkUrlLabel.textContent = isWiki ? `[[${href}]]` : href;
     this.linkUrlLabel.title = href;
+    this.linkEditBtn.hidden = isWiki;
+    this.linkUnlinkBtn.hidden = isWiki;
     this.linkEditBtn.disabled = !this.editor.isEditable;
     this.linkUnlinkBtn.disabled = !this.editor.isEditable;
     this.linkPopover.hidden = false;
-    const width = this.linkPopover.offsetWidth || 260;
-    const height = this.linkPopover.offsetHeight || 34;
-    const maxRight = Math.min(window.innerWidth - 8, hostRect.right - 6);
-    const left = Math.max(hostRect.left + 6, Math.min(anchorRect.left, maxRight - width));
-    const belowTop = anchorRect.bottom + 8;
-    let top = belowTop + height <= Math.min(window.innerHeight - 8, hostRect.bottom) ? belowTop : Math.max(hostRect.top + 4, anchorRect.top - height - 8);
-    const bubble = document.querySelector('.bubble-menu:not([hidden])');
-    if (bubble) {
-      const bRect = bubble.getBoundingClientRect();
-      if (left < bRect.right && left + width > bRect.left && top < bRect.bottom && top + height > bRect.top) {
-        const belowBubble = bRect.bottom + 6;
-        top = belowBubble + height <= window.innerHeight - 8 ? belowBubble : Math.max(8, bRect.top - height - 6);
-      }
+    this.positionLinkPopover(anchorRect, hostRect);
+    if (fromHover) {
+      this.linkExcerpt?.schedule(href, { isWiki });
+    } else {
+      this.linkExcerpt?.clear();
     }
-    this.linkPopover.style.left = `${Math.round(left)}px`;
-    this.linkPopover.style.top = `${Math.round(top)}px`;
   }
 
   updateCodeOverlay() {
@@ -548,7 +586,13 @@ export class InlineOverlays {
     this.imageOverlay.style.top = `${Math.round(top)}px`;
   }
 
-  hideLink() { this.activeLinkData = null; this.linkPopover.hidden = true; }
+  hideLink() {
+    clearTimeout(this.linkHideTimer);
+    this.activeLinkData = null;
+    this.lastLinkAnchorRect = null;
+    this.linkExcerpt?.clear();
+    this.linkPopover.hidden = true;
+  }
   hideCode() { this.activeCodePos = null; this.codeOverlay.hidden = true; }
   hideImage() { this.activeImagePos = null; this.imageOverlay.hidden = true; }
   hideAll() { this.hideLink(); this.hideCode(); this.hideImage(); }
@@ -559,6 +603,7 @@ export class InlineOverlays {
     clearTimeout(this.codeHideTimer);
     clearTimeout(this.imageHideTimer);
     clearTimeout(this.copiedTimer);
+    this.linkExcerpt?.clear();
     this.editor.off('transaction', this.boundTransaction);
     document.removeEventListener('pointermove', this.boundMove);
     this.host.removeEventListener('scroll', this.boundScroll);

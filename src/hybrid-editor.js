@@ -15,6 +15,7 @@ import { sourceToggleTarget } from './toggle-block.js';
 import { setButtonIcon, setMenuItemLabel, createIcon } from './icons.js';
 import { isTurnIntoShortcut, shortcutKey } from './shortcuts.js';
 import { linkTitleFromFile, relativeMarkdownHref, formatWikiTarget } from './file-link-index.js';
+import { createLinkExcerptController, LINK_HIDE_DELAY_MS } from './link-preview-card.js';
 import {
   formatMarkdownSelection,
   inspectMarkdownFormatting,
@@ -327,6 +328,8 @@ export class HybridEditor {
     this.slashHighlight = 0;
     this.slashContext = null;
     this.hoveredLink = null;
+    this.hoveredLinkIsWiki = false;
+    this.hoveredLinkRect = null;
     this.linkHideTimer = null;
     this.hoveredImageData = null;
     this.imageHideTimer = null;
@@ -364,6 +367,9 @@ export class HybridEditor {
     document.body.append(this.indicator, this.ghost, this.marquee, this.multiBar, this.slashMenu, this.linkPopover, this.imageOverlay);
 
     this.boundDragEscape = event => {
+      if (event.key === 'Escape' && !this.linkPopover.hidden) {
+        this.hideLinkPopover();
+      }
       if (this.callbacks.linkPicker?.handleKeyDown(event)) return;
       if (this.dragState?.active && event.key === 'Escape') {
         event.preventDefault();
@@ -509,6 +515,9 @@ export class HybridEditor {
     popover.setAttribute('aria-label', 'Link Actions');
     popover.hidden = true;
 
+    const actionsRow = document.createElement('div');
+    actionsRow.className = 'link-popover-actions';
+
     this.linkUrlLabel = document.createElement('span');
     this.linkUrlLabel.className = 'link-popover-url';
     const makeBtn = (icon, label, action) => {
@@ -519,24 +528,43 @@ export class HybridEditor {
       btn.onclick = action;
       return btn;
     };
-    this.linkOpenBtn = makeBtn('open_in_new', 'Open Link', () => {
+    const openHoveredLink = () => {
       const href = this.hoveredLink;
-      if (href) {
-        const rect = this.linkOpenBtn.getBoundingClientRect();
-        this.callbacks.onOpenUrl?.(href, { x: rect.left, y: rect.bottom + 4 });
-      }
-    });
+      if (!href) return;
+      const rect = this.linkOpenBtn.getBoundingClientRect();
+      const coords = { x: rect.left, y: rect.bottom + 4 };
+      if (this.hoveredLinkIsWiki) this.callbacks.onOpenLocalLink?.(href, { ...coords, isWiki: true });
+      else this.callbacks.onOpenUrl?.(href, coords);
+    };
+    this.linkOpenBtn = makeBtn('open_in_new', 'Open Link', openHoveredLink);
     this.linkRevealBtn = makeBtn('folder_open', 'Reveal In Explorer', () => {
       const href = this.hoveredLink;
-      if (href) this.callbacks.onRevealLocalLink?.(href);
+      if (href) this.callbacks.onRevealLocalLink?.(href, { isWiki: Boolean(this.hoveredLinkIsWiki) });
     });
     this.linkCopyBtn = makeBtn('content_copy', 'Copy Link URL', () => {
       if (this.hoveredLink) navigator.clipboard?.writeText(this.hoveredLink).catch(() => {});
     });
-    popover.append(this.linkUrlLabel, this.linkOpenBtn, this.linkRevealBtn, this.linkCopyBtn);
+    actionsRow.append(this.linkUrlLabel, this.linkOpenBtn, this.linkRevealBtn, this.linkCopyBtn);
+    popover.append(actionsRow);
+    this.linkExcerpt = createLinkExcerptController(popover, {
+      loadPreview: (target, options) => this.callbacks.loadLocalLinkPreview?.(target, options),
+      onReposition: () => this.positionLinkPopover(),
+      onOpenTarget: openHoveredLink,
+    });
     popover.addEventListener('pointerenter', () => clearTimeout(this.linkHideTimer));
     popover.addEventListener('pointerleave', () => this.scheduleHideLink());
     return popover;
+  }
+
+  positionLinkPopover() {
+    const rect = this.hoveredLinkRect;
+    if (!rect || this.linkPopover.hidden) return;
+    const width = this.linkPopover.offsetWidth || 200;
+    const height = this.linkPopover.offsetHeight || 34;
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+    const top = rect.bottom + 6 + height < window.innerHeight - 8 ? rect.bottom + 6 : Math.max(8, rect.top - height - 6);
+    this.linkPopover.style.left = `${Math.round(left)}px`;
+    this.linkPopover.style.top = `${Math.round(top)}px`;
   }
 
   createImageOverlay() {
@@ -742,25 +770,24 @@ export class HybridEditor {
       }
     }
     if (this.linkPopover.contains(target)) { clearTimeout(this.linkHideTimer); return; }
-    const link = this.host.contains(target) ? target.closest('.hybrid-preview a, .hybrid-live-link') : null;
-    const href = link?.getAttribute('data-href') || link?.getAttribute('href');
+    const link = this.host.contains(target) ? target.closest('.hybrid-preview a, .hybrid-preview span.wiki-link[data-wiki-target], .hybrid-live-link') : null;
+    const isWiki = Boolean(link?.matches?.('span.wiki-link[data-wiki-target]'));
+    const href = isWiki ? link?.getAttribute('data-wiki-target') : (link?.getAttribute('data-href') || link?.getAttribute('href'));
     if (link && href) {
       clearTimeout(this.linkHideTimer);
       this.hoveredLink = href;
-      const localTarget = !/^(?:https?:\/\/|mailto:|#)/i.test(href);
+      this.hoveredLinkIsWiki = isWiki;
+      this.hoveredLinkRect = link.getBoundingClientRect();
+      const localTarget = isWiki || !/^(?:https?:\/\/|mailto:|#)/i.test(href);
       const folderTarget = localTarget && href.split(/[?#]/)[0].endsWith('/');
       setButtonIcon(this.linkOpenBtn, folderTarget ? 'folder' : 'open_in_new', folderTarget ? 'Open Folder' : 'Open Link');
       this.linkRevealBtn.hidden = !localTarget;
-      this.linkUrlLabel.textContent = href.length > 36 ? href.slice(0, 33) + '…' : href;
+      const displayLabel = isWiki ? `[[${href}]]` : href;
+      this.linkUrlLabel.textContent = displayLabel.length > 36 ? displayLabel.slice(0, 33) + '…' : displayLabel;
       this.linkUrlLabel.title = href;
-      const rect = link.getBoundingClientRect();
       this.linkPopover.hidden = false;
-      const width = this.linkPopover.offsetWidth || 200;
-      const height = this.linkPopover.offsetHeight || 34;
-      const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
-      const top = rect.bottom + 6 + height < window.innerHeight - 8 ? rect.bottom + 6 : Math.max(8, rect.top - height - 6);
-      this.linkPopover.style.left = `${Math.round(left)}px`;
-      this.linkPopover.style.top = `${Math.round(top)}px`;
+      this.positionLinkPopover();
+      this.linkExcerpt?.schedule(href, { isWiki });
     } else if (!this.linkPopover.hidden) {
       this.scheduleHideLink();
     }
@@ -768,12 +795,17 @@ export class HybridEditor {
 
   scheduleHideLink() {
     clearTimeout(this.linkHideTimer);
-    this.linkHideTimer = setTimeout(() => this.hideLinkPopover(), 180);
+    this.linkHideTimer = setTimeout(() => {
+      if (!this.linkPopover.matches(':hover')) this.hideLinkPopover();
+    }, LINK_HIDE_DELAY_MS);
   }
 
   hideLinkPopover() {
     clearTimeout(this.linkHideTimer);
     this.hoveredLink = null;
+    this.hoveredLinkIsWiki = false;
+    this.hoveredLinkRect = null;
+    this.linkExcerpt?.clear();
     this.linkPopover.hidden = true;
   }
 

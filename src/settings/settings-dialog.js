@@ -292,6 +292,7 @@ export class SettingsDialog {
       element('div', { className: 'settings-section-header' }, [element('h3', { text: 'File Linking (@ / [[)' })]),
       settingRow('Subfolder Depth', depthField, 'Maximum subfolders below the workspace root to index (0–12).'),
       settingRow('Parent Folders Up', upField, 'Parent folders above the current file or unlocked root to include (0–6). Ignored when locked.'),
+      settingRow('Link Hover Previews', segmented('Link Hover Previews', [['on', 'On'], ['off', 'Off']], state.linkHoverPreviews === false ? 'off' : 'on', value => this.host.setLinkHoverPreviews(value === 'on')), 'Show a 3-line excerpt underneath the link action bar when hovering local Markdown links.'),
       element('div', { className: 'settings-section-header' }, [element('h3', { text: 'Windows File Associations' })]),
       element('p', { className: 'settings-hint', text: 'Opt-in per-user Open With and Windows Default Apps registration (no admin rights or Explorer context menu entries). Nothing is registered until you select an extension.' }),
       assocHost,

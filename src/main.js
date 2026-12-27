@@ -3,7 +3,8 @@ import { keepLineEndings } from './line-endings.js';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
-import { DocumentStore, documentName, pathKey, outputPath, normalizeViewportWidth, normalizeBBCodeTarget, normalizeOutlineMode, normalizeLineNumbers, normalizeAutoSyncMdbbcodeTxt, normalizePropertiesPanel, normalizeTabCloseButton, normalizePreviewTabs, normalizeFileAssociations, normalizeLigaturesMode, normalizeWhatsNewPreferences, normalizeUpdateMode, propertiesPanelCollapsed } from './documents.js';
+import { DocumentStore, documentName, pathKey, outputPath, normalizeViewportWidth, normalizeBBCodeTarget, normalizeOutlineMode, normalizeLineNumbers, normalizeAutoSyncMdbbcodeTxt, normalizePropertiesPanel, normalizeTabCloseButton, normalizePreviewTabs, normalizeFileAssociations, normalizeLinkHoverPreviews, normalizeLigaturesMode, normalizeWhatsNewPreferences, normalizeUpdateMode, propertiesPanelCollapsed } from './documents.js';
+import { isMarkdownPreviewTarget, extractDocExcerpt } from './doc-excerpt.js';
 import { computeTabFolderHints, resolvePreviewOpenPlan, wheelScrollDelta } from './tab-strip-model.js';
 import { createWhatsNewController } from './whats-new.js';
 import { createUpdaterController } from '@fuzen/ui/tauri/vanilla';
@@ -135,7 +136,13 @@ const closedTabs = [];
 const tabActivationHistory = [];
 const tabHistoryStore = new TabHistoryStore();
 const syncQueues = new Map();
+const MAX_EXCERPT_CACHE = 64;
+const linkExcerptCache = new Map();
 let loadedHistoryDocId = null;
+
+function clearLinkExcerptCache() {
+  linkExcerptCache.clear();
+}
 
 function recordTabActivation(documentId) {
   if (!documentId) return;
@@ -978,6 +985,7 @@ function syncDocument(documentRecord) {
 async function flushAndSync(documentRecord, { forceSync = false } = {}) {
   const wasDirty = documentRecord.content !== documentRecord.savedContent;
   await store.flush(documentRecord);
+  if (wasDirty) clearLinkExcerptCache();
   if (documentRecord.path && !documentRecord.error && (wasDirty || forceSync)) {
     await syncDocument(documentRecord);
   }
@@ -1753,6 +1761,60 @@ async function revealLinkedTarget(target, { isWiki = false } = {}) {
   await backend.revealInExplorer(canonicalOrDirect);
 }
 
+async function loadLocalLinkPreview(target, { isWiki = false } = {}) {
+  if (!normalizeLinkHoverPreviews(store.preferences.linkHoverPreviews)) return null;
+  if (!isMarkdownPreviewTarget(target, { isWiki })) return null;
+  const { filePart, fragment } = parseLinkAnchor(target, { isWiki });
+  if (!filePart) return null;
+  let targetInfo;
+  try {
+    targetInfo = await resolveLocalTargetInfo(filePart, { isWiki });
+  } catch {
+    return null;
+  }
+  const { resolved, info, canonicalOrDirect, isDir } = targetInfo;
+  if (isDir || (info && !info.exists)) return null;
+  if (!/\.(?:md|markdown|mdbbcode)$/i.test(canonicalOrDirect)) return null;
+  const targetKey = pathKey(canonicalOrDirect);
+  const openDoc = store.documents.find(doc => pathKey(doc.path) === targetKey || (doc.canonicalPath && pathKey(doc.canonicalPath) === targetKey));
+  const cacheKey = `${targetKey}#${fragment.toLowerCase()}`;
+  if (!openDoc && linkExcerptCache.has(cacheKey)) {
+    return linkExcerptCache.get(cacheKey);
+  }
+  let content = openDoc?.content;
+  if (typeof content !== 'string') {
+    try {
+      const snapshot = await backend.readFile(canonicalOrDirect);
+      content = snapshot?.content;
+    } catch {
+      return null;
+    }
+  }
+  if (typeof content !== 'string') return null;
+  const normalizedTarget = normalizeFolderPath(canonicalOrDirect || resolved);
+  const normalizedRoot = normalizeFolderPath(store.folderBrowser.rootPath || '');
+  let displayPath = normalizedTarget;
+  if (normalizedRoot && isPathInsideRoot(normalizedTarget, normalizedRoot)) {
+    const prefixLen = normalizedRoot.length + (normalizedRoot.endsWith('\\') ? 0 : 1);
+    displayPath = normalizedTarget.slice(prefixLen).replace(/\\/g, '/');
+  } else {
+    displayPath = normalizedTarget.replace(/\\/g, '/').split('/').slice(-2).join('/');
+  }
+  const preview = extractDocExcerpt(content, {
+    filePath: normalizedTarget,
+    folderLabel: displayPath,
+    fragment,
+  });
+  if (!openDoc) {
+    if (linkExcerptCache.size >= MAX_EXCERPT_CACHE) {
+      const oldestKey = linkExcerptCache.keys().next().value;
+      linkExcerptCache.delete(oldestKey);
+    }
+    linkExcerptCache.set(cacheKey, preview);
+  }
+  return preview;
+}
+
 // ==> Settings Dialog - loaded on first open so it adds nothing to startup <==
 function settingsHost() {
   return {
@@ -1771,6 +1833,7 @@ function settingsHost() {
       ligatures: normalizeLigaturesMode(store.preferences.ligatures),
       collapseSiblings: Boolean(store.folderBrowser.collapseSiblings),
       linkSearch: normalizeLinkSearchSettings(store.preferences.linkSearch),
+      linkHoverPreviews: normalizeLinkHoverPreviews(store.preferences.linkHoverPreviews),
       lint: store.lint,
       project: store.lint.enabled ? projectLintState : null,
       dismissedPrompts: store.preferences.dismissedPrompts,
@@ -1778,6 +1841,13 @@ function settingsHost() {
     setLinkSearch: patch => runAction(async () => {
       store.preferences.linkSearch = normalizeLinkSearchSettings({ ...store.preferences.linkSearch, ...patch });
       fileLinkIndex?.invalidate();
+      clearLinkExcerptCache();
+      settingsDialog?.sync();
+      await persist();
+    }),
+    setLinkHoverPreviews: enabled => runAction(async () => {
+      store.preferences.linkHoverPreviews = normalizeLinkHoverPreviews(enabled);
+      clearLinkExcerptCache();
       settingsDialog?.sync();
       await persist();
     }),
@@ -3027,6 +3097,7 @@ async function initialize() {
       }),
       onOpenLocalLink: (target, options) => runAction(() => openLinkedTarget(target, options)),
       onRevealLocalLink: (target, options) => runAction(() => revealLinkedTarget(target, options)),
+      loadLocalLinkPreview: (target, options) => loadLocalLinkPreview(target, options),
       onStylePresets: request => runAction(() => openStylePresets(request)),
       searchLinkFiles: (query, options) => (fileLinkIndex ? fileLinkIndex.search(query, options) : Promise.resolve([])),
       searchLinkHeadings: trigger => searchLinkHeadings(trigger),
@@ -3156,6 +3227,7 @@ async function initialize() {
       for (const entry of closedTabs) entry.path = relocatedPath(entry.path, oldPath, newPath, isDir);
       editor.path = store.active?.path;
       fileLinkIndex?.invalidate();
+      clearLinkExcerptCache();
       if (store.lint.enabled) void refreshLintConfig({ recheck: true });
       render();
       void persist();
@@ -3184,6 +3256,7 @@ async function initialize() {
         if (matchesDeleted(closedTabs[idx].path)) closedTabs.splice(idx, 1);
       }
       fileLinkIndex?.invalidate();
+      clearLinkExcerptCache();
       if (store.lint.enabled) void refreshLintConfig({ recheck: true });
       await persist();
       render();
@@ -3641,6 +3714,7 @@ async function initialize() {
     void drainPendingPaths();
     runExternalCheck();
     fileLinkIndex?.invalidate();
+    clearLinkExcerptCache();
     folderBrowser?.refreshOnWindowFocus();
     if (store.lint.enabled) void refreshLintConfig({ recheck: true });
   };

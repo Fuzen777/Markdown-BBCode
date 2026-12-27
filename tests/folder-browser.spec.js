@@ -1294,3 +1294,80 @@ test('Preview Tabs setting Off restores replace-in-place single-click behavior',
   await expect(page.locator('#tabs [role="tab"]')).toHaveCount(1);
   await expect(page.locator('#tabs .tab-title').first()).toHaveText('b.md');
 });
+
+test('local Markdown and wiki links show unified hover excerpt cards across Visual and Hybrid, support #heading excerpts, Escape close, and Settings Off', async ({ page }) => {
+  const root = 'C:\\LinkPreview';
+  await installFilesystemBridge(page, {
+    dirs: [root, `${root}\\docs`],
+    files: {
+      [`${root}\\main.md`]: [
+        '# Home',
+        '',
+        'See [Install](docs/install.md#load-order), [[Install]], and [Web](https://example.com).',
+      ].join('\n'),
+      [`${root}\\docs\\install.md`]: [
+        '---',
+        'author: Test',
+        '---',
+        '',
+        '# Install Guide',
+        '',
+        'Welcome intro paragraph for the mod installation.',
+        '',
+        '## Load Order',
+        '',
+        'Place after lighting mods for best compatibility.',
+      ].join('\n'),
+    },
+  });
+  await page.evaluate(r => { window.fsMock.pendingPaths.push(`${r}\\main.md`); window.fsMock.emit('open-files'); }, root);
+  await page.locator('.tiptap').waitFor({ state: 'visible' });
+
+  // Visual: local @ Markdown link with #heading anchor expands excerpt from under that heading after 250ms.
+  await page.locator('.tiptap a', { hasText: 'Install' }).hover();
+  const popover = page.locator('.link-popover');
+  await expect(popover).toBeVisible();
+  const excerpt = popover.locator('.link-popover-excerpt');
+  await expect(excerpt).toBeVisible({ timeout: 2000 });
+  await expect(excerpt.locator('.link-popover-excerpt-title')).toHaveText('Install Guide');
+  await expect(excerpt.locator('.link-popover-excerpt-section')).toHaveText('#Load Order');
+  await expect(excerpt.locator('.link-popover-excerpt-body')).toContainText('Place after lighting mods');
+
+  // Moving pointer onto the excerpt card keeps it open; Escape closes immediately.
+  await excerpt.hover();
+  await page.waitForTimeout(260);
+  await expect(popover).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(popover).toBeHidden();
+
+  // Visual: [[Wiki]] link shows top-of-file excerpt (YAML stripped).
+  await page.locator('.tiptap span.wiki-link[data-wiki-target="Install"]').hover();
+  await expect(excerpt).toBeVisible({ timeout: 2000 });
+  await expect(excerpt.locator('.link-popover-excerpt-body')).toContainText('Welcome intro paragraph');
+  await expect(excerpt.locator('.link-popover-excerpt-body')).not.toContainText('author:');
+  await page.keyboard.press('Escape');
+
+  // External links show action bar only (no excerpt card).
+  await page.locator('.tiptap a', { hasText: 'Web' }).hover();
+  await expect(popover).toBeVisible();
+  await page.waitForTimeout(350);
+  await expect(excerpt).toBeHidden();
+
+  // Hybrid inactive preview parity.
+  await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  await page.locator('.hybrid-preview a', { hasText: 'Install' }).hover();
+  const hybridPopover = page.locator('.hybrid-link-popover');
+  await expect(hybridPopover.locator('.link-popover-excerpt')).toBeVisible({ timeout: 2000 });
+  await expect(hybridPopover.locator('.link-popover-excerpt-body')).toContainText('Place after lighting mods');
+
+  // Settings > General > Link Hover Previews = Off suppresses excerpt while keeping action bar.
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const dialog = page.locator('#settings-dialog');
+  await dialog.getByRole('group', { name: 'Link Hover Previews' }).getByRole('button', { name: 'Off' }).click();
+  await expect.poll(() => page.evaluate(() => window.fsMock.session?.preferences?.linkHoverPreviews)).toBe(false);
+  await page.keyboard.press('Escape');
+  await page.locator('.hybrid-preview a', { hasText: 'Install' }).hover();
+  await expect(hybridPopover).toBeVisible();
+  await page.waitForTimeout(350);
+  await expect(hybridPopover.locator('.link-popover-excerpt')).toBeHidden();
+});
