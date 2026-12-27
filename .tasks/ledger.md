@@ -32,6 +32,7 @@
 
 ### Improved
 
+- **MDBB-061** - **Faster Large Documents** - Very long documents open and save much faster.
 - **MDBB-060** - **Documents Stay In Visual** - Reference links open in Visual, and a block it can't show stays as editable source instead of sending the whole file to Source
 - **MDBB-062** - **Tall and Wide Tables** - Table headers stay in view while you scroll, and tables with many columns use the empty page margins before scrolling sideways
 - **MDBB-059** - **Same Place In Every Mode** - Switching between Visual, Hybrid and Source keeps the caret on the same word, and View In Source opens the selected passage in Source.
