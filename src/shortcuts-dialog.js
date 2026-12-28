@@ -72,6 +72,8 @@ export const SHORTCUT_SECTIONS = [
       { label: 'Add YAML Property (Visual & Hybrid)', keys: ['Ctrl', ';'] },
       { label: 'Copy BBCode', keys: ['Ctrl', 'Shift', 'C'] },
       { label: 'Toggle BBCode Preview Pane', keys: ['Ctrl', 'Shift', 'P'] },
+      { label: 'Toggle Split Editor', keys: ['Ctrl', '\\'] },
+      { label: 'Focus Other Split Pane', keys: ['Ctrl', 'Shift', '\\'] },
       { label: 'Toggle Folder Browser', keys: ['Ctrl', 'Shift', 'E'] },
       { label: 'Rename Hovered or Selected Item in Folder Browser', keys: ['F2'] },
       { label: 'Open Settings', keys: ['Ctrl', ','] },

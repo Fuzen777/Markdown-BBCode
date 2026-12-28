@@ -1443,6 +1443,13 @@ export class FolderBrowser {
         entry.kind === 'bbcode' ? 'Import BBCode' : 'Open',
         () => this.callbacks.onOpenFile?.(entry.path, { forceImport: entry.kind === 'bbcode', knownKind: entry.kind, preview: false, promote: true }),
       );
+      if (this.callbacks.onOpenInOtherPane) {
+        addOption(
+          'split_right',
+          this.callbacks.isSplitOpen?.() ? 'Open In Other Pane' : 'Open In Right Pane',
+          () => this.callbacks.onOpenInOtherPane?.(entry.path, { forceImport: entry.kind === 'bbcode', knownKind: entry.kind }),
+        );
+      }
       if (entry.kind === 'txt') {
         addOption('file_open', 'Import As BBCode', () => this.callbacks.onOpenFile?.(entry.path, { forceImport: true, knownKind: entry.kind, explicitReimport: true }));
       }

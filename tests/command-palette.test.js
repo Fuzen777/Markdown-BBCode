@@ -63,10 +63,17 @@ test('filterPaletteItems supports # heading scope, > command scope, ranking and 
   assert.deepEqual(headingMatch.map(item => item.label), ['Installation Steps']);
 
   const onlyCommands = filterPaletteItems(items, '>');
-  assert.equal(onlyCommands.length, 10);
+  assert.equal(onlyCommands.length, 11);
   assert.ok(onlyCommands.every(item => item.group === 'Commands'));
   assert.ok(onlyCommands.some(item => item.id === 'command:shortcuts'));
   assert.ok(onlyCommands.some(item => item.id === 'command:toggle-line-numbers'));
+  assert.ok(onlyCommands.some(item => item.id === 'command:toggle-split' && item.label === 'Split Editor Right'));
+
+  const splitCommands = filterPaletteItems(buildPaletteItems({ ...sampleState, splitOpen: true, sameFileSplit: true, syncScroll: false }), '>');
+  assert.ok(splitCommands.some(item => item.id === 'command:toggle-split' && item.label === 'Close Split Editor'));
+  assert.ok(splitCommands.some(item => item.id === 'command:swap-panes'));
+  assert.ok(splitCommands.some(item => item.id === 'command:focus-other-pane'));
+  assert.ok(splitCommands.some(item => item.id === 'command:toggle-sync-scroll' && item.detail === 'Off'));
 
   const copyMatches = filterPaletteItems(items, 'Copy BBCode');
   assert.equal(copyMatches[0].id, 'command:copy-bbcode');

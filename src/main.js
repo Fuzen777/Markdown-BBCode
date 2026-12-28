@@ -6,6 +6,7 @@ import { open, save } from '@tauri-apps/plugin-dialog';
 import { DocumentStore, documentName, pathKey, outputPath, normalizeViewportWidth, normalizeBBCodeTarget, normalizeOutlineMode, normalizeLineNumbers, normalizeAutoSyncMdbbcodeTxt, normalizePropertiesPanel, normalizeTabCloseButton, normalizePreviewTabs, normalizeFileAssociations, normalizeLinkHoverPreviews, normalizeCodeBlockWrap, normalizeCodeBlockMaxLines, normalizeLigaturesMode, normalizeWhatsNewPreferences, normalizeUpdateMode, propertiesPanelCollapsed } from './documents.js';
 import { isMarkdownPreviewTarget, extractDocExcerpt } from './doc-excerpt.js';
 import { computeTabFolderHints, resolvePreviewOpenPlan, wheelScrollDelta } from './tab-strip-model.js';
+import { clampSplitRatio, otherPaneSide, complementarySplitMode, normalizeSplitState, paneMode, setPaneMode, isSameDocumentInBothPanes, paneForDocument, addDocToPane, splitPaneWithDoc, moveTabBetweenPanes, reorderTabInPane, closeTabInPane, swapSplitPanes, closeSplit } from './split-panes-model.js';
 import { createWhatsNewController } from './whats-new.js';
 import { createUpdaterController } from '@fuzen/ui/tauri/vanilla';
 // Settings dialog, rule browser and project config discovery are dynamically imported on demand.
@@ -30,7 +31,7 @@ import { DISMISSABLE_PROMPTS, normalizeDismissedPrompts } from './prompts.js';
 import { FolderBrowser } from './folder-browser.js';
 import { DiffDialog } from './diff-dialog.js';
 import { detectTextFormat, normalizeFolderPath, parentDirectory, folderLabel, isPathInsideRoot, addRecentFolder, relocatedPath } from './folder-browser-model.js';
-import { shortcutKey, isTurnIntoShortcut, isSettingsShortcut, isAddPropertyShortcut, isPlainPasteShortcut } from './shortcuts.js';
+import { shortcutKey, isTurnIntoShortcut, isSettingsShortcut, isAddPropertyShortcut, isPlainPasteShortcut, isSplitEditorShortcut, isFocusOtherPaneShortcut } from './shortcuts.js';
 import { installContextMenuGuard } from './context-menu.js';
 import { openPopupMenu } from './popup-menu.js';
 import { NEXUS_FONTS } from './fonts.js';
@@ -78,6 +79,19 @@ const backend = {
 };
 const store = new DocumentStore(backend, render, handleExternalSync);
 let editor;
+let ensurePaneEditor = null;
+const panes = {
+  left: { side: 'left', editor: null, baselineValue: '', loadedDocId: null, loadedMode: null, lastTabsSignature: '', pendingTabRender: false, deferredCaptureTimer: null },
+  right: { side: 'right', editor: null, baselineValue: '', loadedDocId: null, loadedMode: null, lastTabsSignature: '', pendingTabRender: false, deferredCaptureTimer: null },
+};
+let syncingSibling = false;
+let siblingSyncTimer = null;
+let pendingSiblingSync = null;
+let splitScrollSyncFrom = null;
+let splitScrollSyncTimer = null;
+let titleAlignObserver = null;
+let pendingTitleAlignRaf = false;
+let activeViewMenuWrap = null;
 let fileLinkIndex = null;
 let colorPicker;
 let findReplace;
@@ -128,7 +142,6 @@ let drainingPendingPaths = false;
 let drainPendingPathsAgain = false;
 let deferredCaptureTimer = null;
 let lastEditTimestamp = 0;
-let lastTabsSignature = '';
 let cachedWordSource = null;
 let cachedWordCount = 0;
 let statsUpdateQueued = false;
@@ -202,8 +215,103 @@ function anyDialogOpen() {
   );
 }
 
+function activePaneSide() {
+  return store.splitPanes?.enabled && store.splitPanes.activePane === 'right' ? 'right' : 'left';
+}
+
+function paneElements(side) {
+  if (side === 'right') {
+    return {
+      surface: elements['editor-secondary'],
+      tabs: elements['tabs-right'],
+      tabsWrap: elements['title-tabs-right'],
+      newBtn: elements['new-right'],
+      path: elements['document-path-right'],
+      modeVisual: elements['visual-right'],
+      modeHybrid: elements['hybrid-right'],
+      modeSource: elements['source-right'],
+      syncScrollBtn: elements['split-sync-scroll-right'],
+      viewWrap: elements['view-menu-wrap-right'],
+      viewToggle: elements['view-menu-toggle-right'],
+      visual: elements['visual-editor-right'],
+      hybrid: elements['hybrid-editor-right'],
+      hybridBlocks: elements['hybrid-blocks-right'],
+      sourceWrap: elements['source-editor-wrap-right'],
+    };
+  }
+  return {
+    surface: elements['editor-primary'],
+    tabs: elements.tabs,
+    tabsWrap: elements['title-tabs-left'],
+    newBtn: elements.new,
+    path: elements['document-path'],
+    modeVisual: elements.visual,
+    modeHybrid: elements.hybrid,
+    modeSource: elements.source,
+    syncScrollBtn: elements['split-sync-scroll-left'],
+    viewWrap: elements['view-menu-wrap'],
+    viewToggle: elements['view-menu-toggle'],
+    visual: elements['visual-editor'],
+    hybrid: elements['hybrid-editor'],
+    hybridBlocks: elements['hybrid-blocks'],
+    sourceWrap: elements['source-editor-wrap'],
+  };
+}
+
+function docById(id) {
+  return id ? (store.documents.find(documentRecord => documentRecord.id === id) || null) : null;
+}
+
+function paneActiveDoc(side = activePaneSide()) {
+  const id = store.splitPanes?.panes?.[side]?.activeId;
+  return docById(id) || (side === activePaneSide() ? store.active : null);
+}
+
+function editorScrollerFor(targetEditor, side = activePaneSide()) {
+  if (!targetEditor) return null;
+  const dom = paneElements(side);
+  if (targetEditor.mode === 'visual') return dom.visual;
+  if (targetEditor.mode === 'hybrid') return dom.hybrid;
+  return targetEditor.sourceElement.scroller;
+}
+
+function flushSiblingSync() {
+  if (!pendingSiblingSync) return;
+  const { sourceSide, docId } = pendingSiblingSync;
+  clearTimeout(siblingSyncTimer);
+  siblingSyncTimer = null;
+  pendingSiblingSync = null;
+  if (!store.splitPanes?.enabled) return;
+  const siblingSide = otherPaneSide(sourceSide);
+  const siblingPane = panes[siblingSide];
+  if (!siblingPane?.editor || store.splitPanes.panes[siblingSide].activeId !== docId) return;
+  const doc = docById(docId);
+  if (!doc) return;
+  syncingSibling = true;
+  try {
+    siblingPane.editor.syncMirrorContent(doc.content);
+    siblingPane.baselineValue = siblingPane.editor.val();
+  } finally {
+    syncingSibling = false;
+  }
+}
+
+function scheduleSiblingSync(sourceSide, docId, delay = 150) {
+  if (!store.splitPanes?.enabled) return;
+  const siblingSide = otherPaneSide(sourceSide);
+  if (store.splitPanes.panes[siblingSide].activeId !== docId) return;
+  pendingSiblingSync = { sourceSide, docId };
+  clearTimeout(siblingSyncTimer);
+  if (delay <= 0) {
+    flushSiblingSync();
+    return;
+  }
+  siblingSyncTimer = setTimeout(() => flushSiblingSync(), delay);
+}
+
 function handleExternalSync(documentRecord, info) {
   if (!documentRecord) return;
+  const activeSide = activePaneSide();
   if (documentRecord.id === store.activeId && info.changedLocal) {
     const historyEntry = tabHistoryStore.get(documentRecord.id);
     if (historyEntry && baselineValue && baselineValue !== documentRecord.content) {
@@ -222,6 +330,19 @@ function handleExternalSync(documentRecord, info) {
     if (wasFocused && editor.sourceMode()) {
       editor.sourceElement.focus();
       editor.sourceElement.setSelectionRange(selectionStart, selectionEnd);
+    }
+  }
+  if (store.splitPanes?.enabled && info.changedLocal) {
+    const siblingSide = otherPaneSide(activeSide);
+    const siblingPane = panes[siblingSide];
+    if (siblingPane?.editor && store.splitPanes.panes[siblingSide].activeId === documentRecord.id) {
+      syncingSibling = true;
+      try {
+        siblingPane.editor.syncMirrorContent(documentRecord.content);
+        siblingPane.baselineValue = siblingPane.editor.val();
+      } finally {
+        syncingSibling = false;
+      }
     }
   }
   if (info.needsWrite) {
@@ -299,9 +420,12 @@ function queueDocumentStats() {
   });
 }
 
-function renderDocumentPath() {
-  const host = elements['document-path'];
-  const path = store.active?.path?.replace(/^\\\\\?\\/, '');
+function renderPaneDocumentPath(side) {
+  const dom = paneElements(side);
+  const host = dom.path;
+  if (!host) return;
+  const record = paneActiveDoc(side);
+  const path = record?.path?.replace(/^\\\\\?\\/, '');
   const crumbs = path ? documentCrumbs(path, store.folderBrowser.rootPath) : null;
   const signature = JSON.stringify(crumbs);
   if (host.dataset.crumbs === signature) return;
@@ -342,6 +466,11 @@ function renderDocumentPath() {
     separator.textContent = '›';
     return [separator, part];
   }));
+}
+
+function renderDocumentPath() {
+  renderPaneDocumentPath('left');
+  if (store.splitPanes?.enabled) renderPaneDocumentPath('right');
 }
 
 function updateBBCodePreview() {
@@ -415,15 +544,36 @@ function toggleBBCodePreview(forceOpen) {
 }
 
 function activeEditorScroller() {
-  if (editor.mode === 'visual') return elements['visual-editor'];
-  if (editor.mode === 'hybrid') return elements['hybrid-editor'];
-  return editor.sourceElement.scroller;
+  return editorScrollerFor(editor, activePaneSide());
 }
 
 function activeEditorBlockElements() {
-  if (editor.mode === 'visual') return [...elements['visual-editor'].querySelectorAll('.tiptap > *')];
-  if (editor.mode === 'hybrid') return [...elements['hybrid-editor'].querySelectorAll('.hybrid-block:not(.blank-block)')];
+  const dom = paneElements(activePaneSide());
+  if (editor.mode === 'visual') return [...dom.visual.querySelectorAll('.tiptap > *')];
+  if (editor.mode === 'hybrid') return [...dom.hybrid.querySelectorAll('.hybrid-block:not(.blank-block)')];
   return [];
+}
+
+function lockSplitScrollSync(side) {
+  splitScrollSyncFrom = side;
+  clearTimeout(splitScrollSyncTimer);
+  splitScrollSyncTimer = setTimeout(() => { splitScrollSyncFrom = null; }, 60);
+}
+
+function syncScrollBetweenPanes(fromSide) {
+  if (!isSameDocumentInBothPanes(store.splitPanes) || !store.splitPanes.syncScroll) return;
+  const toSide = otherPaneSide(fromSide);
+  if (splitScrollSyncFrom === toSide) return;
+  const fromScroller = editorScrollerFor(panes[fromSide].editor, fromSide);
+  const toScroller = editorScrollerFor(panes[toSide].editor, toSide);
+  if (!fromScroller || !toScroller) return;
+  const fromMax = Math.max(0, fromScroller.scrollHeight - fromScroller.clientHeight);
+  const toMax = Math.max(0, toScroller.scrollHeight - toScroller.clientHeight);
+  if (fromMax === 0 || toMax === 0) return;
+  lockSplitScrollSync(fromSide);
+  if (fromScroller.scrollTop <= 1) { toScroller.scrollTop = 0; return; }
+  if (fromScroller.scrollTop >= fromMax - 1) { toScroller.scrollTop = toMax; return; }
+  toScroller.scrollTop = (fromScroller.scrollTop / fromMax) * toMax;
 }
 
 function lockScrollSync(source) {
@@ -664,6 +814,7 @@ function renderBBCodeTarget() {
 function renderViewportWidth() {
   const mode = normalizeViewportWidth(store.viewportWidth);
   if (elements['editor-primary']) elements['editor-primary'].dataset.viewport = mode;
+  if (elements['editor-secondary']) elements['editor-secondary'].dataset.viewport = mode;
   elements['viewport-page']?.setAttribute('aria-pressed', String(mode === 'page'));
   elements['viewport-full']?.setAttribute('aria-pressed', String(mode === 'full'));
 }
@@ -671,6 +822,7 @@ function renderViewportWidth() {
 function renderLineNumbers() {
   const enabled = normalizeLineNumbers(store.lineNumbers);
   if (elements['editor-primary']) elements['editor-primary'].dataset.lineNumbers = enabled ? 'on' : 'off';
+  if (elements['editor-secondary']) elements['editor-secondary'].dataset.lineNumbers = enabled ? 'on' : 'off';
   const toggle = elements['line-numbers-toggle'];
   if (toggle) {
     toggle.setAttribute('aria-pressed', String(enabled));
@@ -681,16 +833,35 @@ function renderLineNumbers() {
 function renderCodeBlockPrefs() {
   const wrap = normalizeCodeBlockWrap(store.preferences.codeBlockWrap);
   if (elements['editor-primary']) elements['editor-primary'].dataset.codeWrap = wrap ? 'on' : 'off';
-  editor?.setCodeBlockPrefs?.();
+  if (elements['editor-secondary']) elements['editor-secondary'].dataset.codeWrap = wrap ? 'on' : 'off';
+  panes.left.editor?.setCodeBlockPrefs?.();
+  panes.right.editor?.setCodeBlockPrefs?.();
 }
 
-function visibleTabs() {
-  return store.documents.filter(record => record.open).sort((left, right) => Number(Boolean(right.pinned)) - Number(Boolean(left.pinned)));
+function visibleTabs(side = activePaneSide()) {
+  const targetSide = side === 'right' && store.splitPanes?.enabled ? 'right' : 'left';
+  const ids = store.splitPanes?.panes?.[targetSide]?.tabIds || [];
+  const records = ids.map(id => docById(id)).filter(record => record?.open);
+  const present = new Set(records.map(record => record.id));
+  if (!store.splitPanes?.enabled) {
+    for (const record of store.documents) {
+      if (record.open && !present.has(record.id)) records.push(record);
+    }
+  }
+  return records.sort((left, right) => Number(Boolean(right.pinned)) - Number(Boolean(left.pinned)));
 }
 
-async function reorderTab(source, target, after, { promote = true } = {}) {
+async function reorderTab(source, target, after, { promote = true, pane = activePaneSide() } = {}) {
   if (!source?.open || !target?.open || source === target || Boolean(source.pinned) !== Boolean(target.pinned)) return;
   if (promote && source.preview) source.preview = false;
+  store.splitPanes = reorderTabInPane(
+    store.splitPanes,
+    pane,
+    source.id,
+    target.id,
+    after,
+    id => Boolean(docById(id)?.pinned),
+  );
   store.documents.splice(store.documents.indexOf(source), 1);
   store.documents.splice(store.documents.indexOf(target) + Number(after), 0, source);
   render();
@@ -700,9 +871,190 @@ async function reorderTab(source, target, after, { promote = true } = {}) {
 async function promotePreviewTab(documentRecord) {
   if (!documentRecord?.preview) return;
   documentRecord.preview = false;
-  lastTabsSignature = '';
+  panes.left.lastTabsSignature = '';
+  panes.right.lastTabsSignature = '';
   render();
   await persist();
+}
+
+function queueTitleTabAlignment() {
+  if (pendingTitleAlignRaf) return;
+  pendingTitleAlignRaf = true;
+  requestAnimationFrame(() => {
+    pendingTitleAlignRaf = false;
+    syncTitleTabAlignment();
+  });
+}
+
+function syncTitleTabAlignment() {
+  const tabsArea = elements['title-tabs-area'];
+  const leftWrap = elements['title-tabs-left'];
+  const resizer = elements['split-resizer'];
+  if (!tabsArea || !leftWrap) return;
+  if (!store.splitPanes?.enabled || !resizer || resizer.hidden) {
+    leftWrap.style.flexBasis = '';
+    leftWrap.style.flexGrow = '';
+    leftWrap.style.flexShrink = '';
+    return;
+  }
+  const areaRect = tabsArea.getBoundingClientRect();
+  const resizerRect = resizer.getBoundingClientRect();
+  if (areaRect.width < 240 || resizerRect.width <= 0) {
+    leftWrap.style.flexBasis = '';
+    leftWrap.style.flexGrow = '';
+    leftWrap.style.flexShrink = '';
+    return;
+  }
+  const dividerCenter = resizerRect.left + resizerRect.width / 2;
+  const desiredLeft = Math.round(dividerCenter - areaRect.left - 4);
+  const minStrip = 110;
+  const clampedLeft = Math.max(minStrip, Math.min(areaRect.width - minStrip - 9, desiredLeft));
+  leftWrap.style.flex = `0 0 ${clampedLeft}px`;
+}
+
+function syncSplitChrome() {
+  const splitEnabled = Boolean(store.splitPanes?.enabled);
+  const activeSide = activePaneSide();
+  const ratioPct = `${(clampSplitRatio(store.splitPanes?.ratio) * 100).toFixed(2)}%`;
+  const splitArea = elements['editor-split-area'];
+  if (splitArea) {
+    splitArea.dataset.split = String(splitEnabled);
+    splitArea.style.setProperty('--split-ratio', ratioPct);
+  }
+  const headerContent = elements['title-bar']?.querySelector('.header-content');
+  headerContent?.classList.toggle('is-split', splitEnabled);
+  if (elements['editor-secondary']) elements['editor-secondary'].hidden = !splitEnabled;
+  if (elements['split-resizer']) elements['split-resizer'].hidden = !splitEnabled;
+  if (elements['title-tabs-divider']) elements['title-tabs-divider'].hidden = !splitEnabled;
+  if (elements['title-tabs-right']) elements['title-tabs-right'].hidden = !splitEnabled;
+  if (elements['split-title-actions']) elements['split-title-actions'].hidden = !splitEnabled;
+  if (elements['split-right-btn']) elements['split-right-btn'].hidden = splitEnabled;
+  for (const side of ['left', 'right']) {
+    const dom = paneElements(side);
+    const isFocused = !splitEnabled || activeSide === side;
+    if (dom.surface) dom.surface.dataset.focused = String(isFocused);
+    if (dom.tabsWrap) dom.tabsWrap.dataset.paneFocused = String(isFocused);
+  }
+  const sameFile = isSameDocumentInBothPanes(store.splitPanes);
+  const syncOn = store.splitPanes?.syncScroll !== false;
+  for (const side of ['left', 'right']) {
+    const btn = paneElements(side).syncScrollBtn;
+    if (!btn) continue;
+    btn.hidden = !sameFile;
+    btn.setAttribute('aria-pressed', String(syncOn));
+    setButtonIcon(btn, syncOn ? 'link' : 'link_off', syncOn ? 'Disable Sync Scroll' : 'Enable Sync Scroll', syncOn ? 'Scroll Sync On — Click To Unlink' : 'Scroll Sync Off — Click To Link');
+  }
+  const badge = elements['format-pane-badge'];
+  if (badge) {
+    badge.hidden = !splitEnabled;
+    if (splitEnabled) {
+      const sideLabel = activeSide === 'right' ? 'Right' : 'Left';
+      const activeMode = panes[activeSide].editor?.mode || 'visual';
+      const modeLabel = activeMode[0].toUpperCase() + activeMode.slice(1);
+      badge.textContent = `${sideLabel} · ${modeLabel}`;
+    }
+  }
+  queueTitleTabAlignment();
+}
+
+function renderPaneTabs(side) {
+  const dom = paneElements(side);
+  const paneState = panes[side];
+  if (!dom.tabs) return;
+  const tabCloseMode = normalizeTabCloseButton(store.preferences.tabCloseButton);
+  dom.tabs.dataset.tabClose = tabCloseMode;
+  if (elements['title-tabs-area']?.classList.contains('reorder-dragging') || dom.tabs.classList.contains('reorder-dragging')) {
+    paneState.pendingTabRender = true;
+    return;
+  }
+  paneState.pendingTabRender = false;
+  const tabs = visibleTabs(side);
+  const activeTabId = store.splitPanes?.panes?.[side]?.activeId || (side === 'left' ? store.activeId : null);
+  const allOpenTabs = store.documents.filter(record => record.open);
+  const folderHints = computeTabFolderHints(allOpenTabs);
+  const nextSignature = `${side}|${tabCloseMode}|${activeTabId}|${Boolean(store.splitPanes?.enabled)}|${activePaneSide()}|` + tabs.map(documentRecord => {
+    const changed = documentRecord.content !== documentRecord.savedContent;
+    const hint = folderHints.get(documentRecord.id) || '';
+    return `${documentRecord.id}:${documentName(documentRecord)}:${documentRecord.path || ''}:${Boolean(documentRecord.pinned)}:${Boolean(documentRecord.preview)}:${hint}:${Boolean(changed)}:${documentRecord.error ? '!' : ''}`;
+  }).join('|');
+  if (nextSignature === paneState.lastTabsSignature) return;
+  paneState.lastTabsSignature = nextSignature;
+  dom.tabs.replaceChildren();
+  for (const documentRecord of tabs) {
+    const hint = folderHints.get(documentRecord.id) || '';
+    const isPaneActive = documentRecord.id === activeTabId;
+    const tabGroup = document.createElement('div');
+    tabGroup.className = 'tab-group';
+    tabGroup.dataset.tabId = documentRecord.id;
+    tabGroup.dataset.pane = side;
+    tabGroup.dataset.pinned = String(Boolean(documentRecord.pinned));
+    tabGroup.dataset.preview = String(Boolean(documentRecord.preview));
+    tabGroup.classList.toggle('active', isPaneActive);
+    tabGroup.classList.toggle('preview-tab', Boolean(documentRecord.preview));
+    tabGroup.classList.toggle('has-folder-hint', Boolean(hint));
+    tabGroup.onmousedown = event => { if (event.button === 1) event.preventDefault(); };
+    tabGroup.onauxclick = event => {
+      if (event.button !== 1) return;
+      event.preventDefault();
+      if (!documentRecord.pinned) void runAction(() => closeTab(documentRecord, { pane: side }));
+    };
+    tabGroup.oncontextmenu = event => {
+      event.preventDefault();
+      openPopupMenu(event.clientX, event.clientY, tabMenuItems(documentRecord, side), { className: 'tab-context-menu' });
+    };
+    const tab = document.createElement('button');
+    tab.className = 'tab';
+    tab.role = 'tab';
+    tab.setAttribute('aria-selected', String(isPaneActive));
+    const changed = documentRecord.content !== documentRecord.savedContent;
+    const baseName = documentName(documentRecord);
+    const titleText = `${baseName}${documentRecord.error ? ' !' : changed ? ' •' : ''}`;
+    const label = document.createElement('span');
+    label.className = 'tab-label';
+    const titleSpan = document.createElement('span');
+    titleSpan.className = 'tab-title';
+    titleSpan.textContent = titleText;
+    label.append(titleSpan);
+    if (hint) {
+      const hintSpan = document.createElement('span');
+      hintSpan.className = 'tab-folder-hint';
+      hintSpan.textContent = hint;
+      label.append(hintSpan);
+    }
+    if (documentRecord.pinned) {
+      tab.append(createIcon('push_pin'), label);
+      tab.setAttribute('aria-label', `Pinned: ${titleText}${hint ? ` (${hint})` : ''}`);
+    } else if (documentRecord.preview) {
+      const eye = createIcon('visibility');
+      eye.classList.add('tab-preview-icon');
+      tab.append(eye, label);
+      tab.setAttribute('aria-label', `Preview: ${titleText}${hint ? ` (${hint})` : ''}`);
+    } else {
+      tab.append(label);
+    }
+    const locationLabel = documentRecord.path || 'Recoverable Draft';
+    if (documentRecord.preview) {
+      tab.dataset.tooltip = `${locationLabel}\nPreview Tab — edit or double-click to keep open`;
+      tab.removeAttribute('title');
+    } else {
+      tab.title = locationLabel;
+      delete tab.dataset.tooltip;
+    }
+    tab.onclick = () => runAction(() => activate(documentRecord.id, { pane: side }));
+    tab.ondblclick = () => {
+      if (documentRecord.preview) void runAction(() => promotePreviewTab(documentRecord));
+    };
+    tabGroup.append(tab);
+    if (!documentRecord.pinned && tabCloseMode !== 'off') {
+      const closeButton = document.createElement('button');
+      closeButton.className = 'close-tab';
+      setButtonIcon(closeButton, 'close', `Close ${baseName}`);
+      closeButton.setAttribute('aria-label', `Close ${baseName}`);
+      closeButton.onclick = () => runAction(() => closeTab(documentRecord, { pane: side }));
+      tabGroup.append(closeButton);
+    }
+    dom.tabs.append(tabGroup);
+  }
 }
 
 let pendingTabRender = false;
@@ -720,98 +1072,16 @@ function setRailBadgeButton(button, icon, label, count) {
 
 function render() {
   if (!editor) return;
-  const activeDocument = store.active;
-  const tabCloseMode = normalizeTabCloseButton(store.preferences.tabCloseButton);
-  elements.tabs.dataset.tabClose = tabCloseMode;
-  if (elements.tabs.classList.contains('reorder-dragging')) {
-    pendingTabRender = true;
-  } else {
-    pendingTabRender = false;
-    const tabs = visibleTabs();
-    const folderHints = computeTabFolderHints(tabs);
-    const nextSignature = `${tabCloseMode}|${store.activeId}|` + tabs.map(documentRecord => {
-      const changed = documentRecord.content !== documentRecord.savedContent;
-      const hint = folderHints.get(documentRecord.id) || '';
-      return `${documentRecord.id}:${documentName(documentRecord)}:${documentRecord.path || ''}:${Boolean(documentRecord.pinned)}:${Boolean(documentRecord.preview)}:${hint}:${Boolean(changed)}:${documentRecord.error ? '!' : ''}`;
-    }).join('|');
-    if (nextSignature !== lastTabsSignature) {
-      lastTabsSignature = nextSignature;
-      elements.tabs.replaceChildren();
-      for (const documentRecord of tabs) {
-        const hint = folderHints.get(documentRecord.id) || '';
-        const tabGroup = document.createElement('div');
-        tabGroup.className = 'tab-group';
-        tabGroup.dataset.tabId = documentRecord.id;
-        tabGroup.dataset.pinned = String(Boolean(documentRecord.pinned));
-        tabGroup.dataset.preview = String(Boolean(documentRecord.preview));
-        tabGroup.classList.toggle('active', documentRecord.id === store.activeId);
-        tabGroup.classList.toggle('preview-tab', Boolean(documentRecord.preview));
-        tabGroup.classList.toggle('has-folder-hint', Boolean(hint));
-        tabGroup.onmousedown = event => { if (event.button === 1) event.preventDefault(); };
-        tabGroup.onauxclick = event => {
-          if (event.button !== 1) return;
-          event.preventDefault();
-          if (!documentRecord.pinned) void runAction(() => closeTab(documentRecord));
-        };
-        tabGroup.oncontextmenu = event => {
-          event.preventDefault();
-          openPopupMenu(event.clientX, event.clientY, tabMenuItems(documentRecord), { className: 'tab-context-menu' });
-        };
-        const tab = document.createElement('button');
-        tab.className = 'tab';
-        tab.role = 'tab';
-        tab.setAttribute('aria-selected', String(documentRecord.id === store.activeId));
-        const changed = documentRecord.content !== documentRecord.savedContent;
-        const baseName = documentName(documentRecord);
-        const titleText = `${baseName}${documentRecord.error ? ' !' : changed ? ' •' : ''}`;
-        const label = document.createElement('span');
-        label.className = 'tab-label';
-        const titleSpan = document.createElement('span');
-        titleSpan.className = 'tab-title';
-        titleSpan.textContent = titleText;
-        label.append(titleSpan);
-        if (hint) {
-          const hintSpan = document.createElement('span');
-          hintSpan.className = 'tab-folder-hint';
-          hintSpan.textContent = hint;
-          label.append(hintSpan);
-        }
-        if (documentRecord.pinned) {
-          tab.append(createIcon('push_pin'), label);
-          tab.setAttribute('aria-label', `Pinned: ${titleText}${hint ? ` (${hint})` : ''}`);
-        } else if (documentRecord.preview) {
-          const eye = createIcon('visibility');
-          eye.classList.add('tab-preview-icon');
-          tab.append(eye, label);
-          tab.setAttribute('aria-label', `Preview: ${titleText}${hint ? ` (${hint})` : ''}`);
-        } else {
-          tab.append(label);
-        }
-        const locationLabel = documentRecord.path || 'Recoverable Draft';
-        if (documentRecord.preview) {
-          tab.dataset.tooltip = `${locationLabel}\nPreview Tab — edit or double-click to keep open`;
-          tab.removeAttribute('title');
-        } else {
-          tab.title = locationLabel;
-          delete tab.dataset.tooltip;
-        }
-        tab.onclick = () => runAction(() => activate(documentRecord.id));
-        tab.ondblclick = () => {
-          if (documentRecord.preview) void runAction(() => promotePreviewTab(documentRecord));
-        };
-        tabGroup.append(tab);
-        if (!documentRecord.pinned && tabCloseMode !== 'off') {
-          const closeButton = document.createElement('button');
-          closeButton.className = 'close-tab';
-          setButtonIcon(closeButton, 'close', `Close ${baseName}`);
-          closeButton.setAttribute('aria-label', `Close ${baseName}`);
-          closeButton.onclick = () => runAction(() => closeTab(documentRecord));
-          tabGroup.append(closeButton);
-        }
-        elements.tabs.append(tabGroup);
-      }
-    }
+  store.splitPanes = normalizeSplitState(store.splitPanes, store.documents);
+  const activeSide = activePaneSide();
+  if (store.splitPanes.enabled) {
+    const focusedId = store.splitPanes.panes[activeSide].activeId;
+    if (focusedId && store.activeId !== focusedId) store.activeId = focusedId;
   }
+  const activeDocument = store.active;
+  syncSplitChrome();
+  renderPaneTabs('left');
+  if (store.splitPanes.enabled) renderPaneTabs('right');
   const draftCount = hiddenDrafts(store.documents).length;
   elements.drafts.hidden = draftCount === 0;
   setRailBadgeButton(elements.drafts, 'inventory_2', `Drafts (${draftCount})`, draftCount);
@@ -821,10 +1091,15 @@ function render() {
   setRailBadgeButton(elements.recovered, 'history', `Recovered BBCode (${recoveredCount})`, recoveredCount);
   titleBar?.fit();
   renderDocumentPath();
-  const sourceMode = editor.sourceMode();
-  elements.visual.setAttribute('aria-pressed', String(editor.mode === 'visual'));
-  elements.hybrid.setAttribute('aria-pressed', String(editor.mode === 'hybrid'));
-  elements.source.setAttribute('aria-pressed', String(sourceMode));
+  for (const side of ['left', 'right']) {
+    if (side === 'right' && !store.splitPanes.enabled) continue;
+    const dom = paneElements(side);
+    const paneEditor = panes[side].editor || (side === activeSide ? editor : null);
+    if (!paneEditor) continue;
+    dom.modeVisual?.setAttribute('aria-pressed', String(paneEditor.mode === 'visual'));
+    dom.modeHybrid?.setAttribute('aria-pressed', String(paneEditor.mode === 'hybrid'));
+    dom.modeSource?.setAttribute('aria-pressed', String(paneEditor.sourceMode()));
+  }
   renderFormatting();
   const error = activeDocument?.error;
   const outputSyncErrors = !error && !globalError && !safetyNotice ? (activeDocument?.outputSync?.errors || []) : [];
@@ -888,62 +1163,77 @@ function render() {
   settingsDialog?.sync();
 }
 
-function markActiveTabDirty() {
-  const activeDocument = store.active;
+function markActiveTabDirty(side = activePaneSide()) {
+  const activeDocument = paneActiveDoc(side);
   if (!activeDocument) return;
   if (activeDocument.preview) {
     activeDocument.preview = false;
-    lastTabsSignature = '';
+    panes.left.lastTabsSignature = '';
+    panes.right.lastTabsSignature = '';
     render();
     void persist();
     return;
   }
-  const tabEl = elements.tabs.querySelector(`.tab-group[data-tab-id="${CSS.escape(activeDocument.id)}"] > .tab`);
-  if (tabEl && !activeDocument.error) {
-    const labelText = `${documentName(activeDocument)} •`;
-    const titleSpan = tabEl.querySelector('.tab-title');
-    if (titleSpan) {
-      if (titleSpan.textContent !== labelText) titleSpan.textContent = labelText;
-    } else if (tabEl.textContent !== labelText) {
-      tabEl.textContent = labelText;
+  for (const strip of [elements.tabs, elements['tabs-right']]) {
+    if (!strip) continue;
+    const tabEl = strip.querySelector(`.tab-group[data-tab-id="${CSS.escape(activeDocument.id)}"] > .tab`);
+    if (tabEl && !activeDocument.error) {
+      const labelText = `${documentName(activeDocument)} •`;
+      const titleSpan = tabEl.querySelector('.tab-title');
+      if (titleSpan) {
+        if (titleSpan.textContent !== labelText) titleSpan.textContent = labelText;
+      } else if (tabEl.textContent !== labelText) {
+        tabEl.textContent = labelText;
+      }
+      if (activeDocument.pinned) {
+        tabEl.setAttribute('aria-label', `Pinned: ${labelText}`);
+      }
     }
-    if (activeDocument.pinned) {
-      tabEl.setAttribute('aria-label', `Pinned: ${labelText}`);
-    }
-    lastTabsSignature = '';
   }
+  panes.left.lastTabsSignature = '';
+  panes.right.lastTabsSignature = '';
   if (!activeDocument.error && !globalError && activeDocument.path) {
     elements['save-status'].textContent = 'Saving…';
   }
 }
 
-function capture({ typing = false } = {}) {
-  if (loadingDocument || !store.active) return;
+function capturePane(side = activePaneSide(), { typing = false, siblingDebounce = false } = {}) {
+  if (loadingDocument || syncingSibling) return;
+  const paneState = panes[side];
+  const paneEditor = paneState?.editor;
+  const doc = paneActiveDoc(side);
+  if (!paneEditor || !doc) return;
   lastEditTimestamp = Date.now();
-  if (typing && editor.mode === 'visual' && editor.isLargeDocument()) {
-    markActiveTabDirty();
+  if (typing && paneEditor.mode === 'visual' && paneEditor.isLargeDocument()) {
+    markActiveTabDirty(side);
     scheduleSave();
-    clearTimeout(deferredCaptureTimer);
-    deferredCaptureTimer = setTimeout(() => {
-      deferredCaptureTimer = null;
-      capture({ typing: false });
+    clearTimeout(paneState.deferredCaptureTimer);
+    paneState.deferredCaptureTimer = setTimeout(() => {
+      paneState.deferredCaptureTimer = null;
+      capturePane(side, { typing: false });
     }, 220);
     return;
   }
-  if (deferredCaptureTimer) {
-    clearTimeout(deferredCaptureTimer);
-    deferredCaptureTimer = null;
+  if (paneState.deferredCaptureTimer) {
+    clearTimeout(paneState.deferredCaptureTimer);
+    paneState.deferredCaptureTimer = null;
   }
-  editor.flushPendingVisualWork?.();
-  const currentValue = editor.val();
-  if (currentValue === baselineValue) return;
-  store.active.content = editor.sourceMode() ? keepLineEndings(store.active.content, currentValue) : currentValue;
-  if (store.active.preview) store.active.preview = false;
-  baselineValue = currentValue;
+  paneEditor.flushPendingVisualWork?.();
+  const currentValue = paneEditor.val();
+  if (currentValue === paneState.baselineValue) return;
+  doc.content = paneEditor.sourceMode() ? keepLineEndings(doc.content, currentValue) : currentValue;
+  if (doc.preview) doc.preview = false;
+  paneState.baselineValue = currentValue;
+  if (side === activePaneSide()) baselineValue = currentValue;
   queueEditingBlockUpdate();
+  scheduleSiblingSync(side, doc.id, (typing || siblingDebounce) ? 150 : 0);
   render();
   findReplace?.syncOnEdit();
   scheduleSave();
+}
+
+function capture({ typing = false } = {}) {
+  capturePane(activePaneSide(), { typing });
 }
 
 function syncDocument(documentRecord) {
@@ -1010,22 +1300,69 @@ function scheduleSave() {
   }, 750);
 }
 
+function moveFindBarToPane(side) {
+  const findBar = elements['find-bar'];
+  const dom = paneElements(side);
+  if (!findBar || !dom.surface) return;
+  const docBar = dom.surface.querySelector(':scope > .document-bar');
+  if (docBar && findBar.previousElementSibling !== docBar) {
+    docBar.after(findBar);
+  }
+}
+
+function loadPane(side, { skipScrollRestore = false } = {}) {
+  const paneState = panes[side];
+  const paneEditor = ensurePaneEditor(side);
+  const doc = paneActiveDoc(side);
+  if (!paneEditor || !doc) return;
+  clearTimeout(paneState.deferredCaptureTimer);
+  paneState.deferredCaptureTimer = null;
+  if (paneState.loadedDocId && tabHistoryStore.entries.has(paneState.loadedDocId)) {
+    paneEditor.exportTabState();
+  }
+  const desiredMode = paneMode(store.splitPanes, side, doc);
+  const tabHistory = tabHistoryStore.get(doc.id);
+  const notice = paneEditor.load(doc.content, desiredMode, doc.path, { tabHistory, skipScrollRestore });
+  paneState.loadedDocId = doc.id;
+  paneState.loadedMode = paneEditor.mode;
+  paneState.baselineValue = paneEditor.val();
+  store.splitPanes = setPaneMode(store.splitPanes, side, doc.id, paneEditor.mode);
+  if (side === activePaneSide()) {
+    safetyNotice = notice;
+    loadedHistoryDocId = doc.id;
+    doc.mode = paneEditor.mode;
+    baselineValue = paneState.baselineValue;
+    editor = paneEditor;
+  }
+}
+
 function showDocument() {
   clearTimeout(deferredCaptureTimer);
   deferredCaptureTimer = null;
-  if (loadedHistoryDocId && tabHistoryStore.entries.has(loadedHistoryDocId) && editor) {
-    editor.exportTabState();
+  clearTimeout(siblingSyncTimer);
+  siblingSyncTimer = null;
+  pendingSiblingSync = null;
+  store.splitPanes = normalizeSplitState(store.splitPanes, store.documents);
+  const activeSide = activePaneSide();
+  if (store.activeId) {
+    const activePane = store.splitPanes.panes[activeSide];
+    if (!activePane.tabIds.includes(store.activeId)) {
+      store.splitPanes = addDocToPane(store.splitPanes, activeSide, store.activeId, { activate: true });
+    } else {
+      activePane.activeId = store.activeId;
+    }
   }
   editingSession = null;
   loadingDocument = true;
   try {
     const documentRecord = store.active;
     recordTabActivation(documentRecord?.id);
-    const tabHistory = documentRecord?.id ? tabHistoryStore.get(documentRecord.id) : null;
-    safetyNotice = editor.load(documentRecord.content, documentRecord.mode, documentRecord.path, { tabHistory });
-    loadedHistoryDocId = documentRecord?.id || null;
-    documentRecord.mode = editor.mode;
-    baselineValue = editor.val();
+    if (store.splitPanes.enabled) {
+      const otherSide = otherPaneSide(activeSide);
+      loadPane(otherSide);
+    }
+    loadPane(activeSide);
+    moveFindBarToPane(activeSide);
   } finally { loadingDocument = false; }
   render();
   findReplace?.refresh(true);
@@ -1034,9 +1371,151 @@ function showDocument() {
   if (startupComplete) void folderBrowser?.onActiveFileChanged(store.active?.path || null);
 }
 
-async function activate(documentId) {
-  if (documentId !== store.activeId) await finishEditingBlock();
-  capture();
+function focusPane(side, { focusEditor = false } = {}) {
+  const targetSide = side === 'right' && store.splitPanes?.enabled ? 'right' : 'left';
+  if (targetSide === activePaneSide() && editor === panes[targetSide].editor) {
+    if (focusEditor) editor?.focus();
+    return;
+  }
+  flushSiblingSync();
+  const prevSide = activePaneSide();
+  capturePane(prevSide);
+  store.splitPanes.activePane = targetSide;
+  const nextDocId = store.splitPanes.panes[targetSide].activeId;
+  if (nextDocId) store.activeId = nextDocId;
+  const paneEditor = ensurePaneEditor(targetSide);
+  if (paneEditor) editor = paneEditor;
+  baselineValue = panes[targetSide].baselineValue;
+  loadedHistoryDocId = panes[targetSide].loadedDocId;
+  moveFindBarToPane(targetSide);
+  panes.left.lastTabsSignature = '';
+  panes.right.lastTabsSignature = '';
+  render();
+  findReplace?.refresh(true);
+  if (store.lint.enabled) void refreshLintConfig();
+  if (lintMarkers) syncLintMarkers();
+  if (startupComplete) void folderBrowser?.onActiveFileChanged(store.active?.path || null);
+  void persist();
+  if (focusEditor) editor?.focus();
+}
+
+async function splitRightWithDoc(docId = store.activeId, { move = false, sourcePane = activePaneSide(), defaultMode = null } = {}) {
+  if (!docId) return;
+  flushSiblingSync();
+  capturePane(activePaneSide());
+  const sourceDoc = docById(docId);
+  const currentMode = panes[sourcePane]?.editor?.mode || sourceDoc?.mode || 'visual';
+  const targetMode = defaultMode || (!move && !store.splitPanes.enabled ? complementarySplitMode(currentMode) : null);
+  store.splitPanes = splitPaneWithDoc(store.splitPanes, docId, {
+    move,
+    sourcePane,
+    defaultMode: targetMode,
+    fallbackOrder: tabActivationHistory,
+  });
+  const nextActiveSide = activePaneSide();
+  store.activeId = store.splitPanes.panes[nextActiveSide].activeId;
+  ensurePaneEditor('right');
+  showDocument();
+  await persist();
+  editor?.focus();
+}
+
+async function openFileInOtherPane(path, options = {}) {
+  if (!path) return;
+  const sourceSide = activePaneSide();
+  const targetSide = store.splitPanes.enabled ? otherPaneSide(sourceSide) : 'right';
+  const info = await backend.pathInfo(path).catch(() => null);
+  const resolvedPath = info?.exists && info.path ? info.path : path;
+  let doc = findOpenDocument(resolvedPath, { canonicalPath: info?.canonicalPath });
+  if (!doc) {
+    const prevId = store.activeId;
+    await openPaths([resolvedPath], { ...options, skipShow: true });
+    doc = store.active;
+    if (!doc) return;
+    if (!store.splitPanes.enabled && prevId && prevId !== doc.id) {
+      store.splitPanes = addDocToPane(store.splitPanes, 'left', prevId, { activate: true });
+      store.splitPanes = splitPaneWithDoc(store.splitPanes, doc.id, { move: false, sourcePane: 'left' });
+      // Remove the newly opened doc from left so left keeps the previous doc cleanly.
+      store.splitPanes.panes.left.tabIds = store.splitPanes.panes.left.tabIds.filter(id => id !== doc.id);
+      store.splitPanes.panes.left.activeId = prevId;
+    } else {
+      store.splitPanes = splitPaneWithDoc(store.splitPanes, doc.id, { move: false, sourcePane: sourceSide });
+    }
+  } else if (store.splitPanes.enabled) {
+    store.splitPanes = addDocToPane(store.splitPanes, targetSide, doc.id, { activate: true });
+  } else {
+    store.splitPanes = splitPaneWithDoc(store.splitPanes, doc.id, {
+      move: store.splitPanes.panes.left.tabIds.length > 1,
+      sourcePane: 'left',
+    });
+  }
+  store.activeId = doc.id;
+  ensurePaneEditor('right');
+  showDocument();
+  await persist();
+  editor?.focus();
+}
+
+async function moveTabToPane(docId, fromPane, toPane, { targetDocId = null, after = false } = {}) {
+  if (!docId || fromPane === toPane) return;
+  flushSiblingSync();
+  capturePane(activePaneSide());
+  store.splitPanes = moveTabBetweenPanes(store.splitPanes, docId, fromPane, toPane, {
+    targetDocId,
+    after,
+    fallbackOrder: tabActivationHistory,
+  });
+  store.activeId = store.splitPanes.panes[activePaneSide()].activeId;
+  panes.left.lastTabsSignature = '';
+  panes.right.lastTabsSignature = '';
+  showDocument();
+  await persist();
+  editor?.focus();
+}
+
+async function swapPanes() {
+  if (!store.splitPanes?.enabled) return;
+  flushSiblingSync();
+  capturePane(activePaneSide());
+  store.splitPanes = swapSplitPanes(store.splitPanes);
+  store.activeId = store.splitPanes.panes[activePaneSide()].activeId;
+  panes.left.lastTabsSignature = '';
+  panes.right.lastTabsSignature = '';
+  showDocument();
+  await persist();
+  editor?.focus();
+}
+
+async function closeSplitView({ keepPane = activePaneSide() } = {}) {
+  if (!store.splitPanes?.enabled) return;
+  flushSiblingSync();
+  capturePane(activePaneSide());
+  store.splitPanes = closeSplit(store.splitPanes, { keepPane });
+  store.activeId = store.splitPanes.panes.left.activeId;
+  panes.left.lastTabsSignature = '';
+  panes.right.lastTabsSignature = '';
+  showDocument();
+  await persist();
+  editor?.focus();
+}
+
+async function toggleSplitSyncScroll() {
+  store.splitPanes.syncScroll = !(store.splitPanes.syncScroll !== false);
+  syncSplitChrome();
+  await persist();
+}
+
+async function activate(documentId, { pane = null } = {}) {
+  const targetSide = pane && (pane === 'left' || (pane === 'right' && store.splitPanes?.enabled))
+    ? pane
+    : (paneForDocument(store.splitPanes, documentId, activePaneSide()) || activePaneSide());
+  if (targetSide !== activePaneSide() || documentId !== store.activeId) {
+    flushSiblingSync();
+    await finishEditingBlock();
+  }
+  capturePane(activePaneSide());
+  store.splitPanes.activePane = targetSide;
+  store.splitPanes = addDocToPane(store.splitPanes, targetSide, documentId, { activate: true });
   store.activeId = documentId;
   showDocument();
   await persist();
@@ -1110,32 +1589,49 @@ async function viewInSource(range = null) {
   editor.flashLanding();
 }
 
-async function changeMode(mode) {
-  if (mode !== editor.mode) await finishEditingBlock();
+async function changePaneMode(side, mode) {
+  const targetSide = side === 'right' && store.splitPanes?.enabled ? 'right' : 'left';
+  if (targetSide !== activePaneSide()) focusPane(targetSide);
+  const paneEditor = panes[targetSide].editor || editor;
+  if (mode !== paneEditor.mode) await finishEditingBlock();
   const anchor = captureScrollAnchor();
   const caretOffset = visibleCaretOffset();
-  capture();
-  // A caret in view keeps its passage and its height on screen; otherwise the view itself is kept.
-  const selection = caretOffset === null ? null : editor.documentSelection();
-  const topBlock = mode === 'source' && !anchor.atTop && anchor.index >= 0 ? editor.blockOffset(anchor.index) : null;
-  store.active.mode = mode;
-  showDocument();
+  capturePane(targetSide);
+  const selection = caretOffset === null ? null : paneEditor.documentSelection();
+  const topBlock = mode === 'source' && !anchor.atTop && anchor.index >= 0 ? paneEditor.blockOffset(anchor.index) : null;
+  const doc = paneActiveDoc(targetSide);
+  if (!doc) return;
+  doc.mode = mode;
+  store.splitPanes = setPaneMode(store.splitPanes, targetSide, doc.id, mode);
+  loadingDocument = true;
+  try {
+    loadPane(targetSide);
+  } finally {
+    loadingDocument = false;
+  }
+  render();
+  findReplace?.refresh(true);
+  if (store.lint.enabled) void refreshLintConfig();
+  if (lintMarkers) syncLintMarkers();
   if (selection || topBlock !== null) {
-    editor.selectDocumentRange({ from: selection ? selection.from : topBlock });
+    paneEditor.selectDocumentRange({ from: selection ? selection.from : topBlock });
     const settle = () => scrollCaretTo(selection ? caretOffset : anchor.viewportOffset);
     settle();
-    editor.flashLanding();
-    requestAnimationFrame(() => { if (editor.mode === mode) settle(); });
+    paneEditor.flashLanding();
+    requestAnimationFrame(() => { if (paneEditor.mode === mode) settle(); });
     await persist();
     return;
   }
   restoreScrollAnchor(anchor);
   const blockAnchored = anchor.index >= 0 && activeEditorBlockElements().length === anchor.count;
-  if (blockAnchored) editor.focusBlock(anchor.index); else editor.focus();
+  if (blockAnchored) paneEditor.focusBlock(anchor.index); else paneEditor.focus();
   restoreScrollAnchor(anchor);
-  // The lazy Properties panel can mount above the blocks after this; settle once more on the next frame.
-  requestAnimationFrame(() => { if (editor.mode === mode) restoreScrollAnchor(anchor); });
+  requestAnimationFrame(() => { if (paneEditor.mode === mode) restoreScrollAnchor(anchor); });
   await persist();
+}
+
+async function changeMode(mode) {
+  return changePaneMode(activePaneSide(), mode);
 }
 
 async function setViewportWidth(mode) {
@@ -2027,6 +2523,9 @@ async function openCommandPalette() {
     previewOpen,
     lineNumbers: normalizeLineNumbers(store.lineNumbers),
     bbcodeTarget: activeBBCodeTarget(),
+    splitOpen: Boolean(store.splitPanes?.enabled),
+    sameFileSplit: isSameDocumentInBothPanes(store.splitPanes),
+    syncScroll: store.splitPanes?.syncScroll !== false,
   }, {
     onExecute: item => runAction(async () => {
       if (item.kind === 'heading') {
@@ -2038,6 +2537,15 @@ async function openCommandPalette() {
       } else if (item.kind === 'command') {
         if (item.action === 'mode') await changeMode(item.value);
         else if (item.action === 'preview') { toggleBBCodePreview(); editor.focus(); }
+        else if (item.action === 'toggle-split') {
+          if (store.splitPanes?.enabled) await closeSplitView();
+          else await splitRightWithDoc(store.activeId);
+        }
+        else if (item.action === 'swap-panes') await swapPanes();
+        else if (item.action === 'focus-other-pane') {
+          if (store.splitPanes?.enabled) focusPane(otherPaneSide(activePaneSide()), { focusEditor: true });
+        }
+        else if (item.action === 'toggle-sync-scroll') { await toggleSplitSyncScroll(); editor.focus(); }
         else if (item.action === 'line-numbers') { await setLineNumbers(!store.lineNumbers); editor.focus(); }
         else if (item.action === 'copy') { await copySource(); editor.focus(); }
         else if (item.action === 'export') { await exportBBCode(); editor.focus(); }
@@ -2232,36 +2740,53 @@ function removeClosedTab(documentRecord) {
     tabHistoryStore.delete(documentRecord.id);
     if (loadedHistoryDocId === documentRecord.id) loadedHistoryDocId = null;
   }
-  if (store.activeId === documentRecord.id) activateFallbackTab();
+  const wasActive = store.activeId === documentRecord.id;
+  store.splitPanes = normalizeSplitState(store.splitPanes, store.documents);
+  if (wasActive) activateFallbackTab();
 }
 
 // After the active tab goes away: show the most recently active open tab, or a fresh one (returned) when none is left.
 function activateFallbackTab() {
-  const openIds = new Set(store.documents.filter(otherDocument => otherDocument.open).map(otherDocument => otherDocument.id));
+  const activeSide = activePaneSide();
+  const paneIds = store.splitPanes?.enabled
+    ? new Set(store.splitPanes.panes[activeSide].tabIds)
+    : new Set(store.documents.filter(otherDocument => otherDocument.open).map(otherDocument => otherDocument.id));
   let nextId = null;
   for (let i = tabActivationHistory.length - 1; i >= 0; i--) {
     const candidate = tabActivationHistory[i];
-    if (openIds.has(candidate)) {
+    if (paneIds.has(candidate)) {
       nextId = candidate;
       break;
     }
     tabActivationHistory.splice(i, 1);
   }
-  store.activeId = nextId || store.documents.find(otherDocument => otherDocument.open)?.id;
+  store.activeId = nextId || [...paneIds][0] || store.documents.find(otherDocument => otherDocument.open)?.id;
   const placeholder = store.activeId ? null : store.add();
+  if (placeholder) store.splitPanes = addDocToPane(store.splitPanes, 'left', placeholder.id, { activate: true });
+  else if (store.activeId) store.splitPanes = addDocToPane(store.splitPanes, activeSide, store.activeId, { activate: true });
   showDocument();
   return placeholder;
 }
 
 // Draft deletion and Undo.
-function tabMenuItems(documentRecord) {
-  const items = [{ icon: 'close', label: 'Close', action: () => runAction(() => closeTab(documentRecord)) }];
+function tabMenuItems(documentRecord, side = activePaneSide()) {
+  const items = [{ icon: 'close', label: 'Close', action: () => runAction(() => closeTab(documentRecord, { pane: side })) }];
   items.push({ icon: 'push_pin', label: documentRecord.pinned ? 'Unpin Tab' : 'Pin Tab', action: () => runAction(async () => {
     documentRecord.pinned = !documentRecord.pinned;
     if (documentRecord.pinned) documentRecord.preview = false;
     render();
     await persist();
   }) });
+  if (store.splitPanes?.enabled) {
+    const other = otherPaneSide(side);
+    const otherLabel = other === 'right' ? 'Right Pane' : 'Left Pane';
+    items.push(
+      { icon: 'split_right', label: `Move To ${otherLabel}`, action: () => runAction(() => moveTabToPane(documentRecord.id, side, other)) },
+      { icon: 'split_right', label: `Open In ${otherLabel}`, action: () => runAction(() => splitRightWithDoc(documentRecord.id, { move: false, sourcePane: side })) },
+    );
+  } else {
+    items.push({ icon: 'split_right', label: 'Split Right', action: () => runAction(() => splitRightWithDoc(documentRecord.id, { move: false, sourcePane: side })) });
+  }
   if (closedTabs.length) items.push({ icon: 'history', label: 'Reopen Closed Tab', action: () => runAction(reopenClosedTab) });
   if (!documentRecord.path) items.push({ icon: 'delete', label: 'Discard Draft', danger: true, action: () => runAction(() => discardDraft(documentRecord)) });
   if (documentRecord.path) {
@@ -2484,7 +3009,7 @@ function findOpenDocument(path, { canonicalPath = null, includeImported = true }
   }) || null;
 }
 
-async function openPaths(paths, { forceImport = false, knownKind = null, explicitReimport = false } = {}) {
+async function openPaths(paths, { forceImport = false, knownKind = null, explicitReimport = false, skipShow = false } = {}) {
   if (!Array.isArray(paths) || !paths.length) return;
   capture();
   const failures = [];
@@ -2548,8 +3073,10 @@ async function openPaths(paths, { forceImport = false, knownKind = null, explici
     }
     catch (error) { failures.push(`${path}: ${errorMessage(error)}`); }
   }
-  if (needsShow && store.active) showDocument();
-  else if (openedDir) render();
+  if (!skipShow && needsShow && store.active) {
+    store.splitPanes = addDocToPane(store.splitPanes, activePaneSide(), store.active.id, { activate: true });
+    showDocument();
+  } else if (openedDir) render();
   if (stateChanged) {
     await persist();
     scheduleSave();
@@ -2580,10 +3107,27 @@ async function drainPendingPaths() {
   }
 }
 
-async function closeTab(documentRecord) {
-  if (documentRecord?.id === store.activeId) await finishEditingBlock();
-  capture();
+async function closeTab(documentRecord, { pane = null } = {}) {
+  const targetSide = pane && (pane === 'left' || (pane === 'right' && store.splitPanes?.enabled))
+    ? pane
+    : (paneForDocument(store.splitPanes, documentRecord?.id, activePaneSide()) || activePaneSide());
   if (!documentRecord || !store.documents.includes(documentRecord)) return;
+  const closeResult = closeTabInPane(store.splitPanes, targetSide, documentRecord.id, tabActivationHistory);
+  if (!closeResult.closeDocument) {
+    flushSiblingSync();
+    capturePane(activePaneSide());
+    store.splitPanes = closeResult.state;
+    store.activeId = store.splitPanes.panes[activePaneSide()]?.activeId || store.activeId;
+    panes.left.lastTabsSignature = '';
+    panes.right.lastTabsSignature = '';
+    showDocument();
+    await persist();
+    render();
+    editor?.focus();
+    return;
+  }
+  if (documentRecord.id === store.activeId) await finishEditingBlock();
+  capture();
   const missingClean = documentRecord.error?.kind === 'missing' && documentRecord.content === documentRecord.savedContent;
   if (!missingClean) {
     if (documentRecord.error) {
@@ -2605,6 +3149,7 @@ async function closeTab(documentRecord) {
   if (earlierClose >= 0) closedTabs.splice(earlierClose, 1);
   closedTabs.push({ id: documentRecord.id, path: documentRecord.path, mode: documentRecord.mode, pinned: documentRecord.pinned, name: documentRecord.name,
     emptyContent: !documentRecord.path && !hasDocumentContent(documentRecord.content) ? documentRecord.content : null });
+  store.splitPanes = closeResult.state;
   removeClosedTab(documentRecord);
   globalError = '';
   await persist();
@@ -2616,10 +3161,14 @@ async function openDocumentPath(path, knownKind) {
   return store.open(path, { knownKind });
 }
 
-async function newDocument() {
+async function newDocument({ pane = activePaneSide() } = {}) {
+  const targetSide = pane === 'right' && store.splitPanes?.enabled ? 'right' : 'left';
+  flushSiblingSync();
   await finishEditingBlock();
   capture();
-  store.add();
+  const doc = store.add();
+  store.splitPanes = addDocToPane(store.splitPanes, targetSide, doc.id, { activate: true });
+  store.activeId = doc.id;
   showDocument();
   await persist();
   editor.focus();
@@ -2635,6 +3184,7 @@ async function reopenClosedTab() {
     if (!record && previous.path) record = await store.open(previous.path, { knownKind: 'txt' });
     if (!record) { record = store.add(previous.emptyContent); record.name = previous.name; }
     Object.assign(record, { open: true, mode: previous.mode, pinned: previous.pinned, preview: false });
+    store.splitPanes = addDocToPane(store.splitPanes, activePaneSide(), record.id, { activate: true });
     closedTabs.pop();
     await activate(record.id);
     return;
@@ -2790,7 +3340,7 @@ function keyboardShortcut(event) {
   const target = event.target instanceof Element ? event.target : null;
   const inPlainInput = Boolean(target && (
     elements['find-bar'].contains(target)
-    || (target.matches('input, select') && !target.matches('#visual-editor input[type="checkbox"], #hybrid-blocks input[type="checkbox"]'))
+    || (target.matches('input, select') && !target.matches('.visual-editor input[type="checkbox"], .hybrid-blocks input[type="checkbox"]'))
     || target.matches('textarea')
     || target.closest('.properties-panel, .properties-menu, .html-block-editor')
   ));
@@ -2811,7 +3361,7 @@ function keyboardShortcut(event) {
     }
     return;
   }
-  if (event.key === 'Enter' && !event.shiftKey && !event.altKey && target?.matches('#visual-editor .tiptap input[type="checkbox"], #hybrid-blocks input[type="checkbox"]') && !editor.readonly) {
+  if (event.key === 'Enter' && !event.shiftKey && !event.altKey && target?.matches('.visual-editor .tiptap input[type="checkbox"], .hybrid-blocks input[type="checkbox"]') && !editor.readonly) {
     event.preventDefault(); event.stopPropagation(); target.click(); return;
   }
   if (event.key === 'Enter' && !event.shiftKey && !event.altKey && (!inPlainInput || target?.matches('.callout-title input')) && !inPreview &&
@@ -2829,6 +3379,19 @@ function keyboardShortcut(event) {
   }
   if (event.altKey) return;
   if (isSettingsShortcut(event)) { event.preventDefault(); event.stopPropagation(); void runAction(() => openSettings()); return; }
+  if (isSplitEditorShortcut(event)) {
+    event.preventDefault();
+    event.stopPropagation();
+    void runAction(() => (store.splitPanes?.enabled ? closeSplitView() : splitRightWithDoc(store.activeId)));
+    return;
+  }
+  if (isFocusOtherPaneShortcut(event)) {
+    if (!store.splitPanes?.enabled) return;
+    event.preventDefault();
+    event.stopPropagation();
+    focusPane(otherPaneSide(activePaneSide()), { focusEditor: true });
+    return;
+  }
   if (isAddPropertyShortcut(event)) {
     if (editor.sourceMode()) return;
     event.preventDefault();
@@ -2876,7 +3439,7 @@ function keyboardShortcut(event) {
     }
     if (!editor.sourceMode() && !inPreview) {
       if (key === 'a' && !event.shiftKey) {
-        const inEditableView = Boolean(target && (elements['visual-editor'].contains(target) || elements['hybrid-editor'].contains(target)));
+        const inEditableView = Boolean(target && target.closest?.('.visual-editor, .hybrid-editor'));
         if (inEditableView && editor.selectAll()) {
           event.preventDefault();
           event.stopPropagation();
@@ -3091,76 +3654,102 @@ async function initialize() {
     editor.restoreSelection(bookmark);
     if (color) await applyColor(color);
   };
-  editor = new MarkdownEditor(
-    elements['visual-editor'],
-    elements['source-editor-wrap'],
-    capture,
-    () => { renderFormatting(); queueEditingBlockUpdate(); queueDocumentStats(); },
-    (command, value) => {
-      if (command === 'viewInSource') return runAction(() => viewInSource(value));
-      if (command === 'footnote') return runAction(() => editor.insertFootnote());
-      if (command === 'color') return runAction(() => applyColor(store.preferences.lastColor));
-      if (command === 'setColor') return runAction(() => applyColor(value));
-      if (command === 'chooseColor') return runAction(chooseAndApplyColor);
-      if (command === 'clearColor') return runAction(() => formatDocument('clearColor'));
-      if (command === 'font') return runAction(() => formatDocument('font', value));
-      if (command === 'clearFont') return runAction(() => formatDocument('clearFont'));
-      if (command === 'turnInto') return runAction(() => formatDocument('turnInto', value));
-      return runAction(() => formatDocument(command, value));
-    },
-    {
-      getSavedColors: () => store.preferences.savedColors || [],
-      onRemoveSavedColor: color => runAction(() => removeColorSwatch(color)),
-      onOpenUrl: (href, options) => runAction(async () => {
-        if (/^(?:https?:\/\/|mailto:)/i.test(href || '')) await invoke('open_external_url', { url: href });
-        else await openLinkedTarget(href, { ...options, isWiki: false });
-      }),
-      onOpenLocalLink: (target, options) => runAction(() => openLinkedTarget(target, options)),
-      onRevealLocalLink: (target, options) => runAction(() => revealLinkedTarget(target, options)),
-      loadLocalLinkPreview: (target, options) => loadLocalLinkPreview(target, options),
-      onStylePresets: request => runAction(() => openStylePresets(request)),
-      searchLinkFiles: (query, options) => (fileLinkIndex ? fileLinkIndex.search(query, options) : Promise.resolve([])),
-      searchLinkHeadings: trigger => searchLinkHeadings(trigger),
-      getFolderRoot: () => store.folderBrowser.rootPath,
-      onEditLink: () => runAction(() => formatDocument('link')),
-      onEditImage: target => runAction(() => openImageDialog(target)),
-      onInsertImage: () => runAction(() => openImageDialog()),
-      fetchRemoteImage: url => backend.fetchRemoteImage(url),
-      getCodeBlockPrefs: () => ({
-        wrap: normalizeCodeBlockWrap(store.preferences.codeBlockWrap),
-        maxLines: normalizeCodeBlockMaxLines(store.preferences.codeBlockMaxLines),
-      }),
-      onToggleCodeBlockWrap: () => runAction(async () => {
-        store.preferences.codeBlockWrap = !normalizeCodeBlockWrap(store.preferences.codeBlockWrap);
-        renderCodeBlockPrefs();
-        settingsDialog?.sync();
-        await persist();
-      }),
-      onRendered: () => { if (lintMarkers) syncLintMarkers(); },
-      getPropertiesCollapsed: () => propertiesPanelCollapsed(store.propertiesPanel),
-      // Only the Remember behaviour keeps the toggled state; the fixed behaviours reapply on every open.
-      setPropertiesCollapsed: collapsed => {
-        if (store.propertiesPanel.behavior === 'remember') void runAction(() => updatePropertiesPanel({ collapsed }));
+  const createPaneEditor = side => {
+    const dom = paneElements(side);
+    const paneEditor = new MarkdownEditor(
+      dom.visual,
+      dom.sourceWrap,
+      ({ typing = false, siblingDebounce = false } = {}) => capturePane(side, { typing, siblingDebounce }),
+      () => {
+        if (side === activePaneSide()) {
+          renderFormatting();
+          queueEditingBlockUpdate();
+          queueDocumentStats();
+        }
       },
-      getGlobalBBCodeTarget: () => normalizeBBCodeTarget(store.bbcodeTarget),
-      getAutoSyncMdbbcodeTxt: () => normalizeAutoSyncMdbbcodeTxt(store.autoSyncMdbbcodeTxt),
-      getSyncStatus: () => ({ ...(store.active?.outputSync || {}), hasPath: Boolean(store.active?.path) }),
-      onSyncOutputEdited: () => runAction(async () => {
-        capture();
-        if (store.active?.path && !store.active.error) await flushAndSync(store.active, { forceSync: true });
-        else editor?.syncPropertiesOutput?.();
-      }),
-      onSyncNow: () => runAction(async () => {
-        capture();
-        if (!store.active) return;
-        if (store.active.path) await flushAndSync(store.active, { forceSync: true });
-        else await syncDocument(store.active);
-      }),
-      getFormatFilter: () => syncFormatFilterState().effectiveFormat,
-      isLintEnabled: () => Boolean(store.lint.enabled),
-      onError: error => { globalError = errorMessage(error); render(); },
-    },
-  );
+      (command, value) => {
+        if (side !== activePaneSide()) focusPane(side);
+        if (command === 'viewInSource') return runAction(() => viewInSource(value));
+        if (command === 'footnote') return runAction(() => editor.insertFootnote());
+        if (command === 'color') return runAction(() => applyColor(store.preferences.lastColor));
+        if (command === 'setColor') return runAction(() => applyColor(value));
+        if (command === 'chooseColor') return runAction(chooseAndApplyColor);
+        if (command === 'clearColor') return runAction(() => formatDocument('clearColor'));
+        if (command === 'font') return runAction(() => formatDocument('font', value));
+        if (command === 'clearFont') return runAction(() => formatDocument('clearFont'));
+        if (command === 'turnInto') return runAction(() => formatDocument('turnInto', value));
+        return runAction(() => formatDocument(command, value));
+      },
+      {
+        editorPrimary: dom.surface,
+        hybridElement: dom.hybrid,
+        hybridBlocks: dom.hybridBlocks,
+        getSavedColors: () => store.preferences.savedColors || [],
+        onRemoveSavedColor: color => runAction(() => removeColorSwatch(color)),
+        onOpenUrl: (href, options) => runAction(async () => {
+          if (/^(?:https?:\/\/|mailto:)/i.test(href || '')) await invoke('open_external_url', { url: href });
+          else await openLinkedTarget(href, { ...options, isWiki: false });
+        }),
+        onOpenLocalLink: (target, options) => runAction(() => openLinkedTarget(target, options)),
+        onRevealLocalLink: (target, options) => runAction(() => revealLinkedTarget(target, options)),
+        loadLocalLinkPreview: (target, options) => loadLocalLinkPreview(target, options),
+        onStylePresets: request => runAction(() => openStylePresets(request)),
+        searchLinkFiles: (query, options) => (fileLinkIndex ? fileLinkIndex.search(query, options) : Promise.resolve([])),
+        searchLinkHeadings: trigger => searchLinkHeadings(trigger),
+        getFolderRoot: () => store.folderBrowser.rootPath,
+        onEditLink: () => runAction(() => formatDocument('link')),
+        onEditImage: target => runAction(() => openImageDialog(target)),
+        onInsertImage: () => runAction(() => openImageDialog()),
+        fetchRemoteImage: url => backend.fetchRemoteImage(url),
+        getCodeBlockPrefs: () => ({
+          wrap: normalizeCodeBlockWrap(store.preferences.codeBlockWrap),
+          maxLines: normalizeCodeBlockMaxLines(store.preferences.codeBlockMaxLines),
+        }),
+        onToggleCodeBlockWrap: () => runAction(async () => {
+          store.preferences.codeBlockWrap = !normalizeCodeBlockWrap(store.preferences.codeBlockWrap);
+          renderCodeBlockPrefs();
+          settingsDialog?.sync();
+          await persist();
+        }),
+        onRendered: () => { if (side === activePaneSide() && lintMarkers) syncLintMarkers(); },
+        getPropertiesCollapsed: () => propertiesPanelCollapsed(store.propertiesPanel),
+        // Only the Remember behaviour keeps the toggled state; the fixed behaviours reapply on every open.
+        setPropertiesCollapsed: collapsed => {
+          if (store.propertiesPanel.behavior === 'remember') void runAction(() => updatePropertiesPanel({ collapsed }));
+        },
+        getGlobalBBCodeTarget: () => normalizeBBCodeTarget(store.bbcodeTarget),
+        getAutoSyncMdbbcodeTxt: () => normalizeAutoSyncMdbbcodeTxt(store.autoSyncMdbbcodeTxt),
+        getSyncStatus: () => {
+          const doc = paneActiveDoc(side);
+          return { ...(doc?.outputSync || {}), hasPath: Boolean(doc?.path) };
+        },
+        onSyncOutputEdited: () => runAction(async () => {
+          capturePane(side);
+          const doc = paneActiveDoc(side);
+          if (doc?.path && !doc.error) await flushAndSync(doc, { forceSync: true });
+          else paneEditor.syncPropertiesOutput?.();
+        }),
+        onSyncNow: () => runAction(async () => {
+          capturePane(side);
+          const doc = paneActiveDoc(side);
+          if (!doc) return;
+          if (doc.path) await flushAndSync(doc, { forceSync: true });
+          else await syncDocument(doc);
+        }),
+        getFormatFilter: () => syncFormatFilterState().effectiveFormat,
+        isLintEnabled: () => Boolean(store.lint.enabled),
+        onError: error => { globalError = errorMessage(error); render(); },
+      },
+    );
+    paneEditor.setLineNumbers(normalizeLineNumbers(store.lineNumbers));
+    paneEditor.setLigaturesMode(normalizeLigaturesMode(store.preferences.ligatures));
+    return paneEditor;
+  };
+  ensurePaneEditor = side => {
+    if (!panes[side].editor) panes[side].editor = createPaneEditor(side);
+    return panes[side].editor;
+  };
+  editor = ensurePaneEditor('left');
   findReplace = new FindReplaceController(elements, () => editor, () => { capture(); render(); }, {
     onCheatSheetSavedChange: saved => {
       store.preferences.findRegexSheet = saved;
@@ -3197,6 +3786,8 @@ async function initialize() {
         .filter(documentRecord => documentRecord.open && documentRecord.path)
         .flatMap(documentRecord => [documentRecord.path, documentRecord.canonicalPath].filter(Boolean)),
     }),
+    isSplitOpen: () => Boolean(store.splitPanes?.enabled),
+    onOpenInOtherPane: (path, options) => runAction(() => openFileInOtherPane(path, options)),
     onOpenFile: (path, options) => runAction(async () => {
       const previous = store.active;
       const info = await backend.pathInfo(path).catch(() => null);
@@ -3217,7 +3808,8 @@ async function initialize() {
       if (plan.action === 'activate') {
         if (plan.promote && existing.preview) {
           existing.preview = false;
-          lastTabsSignature = '';
+          panes.left.lastTabsSignature = '';
+          panes.right.lastTabsSignature = '';
         }
         await activate(plan.targetId);
         if (plan.promote) await persist();
@@ -3237,7 +3829,8 @@ async function initialize() {
             await closeTab(toReplace);
           }
         }
-        lastTabsSignature = '';
+        panes.left.lastTabsSignature = '';
+        panes.right.lastTabsSignature = '';
         render();
         await persist();
       }
@@ -3309,33 +3902,165 @@ async function initialize() {
     const text = event.clipboardData?.getData('text/plain') || '';
     if (text && editor.pastePlainText(text)) capture();
   }, true);
-    installReorderDrag(elements.tabs, '.tab-group', (source, row, event, rect = row.getBoundingClientRect()) => {
-      if (source.dataset.pinned !== row.dataset.pinned) return null;
-      return { row, position: event.clientX < rect.left + rect.width / 2 ? 'left' : 'right' };
-    }, (source, target) => {
-      const tabFor = row => store.documents.find(record => record.id === row.dataset.tabId);
-      void runAction(() => reorderTab(tabFor(source), tabFor(target.row), target.position === 'right'));
-    }, {
-      axis: 'x',
-      sameGroup: (source, row) => source.dataset.pinned === row.dataset.pinned,
-      onDragStart: row => {
-        const record = store.documents.find(item => item.id === row.dataset.tabId);
-        if (record?.preview) {
-          record.preview = false;
-          lastTabsSignature = '';
-          pendingTabRender = true;
-          void persist();
+  const tabsArea = elements['title-tabs-area'] || elements.tabs;
+  const splitDropZone = elements['split-drop-zone'];
+  const clearExternalSplitDrop = () => {
+    if (splitDropZone) splitDropZone.hidden = true;
+    delete elements['title-tabs-left']?.dataset.dropPane;
+    delete elements['title-tabs-right']?.dataset.dropPane;
+  };
+  const externalDropTarget = (source, event) => {
+    const sourcePane = source.dataset.pane || 'left';
+    if (store.splitPanes?.enabled) {
+      const otherSide = otherPaneSide(sourcePane);
+      const otherWrap = paneElements(otherSide).tabsWrap;
+      if (otherWrap && !otherWrap.hidden) {
+        const rect = otherWrap.getBoundingClientRect();
+        if (event.clientX >= rect.left - 8 && event.clientX <= rect.right + 8 && event.clientY >= rect.top - 10 && event.clientY <= rect.bottom + 24) {
+          return { kind: 'pane', side: otherSide };
         }
-      },
-      onDragEnd: () => { if (pendingTabRender) { pendingTabRender = false; render(); } },
+      }
+      return null;
+    }
+    const splitArea = elements['editor-split-area'];
+    if (!splitArea) return null;
+    const areaRect = splitArea.getBoundingClientRect();
+    const zoneLeft = areaRect.right - Math.min(340, Math.max(140, areaRect.width * 0.32));
+    if (event.clientX >= zoneLeft && event.clientX <= areaRect.right + 8 && event.clientY >= areaRect.top - 12 && event.clientY <= areaRect.bottom) {
+      return { kind: 'split-right' };
+    }
+    return null;
+  };
+  installReorderDrag(tabsArea, '.tab-group', (source, row, event, rect = row.getBoundingClientRect()) => {
+    const sourcePane = source.dataset.pane || 'left';
+    const targetPane = row.dataset.pane || 'left';
+    if (sourcePane === targetPane && source.dataset.pinned !== row.dataset.pinned) return null;
+    return { row, position: event.clientX < rect.left + rect.width / 2 ? 'left' : 'right' };
+  }, (source, target) => {
+    const tabFor = row => docById(row.dataset.tabId);
+    const sourcePane = source.dataset.pane || 'left';
+    const targetPane = target.row.dataset.pane || 'left';
+    if (sourcePane !== targetPane) {
+      void runAction(() => moveTabToPane(source.dataset.tabId, sourcePane, targetPane, {
+        targetDocId: target.row.dataset.tabId,
+        after: target.position === 'right',
+      }));
+      return;
+    }
+    void runAction(() => reorderTab(tabFor(source), tabFor(target.row), target.position === 'right', { pane: sourcePane }));
+  }, {
+    axis: 'x',
+    sameGroup: (source, row) => source.dataset.pane === row.dataset.pane && source.dataset.pinned === row.dataset.pinned,
+    onDragStart: row => {
+      const record = docById(row.dataset.tabId);
+      if (record?.preview) {
+        record.preview = false;
+        panes.left.lastTabsSignature = '';
+        panes.right.lastTabsSignature = '';
+        panes.left.pendingTabRender = true;
+        panes.right.pendingTabRender = true;
+        void persist();
+      }
+    },
+    onExternalMove: (source, event) => {
+      clearExternalSplitDrop();
+      const target = externalDropTarget(source, event);
+      if (!target) return;
+      if (target.kind === 'split-right' && splitDropZone) splitDropZone.hidden = false;
+      else if (target.kind === 'pane') paneElements(target.side).tabsWrap.dataset.dropPane = 'true';
+    },
+    onExternalDrop: (source, event) => {
+      const target = externalDropTarget(source, event);
+      clearExternalSplitDrop();
+      if (!target) return;
+      const docId = source.dataset.tabId;
+      const sourcePane = source.dataset.pane || 'left';
+      if (target.kind === 'split-right') {
+        void runAction(() => splitRightWithDoc(docId, {
+          move: store.splitPanes.panes.left.tabIds.length > 1,
+          sourcePane: 'left',
+        }));
+      } else if (target.kind === 'pane') {
+        void runAction(() => moveTabToPane(docId, sourcePane, target.side));
+      }
+    },
+    onExternalClear: clearExternalSplitDrop,
+    onDragEnd: () => {
+      clearExternalSplitDrop();
+      if (panes.left.pendingTabRender || panes.right.pendingTabRender || pendingTabRender) {
+        panes.left.pendingTabRender = false;
+        panes.right.pendingTabRender = false;
+        pendingTabRender = false;
+        render();
+      }
+    },
+  });
+  for (const strip of [elements.tabs, elements['tabs-right']].filter(Boolean)) {
+    strip.addEventListener('wheel', event => {
+      if (strip.scrollWidth <= strip.clientWidth + 1) return;
+      const delta = wheelScrollDelta(event);
+      if (!delta) return;
+      event.preventDefault();
+      strip.scrollLeft += delta;
+    }, { passive: false });
+  }
+  const splitResizer = elements['split-resizer'];
+  if (splitResizer) {
+    let splitDrag = null;
+    const setSplitRatioFromWidth = ratio => {
+      store.splitPanes.ratio = clampSplitRatio(ratio);
+      syncSplitChrome();
+    };
+    splitResizer.addEventListener('pointerdown', event => {
+      if (event.button !== 0 || !store.splitPanes?.enabled) return;
+      event.preventDefault();
+      splitResizer.setPointerCapture(event.pointerId);
+      splitResizer.classList.add('dragging');
+      splitDrag = { pointerId: event.pointerId, rect: elements['editor-split-area'].getBoundingClientRect() };
     });
-  elements.tabs.addEventListener('wheel', event => {
-    if (elements.tabs.scrollWidth <= elements.tabs.clientWidth + 1) return;
-    const delta = wheelScrollDelta(event);
-    if (!delta) return;
-    event.preventDefault();
-    elements.tabs.scrollLeft += delta;
-  }, { passive: false });
+    splitResizer.addEventListener('pointermove', event => {
+      if (!splitDrag || event.pointerId !== splitDrag.pointerId) return;
+      const raw = (event.clientX - splitDrag.rect.left) / Math.max(1, splitDrag.rect.width);
+      setSplitRatioFromWidth(raw);
+    });
+    const endSplitDrag = event => {
+      if (!splitDrag || event.pointerId !== splitDrag.pointerId) return;
+      if (splitResizer.hasPointerCapture(event.pointerId)) splitResizer.releasePointerCapture(event.pointerId);
+      splitResizer.classList.remove('dragging');
+      splitDrag = null;
+      void persist();
+    };
+    splitResizer.addEventListener('pointerup', endSplitDrag);
+    splitResizer.addEventListener('pointercancel', endSplitDrag);
+    splitResizer.addEventListener('dblclick', () => {
+      setSplitRatioFromWidth(0.5);
+      void persist();
+    });
+    splitResizer.addEventListener('keydown', event => {
+      if (!store.splitPanes?.enabled) return;
+      const delta = event.key === 'ArrowLeft' ? -0.05 : event.key === 'ArrowRight' ? 0.05 : 0;
+      if (event.key === 'Home') { event.preventDefault(); setSplitRatioFromWidth(0.5); void persist(); return; }
+      if (!delta) return;
+      event.preventDefault();
+      setSplitRatioFromWidth(store.splitPanes.ratio + delta);
+      void persist();
+    });
+  }
+  if (typeof ResizeObserver === 'function' && elements['editor-split-area']) {
+    titleAlignObserver = new ResizeObserver(() => queueTitleTabAlignment());
+    titleAlignObserver.observe(elements['editor-split-area']);
+    if (elements['folder-sidebar']) titleAlignObserver.observe(elements['folder-sidebar']);
+  }
+  for (const side of ['left', 'right']) {
+    const surface = paneElements(side).surface;
+    if (!surface) continue;
+    surface.addEventListener('pointerdown', () => {
+      if (store.splitPanes?.enabled && activePaneSide() !== side) focusPane(side);
+    }, true);
+    surface.addEventListener('focusin', () => {
+      if (store.splitPanes?.enabled && activePaneSide() !== side) focusPane(side);
+    }, true);
+  }
   installContextMenuGuard(document);
   elements['find-toggle'].onclick = () => findReplace.isOpen() ? findReplace.close() : findReplace.open(false, selectedSearchText());
   elements['preview-bbcode'].onclick = () => toggleBBCodePreview();
@@ -3396,14 +4121,26 @@ async function initialize() {
     else elements['bbcode-preview-pane'].style.height = '';
     folderBrowser?.applyVisibility();
   });
-  for (const scroller of [elements['visual-editor'], elements['hybrid-editor'], elements['source-editor-wrap']]) {
-    // Source scrolls inside its wrapper, so listen on the way down.
-    scroller.addEventListener('scroll', syncScrollFromEditor, true);
+  for (const side of ['left', 'right']) {
+    const dom = paneElements(side);
+    for (const scroller of [dom.visual, dom.hybrid, dom.sourceWrap].filter(Boolean)) {
+      // Source scrolls inside its wrapper, so listen on the way down.
+      scroller.addEventListener('scroll', () => {
+        if (side === activePaneSide()) syncScrollFromEditor();
+        syncScrollBetweenPanes(side);
+      }, true);
+    }
   }
   elements['bbcode-preview-output'].addEventListener('scroll', syncScrollFromPreview);
-  elements.new.onclick = () => runAction(newDocument);
+  elements.new.onclick = () => runAction(() => newDocument({ pane: 'left' }));
+  if (elements['new-right']) elements['new-right'].onclick = () => runAction(() => newDocument({ pane: 'right' }));
+  if (elements['split-right-btn']) elements['split-right-btn'].onclick = () => runAction(() => splitRightWithDoc(store.activeId));
+  if (elements['split-swap']) elements['split-swap'].onclick = () => runAction(swapPanes);
+  if (elements['split-close']) elements['split-close'].onclick = () => runAction(() => closeSplitView());
+  if (elements['split-sync-scroll-left']) elements['split-sync-scroll-left'].onclick = () => runAction(toggleSplitSyncScroll);
+  if (elements['split-sync-scroll-right']) elements['split-sync-scroll-right'].onclick = () => runAction(toggleSplitSyncScroll);
   document.addEventListener('focusin', queueEditingBlockUpdate);
-  installHeadingAnchor(elements['editor-primary'], text => navigator.clipboard.writeText(text));
+  installHeadingAnchor(elements['editor-split-area'] || elements['editor-primary'], text => navigator.clipboard.writeText(text));
   elements.open.onclick = () => runAction(async () => {
     const paths = await open({ multiple: true, filters: [{ name: 'Editor Documents', extensions: ['mdbbcode', 'md', 'markdown', 'txt'] }] });
     if (paths) await openPaths(Array.isArray(paths) ? paths : [paths]);
@@ -3578,36 +4315,50 @@ async function initialize() {
       renderFormatting();
     };
   }
-  elements.hybrid.onclick = () => runAction(() => changeMode('hybrid'));
-  elements.visual.onclick = () => runAction(() => changeMode('visual'));
-  elements.source.onclick = () => runAction(() => changeMode('source'));
+  elements.hybrid.onclick = () => runAction(() => changePaneMode('left', 'hybrid'));
+  elements.visual.onclick = () => runAction(() => changePaneMode('left', 'visual'));
+  elements.source.onclick = () => runAction(() => changePaneMode('left', 'source'));
+  if (elements['hybrid-right']) elements['hybrid-right'].onclick = () => runAction(() => changePaneMode('right', 'hybrid'));
+  if (elements['visual-right']) elements['visual-right'].onclick = () => runAction(() => changePaneMode('right', 'visual'));
+  if (elements['source-right']) elements['source-right'].onclick = () => runAction(() => changePaneMode('right', 'source'));
   if (elements['target-nexus']) elements['target-nexus'].onclick = () => runAction(() => setBBCodeTarget('nexus'));
   if (elements['target-steam']) elements['target-steam'].onclick = () => runAction(() => setBBCodeTarget('steam'));
   if (elements['viewport-page']) elements['viewport-page'].onclick = () => runAction(() => setViewportWidth('page'));
   if (elements['viewport-full']) elements['viewport-full'].onclick = () => runAction(() => setViewportWidth('full'));
   if (elements['line-numbers-toggle']) elements['line-numbers-toggle'].onclick = () => runAction(() => setLineNumbers(!store.lineNumbers));
   if (elements['view-menu-toggle'] && elements['view-menu-popover']) {
-    const viewToggle = elements['view-menu-toggle'];
     const viewPopover = elements['view-menu-popover'];
-    const setViewMenuOpen = open => {
+    const setViewMenuOpen = (open, wrap = elements['view-menu-wrap']) => {
+      if (open && wrap && viewPopover.parentElement !== wrap) wrap.append(viewPopover);
+      activeViewMenuWrap = open ? wrap : null;
       viewPopover.hidden = !open;
-      viewToggle.setAttribute('aria-expanded', String(open));
-      viewToggle.setAttribute('aria-pressed', String(open));
+      elements['view-menu-toggle']?.setAttribute('aria-expanded', String(open && wrap === elements['view-menu-wrap']));
+      elements['view-menu-toggle']?.setAttribute('aria-pressed', String(open && wrap === elements['view-menu-wrap']));
+      elements['view-menu-toggle-right']?.setAttribute('aria-expanded', String(open && wrap === elements['view-menu-wrap-right']));
+      elements['view-menu-toggle-right']?.setAttribute('aria-pressed', String(open && wrap === elements['view-menu-wrap-right']));
     };
-    viewToggle.onclick = event => {
-      event.stopPropagation();
-      setViewMenuOpen(viewPopover.hidden);
-    };
+    for (const [toggle, wrap] of [
+      [elements['view-menu-toggle'], elements['view-menu-wrap']],
+      [elements['view-menu-toggle-right'], elements['view-menu-wrap-right']],
+    ]) {
+      if (!toggle || !wrap) continue;
+      toggle.onclick = event => {
+        event.stopPropagation();
+        const shouldOpen = viewPopover.hidden || activeViewMenuWrap !== wrap;
+        setViewMenuOpen(shouldOpen, wrap);
+      };
+    }
     document.addEventListener('pointerdown', event => {
       if (viewPopover.hidden) return;
-      if (!elements['view-menu-wrap']?.contains(event.target)) setViewMenuOpen(false);
+      if (!activeViewMenuWrap?.contains(event.target)) setViewMenuOpen(false);
     }, true);
     document.addEventListener('keydown', event => {
       if (event.key !== 'Escape' || viewPopover.hidden) return;
       event.preventDefault();
       event.stopPropagation();
+      const returnToggle = activeViewMenuWrap?.querySelector('button');
       setViewMenuOpen(false);
-      viewToggle.focus();
+      returnToggle?.focus();
     }, true);
   }
   elements.resolve.onclick = () => runAction(() => resolveConflict());

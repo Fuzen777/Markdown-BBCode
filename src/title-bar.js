@@ -17,23 +17,28 @@ export function installTitleBar(bar, { onThemeChange }) {
 }
 
 // ==> Section 2 - Slim Tabs-In-Title-Bar Crowding <==
-// Steps applied in order only when `#tabs` overflows or the row runs out of room.
+// Steps applied in order only when `#tabs` (or `#tabs-right`) overflows or the row runs out of room.
 function keepOneRow(content) {
   const tabs = content.querySelector('#tabs');
+  const tabsRight = content.querySelector('#tabs-right');
   const updateButton = content.querySelector('#update-app');
   const steps = ['tabs-stacked-hints', 'update-as-icon', 'hide-name'];
   let fitted = null;
 
+  const isSplit = () => content.classList.contains('is-split');
   const isCrowded = () => (
     content.scrollWidth > content.clientWidth
     || Boolean(tabs && tabs.scrollWidth > tabs.clientWidth + 1)
+    || Boolean(isSplit() && tabsRight && tabsRight.scrollWidth > tabsRight.clientWidth + 1)
   );
 
   function fit() {
     const tabCount = tabs ? tabs.children.length : 0;
-    const hintCount = tabs ? tabs.querySelectorAll('.tab-folder-hint').length : 0;
+    const rightTabCount = isSplit() && tabsRight ? tabsRight.children.length : 0;
+    const hintCount = (tabs ? tabs.querySelectorAll('.tab-folder-hint').length : 0)
+      + (isSplit() && tabsRight ? tabsRight.querySelectorAll('.tab-folder-hint').length : 0);
     const updateLabel = updateButton && !updateButton.hidden ? updateButton.textContent : '';
-    const current = `${window.innerWidth}|${tabCount}|${hintCount}|${updateLabel}`;
+    const current = `${window.innerWidth}|${isSplit()}|${tabCount}|${rightTabCount}|${hintCount}|${updateLabel}`;
     if (current === fitted) return;
     fitted = current;
     for (const className of steps) content.classList.remove(className);

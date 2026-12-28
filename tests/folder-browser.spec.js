@@ -695,14 +695,14 @@ test('@ and [[ workspace file linking, Settings depth/up controls, colorful icon
   await page.mouse.move(box0.x + box0.width / 2, box0.y + box0.height / 2);
   await page.mouse.down();
   await page.mouse.move(box2.x + box2.width - 4, box2.y + box2.height / 2, { steps: 6 });
-  await expect(page.locator('#tabs')).toHaveClass(/reorder-displacing/);
+  await expect(page.locator('#title-tabs-area')).toHaveClass(/reorder-displacing/);
   const heldTabTransform = await tabGroups.nth(0).evaluate(el => ({ opacity: parseFloat(getComputedStyle(el).opacity), transform: el.style.transform }));
   expect(heldTabTransform.opacity).toBeGreaterThan(0.3);
   expect(heldTabTransform.transform).toContain('translateX(');
   const midTransform = await tabGroups.nth(1).evaluate(el => el.style.transform);
   expect(midTransform).toContain('translateX(');
   await page.mouse.up();
-  await expect(page.locator('#tabs')).not.toHaveClass(/reorder-displacing/);
+  await expect(page.locator('#title-tabs-area')).not.toHaveClass(/reorder-displacing/);
   await expect(tabGroups.nth(2)).toContainText('Index');
 
   // Visual lint gutter clearance check + screenshot capture.

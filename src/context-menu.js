@@ -12,7 +12,7 @@ const NON_TEXT_INPUT_TYPES = new Set([
   'hidden',
 ]);
 
-const SELECTABLE_CONTENT_SELECTOR = '#hybrid-editor, #diff-view-body, #bbcode-preview-notes, .tiptap';
+const SELECTABLE_CONTENT_SELECTOR = '#hybrid-editor, .hybrid-editor, #diff-view-body, #bbcode-preview-notes, .tiptap';
 const CHROME_EXCLUSION_SELECTOR = 'button, select, [role="menu"], .block-gutter, .hybrid-gutter, .diff-gutter, .diff-sign, .callout-title';
 
 function hasInputSelection(control) {

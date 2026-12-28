@@ -80,3 +80,25 @@ export function isPlainPasteShortcut(event) {
   if (!hasCtrlOrMetaWithoutAlt(event) || !event.shiftKey) return false;
   return shortcutKey(event) === 'v' || event.key === 'Insert';
 }
+
+function isBackslashKey(event) {
+  const keyCode = typeof event.keyCode === 'number' ? event.keyCode : 0;
+  if (keyCode === 220 || event.code === 'Backslash') return true;
+  return event.key === '\\' && !isLetterOrDigitKeyCode(keyCode);
+}
+
+/**
+ * Returns true for Ctrl+\ (or Cmd+\) to toggle the 2-pane split editor view.
+ */
+export function isSplitEditorShortcut(event) {
+  if (!hasCtrlOrMetaWithoutAlt(event) || event.shiftKey) return false;
+  return isBackslashKey(event);
+}
+
+/**
+ * Returns true for Ctrl+Shift+\ (or Cmd+Shift+\) to focus the other split pane.
+ */
+export function isFocusOtherPaneShortcut(event) {
+  if (!hasCtrlOrMetaWithoutAlt(event) || !event.shiftKey) return false;
+  return isBackslashKey(event);
+}

@@ -4747,18 +4747,18 @@ test('MDBB-026: holding a dirty file-backed tab drag past external poll and auto
   await page.mouse.move(firstBox.x + 18, firstBox.y + firstBox.height / 2);
   await page.mouse.down();
   await page.mouse.move(firstBox.x + 28, firstBox.y + firstBox.height / 2, { steps: 3 });
-  await expect(page.locator('#tabs')).toHaveClass(/reorder-dragging/);
+  await expect(page.locator('#title-tabs-area')).toHaveClass(/reorder-dragging/);
   await expect(page.locator('.reorder-drag-ghost')).toBeVisible();
 
   // Hold in place past 750ms autosave flush AND >3000ms external poll interval.
   await page.waitForTimeout(3600);
-  await expect(page.locator('#tabs')).toHaveClass(/reorder-dragging/);
+  await expect(page.locator('#title-tabs-area')).toHaveClass(/reorder-dragging/);
   await expect(page.locator('.reorder-drag-ghost')).toBeVisible();
 
   await page.mouse.move(secondBox.x + secondBox.width - 10, secondBox.y + secondBox.height / 2, { steps: 5 });
   await page.mouse.up();
 
-  await expect(page.locator('#tabs')).not.toHaveClass(/reorder-dragging/);
+  await expect(page.locator('#title-tabs-area')).not.toHaveClass(/reorder-dragging/);
   await expect(page.locator('#tabs .tab-group .tab').first()).toHaveText('SecondTab.md');
   await expect(page.locator('#tabs .tab-group .tab').nth(1)).toHaveText('FirstTab.md');
   expect(await page.evaluate(() => window.testDesktop.files['C:\\FirstTab.md'].content)).toBe('First body edited');

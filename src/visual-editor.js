@@ -38,9 +38,9 @@ export class MarkdownEditor {
   constructor(visualElement, sourceHost, onChange, onSelectionChange = () => {}, onBubbleCommand = () => {}, overlayCallbacks = {}) {
     this.visualElement = visualElement;
     this.sourceHost = sourceHost;
-    this.editorPrimary = document.getElementById('editor-primary');
-    this.hybridElement = document.getElementById('hybrid-editor');
-    this.hybridBlocks = document.getElementById('hybrid-blocks');
+    this.editorPrimary = overlayCallbacks.editorPrimary || document.getElementById('editor-primary');
+    this.hybridElement = overlayCallbacks.hybridElement || document.getElementById('hybrid-editor');
+    this.hybridBlocks = overlayCallbacks.hybridBlocks || document.getElementById('hybrid-blocks');
     // Wide tables grow with the editor's width (style.css).
     new ResizeObserver(() => visualElement.style.setProperty('--view-width', `${visualElement.clientWidth}px`)).observe(visualElement);
     this.properties = null;
@@ -103,7 +103,7 @@ export class MarkdownEditor {
     if (this.lastRecordedSnapshot) this.lastRecordedSnapshot.scrollTop = this.sourceElement.scrollTop;
     if (!this.applySourceInputLigature(typed)) this.sourceLigatureUndo = null;
     this.recordHistoryChange({ force: false });
-    this.onChange();
+    this.onChange({ siblingDebounce: true });
     this.updateSourceLinkPicker();
   }
 
@@ -194,7 +194,7 @@ export class MarkdownEditor {
     return this.fallbackError.message;
   }
 
-  load(source, mode, path, { tabHistory = null } = {}) {
+  load(source, mode, path, { tabHistory = null, skipScrollRestore = false } = {}) {
     this.loadToken++;
     this.sourceLigatureUndo = null;
     this.tabHistory = tabHistory;
@@ -236,7 +236,7 @@ export class MarkdownEditor {
         this.documentSource = readDocumentSource(source, isMdbbcode(path));
         this.hybridView = new HybridEditor(this.hybridBlocks, this.documentSource.body, () => {
           this.recordHistoryChange({ force: false });
-          this.onChange();
+          this.onChange({ siblingDebounce: true });
         }, this.onSelectionChange, {
           ...this.overlayCallbacks,
           onOpenImageLightbox: idx => void this.openImageLightboxAt(idx),
@@ -331,7 +331,7 @@ export class MarkdownEditor {
               this.onChange({ typing: true });
             } else {
               this.recordHistoryChange({ force: false });
-              this.onChange();
+              this.onChange({ siblingDebounce: true });
             }
             if (this.lineNumbersEnabled) this.syncVisualLineNumbers({ immediate: false });
             this.updateVisualLinkPicker();
@@ -382,13 +382,42 @@ export class MarkdownEditor {
     if (this.lineNumbersEnabled && this.mode === 'visual') this.syncVisualLineNumbers({ immediate: true });
     this.sourceElement.readOnly = this.readonly;
     if (this.documentSource && (this.documentSource.prefix || isMdbbcode(path))) this.showProperties();
-    const savedScroll = this.tabHistory?.scrollByMode?.[this.mode];
+    const savedScroll = skipScrollRestore ? null : this.tabHistory?.scrollByMode?.[this.mode];
     if (typeof savedScroll === 'number') {
       const scroller = this.mode === 'source' ? this.sourceElement.scroller : this.mode === 'hybrid' ? this.hybridElement : this.visualElement;
       if (scroller) scroller.scrollTop = savedScroll;
     }
     this.lastRecordedSnapshot = this.captureSnapshot();
     return warning;
+  }
+
+  syncMirrorContent(source) {
+    const scroller = this.mode === 'source' ? this.sourceElement.scroller : this.mode === 'hybrid' ? this.hybridElement : this.visualElement;
+    const scrollTop = scroller?.scrollTop ?? 0;
+    const prevApplying = this.applyingHistory;
+    this.applyingHistory = true;
+    try {
+      if (this.mode === 'source') {
+        const start = Math.min(this.sourceElement.selectionStart, source.length);
+        const end = Math.min(this.sourceElement.selectionEnd, source.length);
+        if (this.sourceElement.live) {
+          this.sourceElement.value = source;
+        } else {
+          this.sourceElement.load(source);
+          this.sourceElement.show();
+        }
+        this.sourceElement.setSelectionRange(start, end);
+        if (this.sourceElement.scroller) this.sourceElement.scroller.scrollTop = scrollTop;
+        this.lastRecordedSnapshot = this.captureSnapshot();
+        return;
+      }
+      this.load(source, this.mode, this.path, { tabHistory: this.tabHistory, skipScrollRestore: true });
+      const nextScroller = this.mode === 'source' ? this.sourceElement.scroller : this.mode === 'hybrid' ? this.hybridElement : this.visualElement;
+      if (nextScroller) nextScroller.scrollTop = scrollTop;
+      this.lastRecordedSnapshot = this.captureSnapshot();
+    } finally {
+      this.applyingHistory = prevApplying;
+    }
   }
 
   updateSourceLinkPicker() {

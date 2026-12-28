@@ -122,7 +122,8 @@ export function jumpToHeadingAndExpand(elements, editor, heading) {
       }
     }
   } else if (editor.mode === 'hybrid' && editor.hybridView) {
-    const shell = elements['hybrid-blocks'].children[heading.blockIndex];
+    const hybridBlocks = editor.hybridBlocks || elements['hybrid-blocks'];
+    const shell = hybridBlocks?.children[heading.blockIndex];
     if (shell) {
       for (const details of shell.querySelectorAll('details:not([open])')) details.open = true;
     }
@@ -138,7 +139,8 @@ export function jumpToOutlineHeading(elements, editor, heading) {
     const targetPos = Math.min(heading.pos + 1, editor.editor.state.doc.content.size);
     editor.editor.chain().focus().setTextSelection(targetPos).run();
   } else if (editor.mode === 'hybrid' && editor.hybridView) {
-    const shell = elements['hybrid-blocks'].children[heading.blockIndex];
+    const hybridBlocks = editor.hybridBlocks || elements['hybrid-blocks'];
+    const shell = hybridBlocks?.children[heading.blockIndex];
     shell?.scrollIntoView({ block: 'start', behavior: 'smooth' });
     editor.hybridView.activate(heading.blockIndex, true, heading.rawOffsetInBlock ?? null);
   } else if (editor.sourceMode()) {
@@ -196,7 +198,11 @@ export class DocumentOutline {
       if (!rail.contains(event.relatedTarget)) popover.hidden = true;
     });
 
-    for (const scroller of [elements['visual-editor'], elements['hybrid-editor'], elements['source-editor-wrap']]) {
+    const scrollers = [
+      elements['visual-editor'], elements['hybrid-editor'], elements['source-editor-wrap'],
+      elements['visual-editor-right'], elements['hybrid-editor-right'], elements['source-editor-wrap-right'],
+    ].filter(Boolean);
+    for (const scroller of scrollers) {
       scroller.addEventListener('scroll', () => this.scheduleScrollSync(), true); // Source scrolls inside its wrapper.
     }
     this.setMode('off', false);
@@ -282,17 +288,20 @@ export class DocumentOutline {
     let nextActive = 0;
 
     if (editor?.mode === 'visual' && editor.editor && !editor.editor.isDestroyed) {
-      const scrollerRect = this.elements['visual-editor'].getBoundingClientRect();
+      const visualEl = editor.visualElement || this.elements['visual-editor'];
+      const scrollerRect = visualEl.getBoundingClientRect();
       const threshold = scrollerRect.top + 36;
       for (let i = 0; i < this.headings.length; i++) {
         const dom = editor.editor.view.nodeDOM(this.headings[i].pos);
         if (dom instanceof Element && dom.getBoundingClientRect().top <= threshold) nextActive = i;
       }
     } else if (editor?.mode === 'hybrid' && editor.hybridView) {
-      const scrollerRect = this.elements['hybrid-editor'].getBoundingClientRect();
+      const hybridEl = editor.hybridElement || this.elements['hybrid-editor'];
+      const hybridBlocks = editor.hybridBlocks || this.elements['hybrid-blocks'];
+      const scrollerRect = hybridEl.getBoundingClientRect();
       const threshold = scrollerRect.top + 36;
       for (let i = 0; i < this.headings.length; i++) {
-        const shell = this.elements['hybrid-blocks'].children[this.headings[i].blockIndex];
+        const shell = hybridBlocks.children[this.headings[i].blockIndex];
         if (shell && shell.getBoundingClientRect().top <= threshold) nextActive = i;
       }
     } else if (editor?.sourceMode()) {

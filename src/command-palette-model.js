@@ -6,7 +6,7 @@ function parentFolderLabel(filePath) {
   return index > 0 ? clean.slice(0, index) : clean;
 }
 
-export function buildPaletteItems({ headings = [], tabs = [], activeTabId = null, mode = 'visual', previewOpen = false, lineNumbers = false, bbcodeTarget = 'nexus' } = {}) {
+export function buildPaletteItems({ headings = [], tabs = [], activeTabId = null, mode = 'visual', previewOpen = false, lineNumbers = false, bbcodeTarget = 'nexus', splitOpen = false, sameFileSplit = false, syncScroll = true } = {}) {
   const targetLabel = bbcodeTarget === 'steam' ? 'Steam' : 'Nexus';
   const commands = [
     {
@@ -60,6 +60,58 @@ export function buildPaletteItems({ headings = [], tabs = [], activeTabId = null
       icon: 'preview',
       keywords: ['preview', 'bbcode', 'split', 'pane', 'toggle'],
     },
+    {
+      id: 'command:toggle-split',
+      group: 'Commands',
+      kind: 'command',
+      action: 'toggle-split',
+      label: splitOpen ? 'Close Split Editor' : 'Split Editor Right',
+      detail: splitOpen ? 'Single Pane' : 'Side By Side',
+      badge: '',
+      shortcut: 'Ctrl+\\',
+      icon: 'split_right',
+      keywords: ['split', 'pane', 'side', 'right', 'dual', 'two', 'columns', 'editor'],
+    },
+    ...(splitOpen ? [
+      {
+        id: 'command:swap-panes',
+        group: 'Commands',
+        kind: 'command',
+        action: 'swap-panes',
+        label: 'Swap Split Panes',
+        detail: 'Left ↔ Right',
+        badge: '',
+        shortcut: '',
+        icon: 'swap_horiz',
+        keywords: ['swap', 'panes', 'split', 'flip', 'left', 'right'],
+      },
+      {
+        id: 'command:focus-other-pane',
+        group: 'Commands',
+        kind: 'command',
+        action: 'focus-other-pane',
+        label: 'Focus Other Pane',
+        detail: 'Switch Active Pane',
+        badge: '',
+        shortcut: 'Ctrl+Shift+\\',
+        icon: 'split_right',
+        keywords: ['focus', 'other', 'pane', 'split', 'switch'],
+      },
+    ] : []),
+    ...(splitOpen && sameFileSplit ? [
+      {
+        id: 'command:toggle-sync-scroll',
+        group: 'Commands',
+        kind: 'command',
+        action: 'toggle-sync-scroll',
+        label: 'Toggle Split Scroll Sync',
+        detail: syncScroll ? 'On' : 'Off',
+        badge: '',
+        shortcut: '',
+        icon: syncScroll ? 'link' : 'link_off',
+        keywords: ['sync', 'scroll', 'lock', 'split', 'pane', 'linked'],
+      },
+    ] : []),
     {
       id: 'command:toggle-line-numbers',
       group: 'Commands',

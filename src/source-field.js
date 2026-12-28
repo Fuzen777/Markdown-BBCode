@@ -142,7 +142,11 @@ export class SourceField {
       extensions: [
         Prec.highest(EditorView.domEventHandlers(handlers)),
         EditorView.domEventHandlers({ copy: copyNothing, cut: copyNothing }),
-        EditorView.contentAttributes.of({ id: 'markdown-source', 'aria-label': 'Markdown Source' }),
+        EditorView.contentAttributes.of(
+          this.host?.id === 'source-editor-wrap'
+            ? { id: 'markdown-source', 'aria-label': 'Markdown Source' }
+            : { 'aria-label': 'Markdown Source' },
+        ),
         this.lockSlot.of(this.lockExtension()),
         markdown({ base: markdownLanguage, addKeymap: false, extensions: [frontMatterSyntax] }),
         syntaxHighlighting(highlightStyle),

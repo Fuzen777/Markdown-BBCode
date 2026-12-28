@@ -1848,7 +1848,7 @@ export class HybridEditor {
   }
 
   updateLineNumberDigits() {
-    const primary = this.scroller?.closest?.('#editor-primary');
+    const primary = this.scroller?.closest?.('.editor-pane-surface, #editor-primary');
     if (!primary) return;
     const totalLines = this.prefixLines + (this.body.match(/\n/g) || []).length + 1;
     primary.style.setProperty('--ln-digits', String(gutterDigits(totalLines)));

@@ -56,15 +56,17 @@ export class LintMarkers {
     this.railTicks.className = 'outline-problem-ticks';
     this.railTicks.setAttribute('aria-hidden', 'true');
     elements['outline-floating-rail']?.append(this.railTicks);
-    const hybrid = elements['hybrid-editor'];
-    hybrid.addEventListener('mouseover', event => {
-      const range = event.target.closest?.('.cm-lint-range');
-      if (range) this.showTooltip(range);
-    });
-    hybrid.addEventListener('mouseout', event => {
-      if (event.target.closest?.('.cm-lint-range') && !this.tooltip.contains(event.relatedTarget)) this.scheduleHide();
-    });
-    hybrid.addEventListener('scroll', () => this.hideTooltip());
+    const hybrids = [elements['hybrid-editor'], elements['hybrid-editor-right']].filter(Boolean);
+    for (const hybrid of hybrids) {
+      hybrid.addEventListener('mouseover', event => {
+        const range = event.target.closest?.('.cm-lint-range');
+        if (range) this.showTooltip(range);
+      });
+      hybrid.addEventListener('mouseout', event => {
+        if (event.target.closest?.('.cm-lint-range') && !this.tooltip.contains(event.relatedTarget)) this.scheduleHide();
+      });
+      hybrid.addEventListener('scroll', () => this.hideTooltip());
+    }
   }
 
   // Applies markers for a ready result when it matches the current text; stale results keep
@@ -99,9 +101,12 @@ export class LintMarkers {
   // ==> Section 2 - Hybrid Gutter Marks And Active-Block Underlines <==
   renderHybrid(editor, located) {
     const view = editor?.mode === 'hybrid' ? editor.hybridView : null;
-    for (const shell of this.elements['hybrid-editor'].querySelectorAll('.hybrid-block.lint-warning, .hybrid-block.lint-error')) shell.classList.remove('lint-warning', 'lint-error');
-    for (const element of this.elements['hybrid-editor'].querySelectorAll('.hybrid-preview .lint-block')) {
-      element.classList.remove('lint-block', 'lint-block-warning', 'lint-block-error');
+    const hybrids = [this.elements['hybrid-editor'], this.elements['hybrid-editor-right']].filter(Boolean);
+    for (const hybrid of hybrids) {
+      for (const shell of hybrid.querySelectorAll('.hybrid-block.lint-warning, .hybrid-block.lint-error')) shell.classList.remove('lint-warning', 'lint-error');
+      for (const element of hybrid.querySelectorAll('.hybrid-preview .lint-block')) {
+        element.classList.remove('lint-block', 'lint-block-warning', 'lint-block-error');
+      }
     }
     if (!view) return;
     const { blockMarks, itemMarks } = hybridMarkerTargets(view.blocks, located);

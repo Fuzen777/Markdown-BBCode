@@ -9,9 +9,22 @@
     <header id="title-bar">
       <div class="header-content">
         <div class="brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="240 240 544 544" width="22" height="22"><path d="M442 292 L394 732 M630 292 L582 732 M308 424 H736 M288 600 H716" fill="none" stroke="currentColor" stroke-width="68" stroke-linecap="round"/></svg></span><strong>Markdown BBCode</strong></div>
-        <div id="tabs" role="tablist" aria-label="Documents"></div>
-        <button id="new" class="title-new-tab" type="button" title="New Document (Ctrl+N)">New</button>
+        <div id="title-tabs-area" class="title-tabs-area">
+          <div id="title-tabs-left" class="title-pane-tabs" data-pane="left" data-pane-focused="true">
+            <div id="tabs" class="tabs-strip" role="tablist" aria-label="Documents"></div>
+            <button id="new" class="title-new-tab" type="button" title="New Document (Ctrl+N)">New</button>
+          </div>
+          <div id="title-tabs-divider" class="title-tabs-divider" aria-hidden="true" hidden></div>
+          <div id="title-tabs-right" class="title-pane-tabs" data-pane="right" data-pane-focused="false" hidden>
+            <div id="tabs-right" class="tabs-strip" role="tablist" aria-label="Right Pane Documents"></div>
+            <button id="new-right" class="title-new-tab" type="button" title="New Document In Right Pane">New</button>
+          </div>
+        </div>
         <div class="title-bar-drag-spacer" aria-hidden="true"></div>
+        <div id="split-title-actions" class="split-title-actions" hidden>
+          <button id="split-swap" class="title-action-btn" type="button" title="Swap Split Panes">Swap Panes</button>
+          <button id="split-close" class="title-action-btn" type="button" title="Close Split View">Close Split</button>
+        </div>
         <button id="update-app" class="update-pill" hidden><span id="update-label">Update Available</span></button>
       </div>
     </header>
@@ -38,28 +51,6 @@
         <button id="settings-open" title="Settings (Ctrl+,)">Settings</button>
       </aside>
       <main>
-        <div class="document-bar">
-          <div class="document-location"><div id="document-path">Recoverable Markdown Draft</div></div>
-          <div id="view-menu-wrap" class="view-menu-wrap">
-            <button id="view-menu-toggle" class="document-bar-toggle" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="view-menu-popover" data-tooltip="View Options">View ▾</button>
-            <div id="view-menu-popover" class="view-menu-popover" role="region" aria-label="View Options" hidden>
-              <div id="viewport-switch" class="mode-switch outline-switch" role="group" aria-label="Viewport Width">
-                <span class="outline-switch-label">Width</span>
-                <button id="viewport-page" type="button" aria-pressed="true" title="Cap Editor Content Width (800px)">Page</button>
-                <button id="viewport-full" type="button" aria-pressed="false" title="Fill Full Editor Viewport">Full</button>
-              </div>
-              <div id="outline-switch" class="mode-switch outline-switch" role="group" aria-label="Outline Mode">
-                <span class="outline-switch-label">Outline</span>
-                <button id="outline-off" type="button" aria-pressed="true" title="Hide Document Outline">Off</button>
-                <button id="outline-floating" type="button" aria-pressed="false" title="Floating Right-Edge Outline">Float</button>
-                <button id="outline-docked" type="button" aria-pressed="false" title="Docked Right Outline Sidebar">Dock</button>
-              </div>
-              <button id="line-numbers-toggle" class="document-bar-toggle" type="button" aria-pressed="false" aria-label="Line Numbers" data-tooltip="Show Line Numbers">Lines</button>
-            </div>
-          </div>
-          <div class="mode-switch" aria-label="Editor Mode"><button id="visual" aria-pressed="true">Visual</button><button id="hybrid" aria-pressed="false">Hybrid</button><button id="source" aria-pressed="false">Source</button></div>
-        </div>
-      <div id="notice" role="status" hidden><span id="notice-text"></span><button id="view-sync-diff" hidden>View Diff</button><button id="dismiss-sync" hidden>Dismiss</button><button id="resolve" hidden>Resolve Conflict</button><button id="close-missing" hidden>Close Tab</button><button id="retry" hidden>Retry Save</button></div>
       <div id="editor-host">
         <div id="format-toolbar" role="toolbar" aria-label="Formatting">
           <select id="heading" aria-label="Paragraph Style"><option value="0">Paragraph</option><option value="1">Heading 1</option><option value="2">Heading 2</option><option value="3">Heading 3</option><option value="4">Heading 4</option><option value="5">Heading 5</option><option value="6">Heading 6</option><option value="mixed" disabled>Mixed</option><option value="other" disabled>Other Block</option></select>
@@ -79,6 +70,7 @@
           <button id="font-menu" aria-label="Font" title="Font" aria-haspopup="menu" aria-pressed="false">Font ▾</button>
           <button data-format="clear" title="Clear Text Formatting">Clear</button>
           <button id="format-show-all" type="button" class="format-show-all" aria-pressed="false" hidden>Show All</button>
+          <span id="format-pane-badge" class="format-pane-badge" hidden></span>
         </div>
         <div id="toolbar-color-menu" class="toolbar-color-menu block-dropdown-menu" role="menu" aria-label="Text Color Options" hidden></div>
         <div id="table-toolbar" role="toolbar" aria-label="Table Controls" hidden>
@@ -94,6 +86,7 @@
           <button type="button" data-table-action="toggleHeaderRow" title="Toggle Header Row">Header Row</button>
           <button type="button" data-table-action="deleteTable" title="Delete Table">Delete Table</button>
         </div>
+        <div id="notice" role="status" hidden><span id="notice-text"></span><button id="view-sync-diff" hidden>View Diff</button><button id="dismiss-sync" hidden>Dismiss</button><button id="resolve" hidden>Resolve Conflict</button><button id="close-missing" hidden>Close Tab</button><button id="retry" hidden>Retry Save</button></div>
         <div id="editor-panes">
           <aside id="folder-sidebar" aria-label="Folder Browser">
             <div class="folder-sidebar-header">
@@ -128,30 +121,69 @@
             <div id="folder-tree" class="folder-tree" role="tree" tabindex="0" aria-label="Workspace Files"></div>
           </aside>
           <div id="folder-resizer" role="separator" aria-orientation="vertical" aria-label="Resize Folder Browser" tabindex="0"></div>
-          <div id="editor-primary" data-viewport="page" data-line-numbers="off">
-            <div id="find-bar" role="search" aria-label="Find And Replace" hidden>
-              <div class="find-row">
-                <input id="find-input" type="text" placeholder="Find…" aria-label="Find Text" spellcheck="false">
-                <span id="find-groups" class="find-groups" hidden></span>
-                <span id="find-count" aria-live="polite"></span>
-                <button id="find-case" type="button" aria-label="Match Case" aria-pressed="false" title="Match Case (Alt+C)">Aa</button>
-                <button id="find-regex" type="button" aria-label="Use Regular Expression" aria-pressed="false" title="Use Regular Expression (Alt+R)">.*</button>
-                <button id="find-regex-help" type="button" aria-label="Regex Cheat Sheet" aria-expanded="false" aria-pressed="false" title="Regex Cheat Sheet">?</button>
-                <button id="find-prev" type="button" aria-label="Previous Match" title="Previous Match (Shift+Enter)">Previous</button>
-                <button id="find-next" type="button" aria-label="Next Match" title="Next Match (Enter)">Next</button>
-                <button id="find-replace-toggle" type="button" aria-expanded="false" aria-pressed="false" title="Show Replace">Replace…</button>
-                <button id="find-close" type="button" aria-label="Close Find" title="Close Find (Escape)">Close</button>
+          <div id="editor-split-area" class="editor-split-area" data-split="false">
+            <div id="editor-primary" class="editor-pane-surface" data-pane="left" data-focused="true" data-viewport="page" data-line-numbers="off">
+              <div class="document-bar">
+                <div class="document-location"><div id="document-path" class="pane-document-path">Recoverable Markdown Draft</div></div>
+                <div id="view-menu-wrap" class="view-menu-wrap">
+                  <button id="view-menu-toggle" class="document-bar-toggle" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="view-menu-popover" data-tooltip="View Options">View ▾</button>
+                  <div id="view-menu-popover" class="view-menu-popover" role="region" aria-label="View Options" hidden>
+                    <div id="viewport-switch" class="mode-switch outline-switch" role="group" aria-label="Viewport Width">
+                      <span class="outline-switch-label">Width</span>
+                      <button id="viewport-page" type="button" aria-pressed="true" title="Cap Editor Content Width (800px)">Page</button>
+                      <button id="viewport-full" type="button" aria-pressed="false" title="Fill Full Editor Viewport">Full</button>
+                    </div>
+                    <div id="outline-switch" class="mode-switch outline-switch" role="group" aria-label="Outline Mode">
+                      <span class="outline-switch-label">Outline</span>
+                      <button id="outline-off" type="button" aria-pressed="true" title="Hide Document Outline">Off</button>
+                      <button id="outline-floating" type="button" aria-pressed="false" title="Floating Right-Edge Outline">Float</button>
+                      <button id="outline-docked" type="button" aria-pressed="false" title="Docked Right Outline Sidebar">Dock</button>
+                    </div>
+                    <button id="line-numbers-toggle" class="document-bar-toggle" type="button" aria-pressed="false" aria-label="Line Numbers" data-tooltip="Show Line Numbers">Lines</button>
+                  </div>
+                </div>
+                <button id="split-sync-scroll-left" class="document-bar-icon-btn" type="button" aria-pressed="true" title="Sync Scroll" hidden>Sync Scroll</button>
+                <button id="split-right-btn" class="document-bar-icon-btn" type="button" title="Split Right (Ctrl+\)">Split Right</button>
+                <div class="mode-switch" aria-label="Editor Mode"><button id="visual" aria-pressed="true">Visual</button><button id="hybrid" aria-pressed="false">Hybrid</button><button id="source" aria-pressed="false">Source</button></div>
               </div>
-              <div id="find-replace-row" class="find-row" hidden>
-                <input id="find-replace-input" type="text" placeholder="Replace With…" aria-label="Replace With" spellcheck="false">
-                <button id="find-replace-one" type="button">Replace</button>
-                <button id="find-replace-all" type="button">Replace All</button>
+              <div id="find-bar" role="search" aria-label="Find And Replace" hidden>
+                <div class="find-row">
+                  <input id="find-input" type="text" placeholder="Find…" aria-label="Find Text" spellcheck="false">
+                  <span id="find-groups" class="find-groups" hidden></span>
+                  <span id="find-count" aria-live="polite"></span>
+                  <button id="find-case" type="button" aria-label="Match Case" aria-pressed="false" title="Match Case (Alt+C)">Aa</button>
+                  <button id="find-regex" type="button" aria-label="Use Regular Expression" aria-pressed="false" title="Use Regular Expression (Alt+R)">.*</button>
+                  <button id="find-regex-help" type="button" aria-label="Regex Cheat Sheet" aria-expanded="false" aria-pressed="false" title="Regex Cheat Sheet">?</button>
+                  <button id="find-prev" type="button" aria-label="Previous Match" title="Previous Match (Shift+Enter)">Previous</button>
+                  <button id="find-next" type="button" aria-label="Next Match" title="Next Match (Enter)">Next</button>
+                  <button id="find-replace-toggle" type="button" aria-expanded="false" aria-pressed="false" title="Show Replace">Replace…</button>
+                  <button id="find-close" type="button" aria-label="Close Find" title="Close Find (Escape)">Close</button>
+                </div>
+                <div id="find-replace-row" class="find-row" hidden>
+                  <input id="find-replace-input" type="text" placeholder="Replace With…" aria-label="Replace With" spellcheck="false">
+                  <button id="find-replace-one" type="button">Replace</button>
+                  <button id="find-replace-all" type="button">Replace All</button>
+                </div>
+                <div id="find-regex-sheet" class="find-regex-sheet" role="region" aria-label="Regex Cheat Sheet" hidden></div>
               </div>
-              <div id="find-regex-sheet" class="find-regex-sheet" role="region" aria-label="Regex Cheat Sheet" hidden></div>
+              <div id="visual-editor" class="visual-editor"></div>
+              <div id="hybrid-editor" class="hybrid-editor" hidden><div id="hybrid-blocks" class="hybrid-blocks"></div></div>
+              <div id="source-editor-wrap" class="source-editor-wrap" hidden></div>
             </div>
-            <div id="visual-editor"></div>
-            <div id="hybrid-editor" hidden><div id="hybrid-blocks"></div></div>
-            <div id="source-editor-wrap" hidden></div>
+            <div id="split-resizer" class="split-resizer" role="separator" aria-orientation="vertical" aria-label="Resize Split Panes" tabindex="0" hidden></div>
+            <div id="editor-secondary" class="editor-pane-surface" data-pane="right" data-focused="false" data-viewport="page" data-line-numbers="off" hidden>
+              <div class="document-bar">
+                <div class="document-location"><div id="document-path-right" class="pane-document-path">Recoverable Markdown Draft</div></div>
+                <div id="view-menu-wrap-right" class="view-menu-wrap">
+                  <button id="view-menu-toggle-right" class="document-bar-toggle" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="view-menu-popover" data-tooltip="View Options">View ▾</button>
+                </div>
+                <button id="split-sync-scroll-right" class="document-bar-icon-btn" type="button" aria-pressed="true" title="Sync Scroll" hidden>Sync Scroll</button>
+                <div class="mode-switch" aria-label="Right Pane Editor Mode"><button id="visual-right" aria-pressed="true">Visual</button><button id="hybrid-right" aria-pressed="false">Hybrid</button><button id="source-right" aria-pressed="false">Source</button></div>
+              </div>
+              <div id="visual-editor-right" class="visual-editor"></div>
+              <div id="hybrid-editor-right" class="hybrid-editor" hidden><div id="hybrid-blocks-right" class="hybrid-blocks"></div></div>
+              <div id="source-editor-wrap-right" class="source-editor-wrap" hidden></div>
+            </div>
             <div id="outline-floating-rail" class="outline-floating-rail" aria-label="Floating Document Outline" hidden>
               <div id="outline-floating-ticks" class="outline-ticks" aria-hidden="true"></div>
               <div id="outline-floating-popover" class="outline-popover" hidden>
@@ -162,6 +194,7 @@
                 <nav id="outline-floating-list" class="outline-list" aria-label="Floating Document Headings"></nav>
               </div>
             </div>
+            <div id="split-drop-zone" class="split-drop-zone" aria-hidden="true" hidden><span>Drop To Split Right</span></div>
           </div>
           <aside id="outline-docked-pane" aria-label="Document Outline" hidden>
             <div class="outline-docked-header">

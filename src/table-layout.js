@@ -30,7 +30,7 @@ function watch(scroll) {
 // Headers stick by CSS alone, except in a table that scrolls sideways: its scroller would catch them. There the header row is
 // moved by an animation held in place, which leaves the editor's DOM untouched.
 function pinHeader(scroll) {
-  const editor = scroll.closest('#visual-editor, #hybrid-editor');
+  const editor = scroll.closest('.visual-editor, .hybrid-editor, #visual-editor, #hybrid-editor');
   const table = scroll.querySelector(':scope > table');
   const header = table?.rows[0];
   if (!editor || !header || header.querySelector(':scope > td')) { scroll.pinned?.cancel(); return; }

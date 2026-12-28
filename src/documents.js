@@ -9,6 +9,7 @@ import { normalizeLigaturesMode } from './ligatures.js';
 import { normalizePreviewTabs } from './tab-strip-model.js';
 import { normalizeLinkHoverPreviews } from './doc-excerpt.js';
 import { normalizeCodeBlockWrap, normalizeCodeBlockMaxLines, DEFAULT_CODE_BLOCK_MAX_LINES } from './code-block-meta.js';
+import { defaultSplitState, normalizeSplitState } from './split-panes-model.js';
 export { normalizeLigaturesMode, normalizePreviewTabs, normalizeLinkHoverPreviews, normalizeCodeBlockWrap, normalizeCodeBlockMaxLines };
 export function normalizeViewportWidth(value) { return value === 'full' ? 'full' : 'page'; }
 export function normalizeBBCodeTarget(value) { return value === 'steam' ? 'steam' : 'nexus'; }
@@ -71,6 +72,7 @@ export class DocumentStore {
     this.lint = normalizeLintSettings();
     this.folderBrowser = folderBrowserState();
     this.activeId = null;
+    this.splitPanes = defaultSplitState();
     this.sessionQueue = Promise.resolve();
     this.saveQueues = new Map();
   }
@@ -127,6 +129,11 @@ export class DocumentStore {
       } catch (error) { documentRecord.error = error; }
     }
     this.activeId = this.documents.find(documentRecord => documentRecord.id === session.activeId && documentRecord.open)?.id || this.documents.find(documentRecord => documentRecord.open)?.id || null;
+    this.splitPanes = normalizeSplitState(session.splitPanes, this.documents);
+    if (this.splitPanes.enabled) {
+      const focusedId = this.splitPanes.panes[this.splitPanes.activePane]?.activeId;
+      if (focusedId) this.activeId = focusedId;
+    }
   }
   snapshot() {
     return {
@@ -148,6 +155,7 @@ export class DocumentStore {
       lint: structuredClone(this.lint),
       folderBrowser: structuredClone(this.folderBrowser),
       activeId: this.activeId,
+      splitPanes: structuredClone(this.splitPanes),
       pendingImports: structuredClone(this.pendingImports),
       documents: this.documents.map(documentRecord => {
         const copy = { ...documentRecord, error: null };

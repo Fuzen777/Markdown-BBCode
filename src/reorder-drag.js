@@ -5,6 +5,9 @@ export function installReorderDrag(host, selector, locate, drop, options = {}) {
   const isChildRow = typeof options.isChildRow === 'function' ? options.isChildRow : null;
   const onDragStart = typeof options.onDragStart === 'function' ? options.onDragStart : null;
   const onDragEnd = typeof options.onDragEnd === 'function' ? options.onDragEnd : null;
+  const onExternalMove = typeof options.onExternalMove === 'function' ? options.onExternalMove : null;
+  const onExternalDrop = typeof options.onExternalDrop === 'function' ? options.onExternalDrop : null;
+  const onExternalClear = typeof options.onExternalClear === 'function' ? options.onExternalClear : null;
   const ignoreSelector = typeof options.ignoreSelector === 'string' && options.ignoreSelector ? options.ignoreSelector : '';
   let gesture = null;
   let indicator = null;
@@ -33,6 +36,7 @@ export function installReorderDrag(host, selector, locate, drop, options = {}) {
     }
     clearIndicator();
     clearDisplacement();
+    onExternalClear?.();
     gesture = null;
     if (wasDragging) onDragEnd?.();
   }
@@ -211,23 +215,31 @@ export function installReorderDrag(host, selector, locate, drop, options = {}) {
     }
     if (gesture.ghost) {
       const ghostX = axis === 'x' ? dx : Math.round(dx * 0.2);
-      const ghostY = axis === 'x' ? 0 : dy;
+      const ghostY = axis === 'x' ? (onExternalMove && Math.abs(dy) > 40 ? dy : 0) : dy;
       gesture.ghost.style.transform = `translate3d(${Math.round(ghostX)}px, ${Math.round(ghostY)}px, 0)`;
     }
     clearIndicator();
     const target = destination(event);
     updateDisplacement(target);
-    if (target) { indicator = target.row; indicator.dataset.dropPosition = target.position; }
+    if (target) {
+      onExternalClear?.();
+      indicator = target.row;
+      indicator.dataset.dropPosition = target.position;
+    } else if (onExternalMove) {
+      onExternalMove(gesture.row, event);
+    }
   });
 
   document.addEventListener('pointerup', event => {
     if (!gesture || event.pointerId !== gesture.id) return;
-    const target = gesture.dragging && destination(event);
+    const wasDragging = gesture.dragging;
+    const target = wasDragging && destination(event);
     const source = gesture.row;
-    skipClick = gesture.dragging;
+    skipClick = wasDragging;
     cancel();
     if (skipClick) setTimeout(() => { skipClick = false; }, 0);
     if (target) drop(source, target);
+    else if (wasDragging && onExternalDrop) onExternalDrop(source, event);
   });
 
   host.addEventListener('click', event => {

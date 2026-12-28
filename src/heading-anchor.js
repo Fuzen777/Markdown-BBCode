@@ -2,7 +2,7 @@
 import { slugifyHeading } from './heading-links.js';
 import { setButtonIcon } from './icons.js';
 
-const HEADINGS = ':is(#visual-editor .tiptap, #hybrid-editor .hybrid-preview) :is(h1, h2, h3, h4, h5, h6)';
+const HEADINGS = ':is(.visual-editor .tiptap, .hybrid-editor .hybrid-preview) :is(h1, h2, h3, h4, h5, h6)';
 const LABEL = 'Copy Heading Link';
 
 // One floating button serves every heading, so documents get no extra elements.

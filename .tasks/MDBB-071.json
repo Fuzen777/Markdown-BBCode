@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-071",
+  "aliases": [],
+  "title": "Add Split Editor Panes",
+  "description": "## Goal\n\nAllow viewing and editing two documents—or the same document in two modes (e.g., Visual + Source)—side-by-side in a 2-pane horizontal split.\n\n## Behavior\n\nModeled on `inkeep/openknowledge` (`editor-panes.ts`, `EditorWorkspace.tsx`), scoped to a 2-pane left/right split with independent tab strips, active-pane focus state, and a draggable resize splitter. Supporting both two different files and two live-synced views of the same file (such as Visual alongside Source).\n\n## Out of Scope\n\nArbitrary recursive N-pane horizontal + vertical split grids.",
+  "type": "feature",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "design",
+    "agent-ready"
+  ],
+  "order": 20000.0,
+  "parent": null,
+  "blocked_by": [
+    "MDBB-078",
+    "MDBB-070"
+  ],
+  "comments": [
+    {
+      "id": "e0190406-afd8-4db2-b8c0-c0876e8024fd",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-27 — Partial)\n\n**Decided**:\n1. **Scope (Split from `@MDBB-056`)**: 2-pane left/right horizontal split supporting independent tab strips, active-pane focus state, and a draggable resize splitter, modeled on `inkeep/openknowledge` (`editor-panes.ts`, `EditorWorkspace.tsx`). Must support both two different files AND two live-synced views of the same file (e.g., Visual + Source). Arbitrary N-pane grids are out of scope.\n2. **Stack Flexibility**: Prefer MDBB's existing stack, while keeping architecture choices open if a focused helper/library clearly reduces complexity.\n\n**Open (needs grill / `ui-lab` mockup before building)**:\n1. How shared chrome (formatting toolbar, document bar, Outline/Lint panel, and live BBCode preview pane) attaches to or tracks the focused pane.\n2. Split / close / swap controls, active-pane focus indicator, and keyboard shortcuts.\n3. Dragging tabs between left and right panes (`src/reorder-drag.js`).\n4. Live synchronization contract when the same document is open in two modes simultaneously (e.g., Visual + Source, undo history ownership, autosave conflict avoidance).\n\n`agent-ready` was intentionally withheld until the UI and multi-pane architecture choices above are confirmed.\n\n**Effort (`xl`)**: Major layout and state refactor affecting tabs, editor instances, shared chrome, sync/autosave, and drag-and-drop.",
+      "created_at": "2026-12-27T07:04:19Z",
+      "updated_at": "2026-12-27T07:04:19Z"
+    },
+    {
+      "id": "ce5e830f-bdd3-43d9-9551-f1c2fdfba0cb",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-27)\n\n1. **Selected Split Layout (Fuzen-Design `markdown-bbcode/split-editor-panes` — Option B: Title-Bar Split Tabs + Shared Format Bar)**:\n   - Keep zero extra vertical chrome when splitting: open tabs remain inside the 38 px title bar (`@MDBB-078`), dividing cleanly into `[Left Pane Tabs +] | [Right Pane Tabs +]` aligned with the vertical pane splitter (Obsidian desktop style), while keeping `#` on the left and `Swap` (`⇄`), `Close Split`, `Theme`, and Windows caption buttons on the right (preserving draggable trailing whitespace inside the title bar).\n   - Keep ONE shared full-width Formatting Toolbar below the title bar tracking whichever pane is focused (with a clear target/mode state). Each pane owns its own slim Document Bar (`breadcrumb`, `View ▾`, `[Visual | Hybrid | Source]`, plus split action).\n2. **Active-Pane Focus Cue (`active-pane-amber-bar: true`)**:\n   - Highlight the focused pane with a 2 px Warm Amber top accent strip, active tab contrast, and slight dimming on the unfocused pane's tab strip.\n3. **Entry Points & Interactions (all confirmed ON)**:\n   - **Drag to Split (`drag-to-split: true`)**: Dragging any tab onto the right-edge drop zone of the editor opens a 2-pane split; dragging tabs between Left and Right pane tab strips moves them across panes (`src/reorder-drag.js`), closing the split automatically when the last tab leaves a pane.\n   - **Buttons & Menus (`split-button-in-docbar: true`)**: Expose a `Split Right` button in the Document Bar, `Split Right` / `Open in Other Pane` in tab and Folder Browser context menus, `Swap` / `Close Split` controls when split, and `Ctrl+\\` shortcut.\n   - **Same-File Sync Scroll (`sync-scroll-same-file: true`)**: Offer linked scroll synchronization (with a lock toggle) when the same document is open in both panes (e.g. Visual + Source).\n4. **Live Same-File Sync, Undo & Global Side Panels**:\n   - Both panes viewing the same document bind to one `DocumentStore` record and one autosave timer; active-pane edits debounce-sync (~150 ms) into the sibling pane without feedback loops or duplicate writes.\n   - Share one per-document `TabHistoryStore` across views of the same file (independent histories for different files).\n   - Outline, Lint, and live BBCode Preview remain single global right-side panels tracking the focused pane's active document.\n\n**Current state**: `src/main.js`, `src/visual-editor.js`, `src/title-bar.js`, and `src/reorder-drag.js` currently assume one active `MarkdownEditor` instance and one `#tabs` container. Blocked by `@MDBB-078` and `@MDBB-070` so 2-pane split builds directly on the revamped 38 px title-bar tab strip and preview-tab / folder-hint model.\n\n**Assumed, not discussed**: Draggable resize splitter clamps pane ratio to 30%–70% and resets to 50/50 on double-click; persist split ratio and pane tab layout in `session.json` recovery. Arbitrary N-pane recursive grids remain out of scope.\n\n**Effort (`xl`)**: Multi-pane state model, dual `MarkdownEditor` lifecycle, splitter-aligned title-bar tab groups, cross-pane tab drag-and-drop, debounced live same-file Visual/Hybrid/Source synchronization, scroll sync, and comprehensive unit + Playwright tests.",
+      "created_at": "2026-12-27T18:47:41Z",
+      "updated_at": "2026-12-27T18:47:41Z"
+    },
+    {
+      "id": "d68f11d5-6fed-4077-970b-c9609a819dbe",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Implementation Summary (2026-12-28)\n\n> [!abstract] TL;DR\n> You can now split the editor into two side-by-side panes to edit two different documents or two live-synced views of the same document (such as Visual alongside Source) without adding extra vertical chrome.\n\n- **What changed**:\n  - Kept tabs inside the 38 px title bar (`Option B`), splitting into Left and Right tab groups aligned above the draggable vertical divider (`30%–70%`, double-click resets `50/50`, persisted in session recovery) with `Swap Panes` and `Close Split` controls on the right.\n  - Kept one shared full-width formatting toolbar below the title bar with a live pane/mode badge (`Left · Visual`, `Right · Source`), while each pane owns its slim Document Bar with `Split Right`, `View ▾`, mode switcher, and a `Sync Scroll` lock toggle when viewing the same file.\n  - Added a 2 px Warm Amber top accent strip on the focused pane, drag-tab-to-right-edge to split, cross-pane tab dragging (auto-closing the split when the last tab leaves a pane), tab & Folder Browser context-menu actions (`Split Right`, `Open In Right Pane`, `Open In Other Pane`, `Move To Other Pane`), `Ctrl+\\` / `Ctrl+Shift+\\` shortcuts, and `F1` Command Palette entries.\n  - Bound same-file views to one document record, one autosave timer, and one shared per-document undo/redo history with feedback-guarded 150 ms debounced live sync and proportional scroll sync; closing one view keeps the file open in the other pane.\n  - Fixed two regressions caught during verification: restored MRU fallback when removing the active tab and restored `findReplace` / `lintMarkers` refresh on mode switches.\n- **Decided autonomously**: Parameterized `id=\"markdown-source\"` strictly to the primary Source pane (keeping accessible `aria-label=\"Markdown Source\"` on both) so dual Source views never create duplicate DOM IDs; used in-place `sourceElement.value` updates during live sibling sync so CodeMirror preserves folds, highlights, and scroll position.\n\n> [!note]- Technical Details\n> - **Implementation**: `src/split-panes-model.js`, `src/assets/icons/split_right.svg`, `src/assets/icons/swap_horiz.svg`, `src/documents.js` (`splitPanes`), `src/shortcuts.js` (`isSplitEditorShortcut`, `isFocusOtherPaneShortcut`), `src/shortcuts-dialog.js`, `src/command-palette-model.js`, `src/icons.js`, `src/title-bar.js`, `src/reorder-drag.js`, `src/visual-editor.js` (`syncMirrorContent`, parameterized containers), `src/source-field.js`, `src/context-menu.js`, `src/heading-anchor.js`, `src/hybrid-editor.js`, `src/table-layout.js`, `src/outline.js`, `src/lint/lint-markers.js`, `src/lint/lint-panel.js`, `src/folder-browser.js`, `index.html`, `src/style.css`, `src/main.js`, `DESIGN.md`, `FEATURES.md`, `tests/split-panes-model.test.js`, `tests/command-palette.test.js`, `tests/split-panes.spec.js`, `tests/folder-browser.spec.js`, `tests/editor.spec.js`. Version bumped `0.3.25` → `0.3.26` across all 5 version files.\n> - **Verification**: `npm run lint` (0 errors), `npm test` (358/358 pass), `npm run build` (clean `v0.3.26`), Playwright: `tests/split-panes.spec.js` **3/3**, Batch A (`block-controls`, `drafts`, `folder-browser`, `hybrid`) **97/99 + 2/2 fixed = 99/99**, Batch B (`editor.spec.js`) **149/150 + 1/1 fixed = 150/150** (252/252 total).\n\n> [!tip] **Now:** Verified locally — marked Done.",
+      "created_at": "2026-12-28T03:25:36Z",
+      "updated_at": "2026-12-28T03:25:36Z"
+    }
+  ],
+  "effort": "xl",
+  "template": "feature",
+  "changelog_entry": "**Split Editor Panes** - Added a 2-pane side-by-side split editor with splitter-aligned title-bar tabs, a shared formatting bar, drag-to-split and cross-pane tab movement, live-synced same-file views with optional scroll sync, and a resizable splitter.",
+  "created_at": "2026-12-27T07:04:02Z",
+  "updated_at": "2026-12-28T03:25:36Z",
+  "closed_at": "2026-12-28T03:25:36Z"
+}
