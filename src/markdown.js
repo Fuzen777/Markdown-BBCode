@@ -17,6 +17,8 @@ import { EditingCraft, PASTED_CONTENT_META } from './editing-craft.js';
 import { getCodeHighlighter, loadCodeHighlighter } from './code-highlight-loader.js';
 import { steamDocumentToBBCodeParts, RAW_HTML_WARNING, RAW_BLOCK_WARNING, WIKI_LINK_WARNING, isHiddenBlock, isRawInlineHtml, withoutRawInlineHtml, isWikiLink, withoutWikiLink, isInlineHtmlComment, withoutNestedHtmlComments } from './steam-bbcode.js';
 import { codeFenceFor, matchOpeningFence, isClosingFence } from './code-fence.js';
+import { parseCodeFenceInfo, serializeCodeFenceInfo } from './code-block-meta.js';
+import { createCodeBlockNodeView } from './code-block-view.js';
 import { MarkdownManager } from '@tiptap/markdown';
 import { VisualListItems, indentAcrossListBoundary } from './visual-list-items.js';
 import { localLinkKind, wikiLinkKind } from './file-link-index.js';
@@ -1158,7 +1160,22 @@ const EditorStarterKit = StarterKit.extend({
       }
       if (extension.name !== 'codeBlock') return extension;
       return extension.extend({
-        addNodeView: () => mermaidNodeView,
+        addAttributes() {
+          return {
+            ...this.parent?.(),
+            title: {
+              default: null,
+              parseHTML: element => element.getAttribute('data-code-title') || null,
+              renderHTML: attributes => (attributes.title ? { 'data-code-title': attributes.title } : {}),
+            },
+            meta: {
+              default: null,
+              parseHTML: element => element.getAttribute('data-code-meta') || null,
+              renderHTML: attributes => (attributes.meta ? { 'data-code-meta': attributes.meta } : {}),
+            },
+          };
+        },
+        addNodeView: () => props => (isMermaidBlock(props.node) ? mermaidNodeView(props) : createCodeBlockNodeView(props)),
         addProseMirrorPlugins() { return [...(this.parent?.() || []), mermaidPlugin()]; },
         renderHTML({ node, HTMLAttributes }) {
           const spec = this.parent?.({ node, HTMLAttributes });
@@ -1170,17 +1187,22 @@ const EditorStarterKit = StarterKit.extend({
         },
         parseMarkdown: (token, helpers) => {
           if (!/^ {0,3}(?:`{3,}|~{3,})/.test(token.raw || '') && token.codeBlockStyle !== 'indented') return [];
-          return helpers.createNode('codeBlock', { language: token.lang || null }, token.text ? [helpers.createTextNode(token.text)] : []);
+          const info = parseCodeFenceInfo(token.lang);
+          return helpers.createNode(
+            'codeBlock',
+            { language: info.language, title: info.title, meta: info.meta },
+            token.text ? [helpers.createTextNode(token.text)] : [],
+          );
         },
         renderMarkdown: (node, helpers) => {
-          const language = node.attrs?.language || '';
+          const info = serializeCodeFenceInfo(node.attrs || {});
           if (!node.content?.length) {
-            const fence = codeFenceFor('', language);
-            return `${fence}${language}\n\n${fence}`;
+            const fence = codeFenceFor('', info);
+            return `${fence}${info}\n\n${fence}`;
           }
           const body = helpers.renderChildren(node.content);
-          const fence = codeFenceFor(body, language);
-          return [`${fence}${language}`, body, fence].join('\n');
+          const fence = codeFenceFor(body, info);
+          return [`${fence}${info}`, body, fence].join('\n');
         },
         addInputRules() {
           return [

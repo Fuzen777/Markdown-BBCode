@@ -946,7 +946,7 @@ export class BlockControls {
   hostPointerDown(event) {
     if (!this.editor.isEditable || event.button !== 0) return;
     if (
-      event.target.closest?.('.properties-panel, .block-controls, .block-menu, .bubble-menu, .multi-block-bar, .link-popover, .code-block-overlay, .image-pill, .table-row-handle, .table-col-handle, .table-add-col, .table-add-row, .callout-title, a, button, input, select, textarea')
+      event.target.closest?.('.properties-panel, .block-controls, .block-menu, .bubble-menu, .multi-block-bar, .link-popover, .code-block-header, .code-lang-popover, .code-block-collapse-footer, .image-pill, .table-row-handle, .table-col-handle, .table-add-col, .table-add-row, .callout-title, a, button, input, select, textarea')
     ) return;
 
     const hostRect = this.host.getBoundingClientRect();

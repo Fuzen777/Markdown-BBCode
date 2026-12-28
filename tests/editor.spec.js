@@ -1237,13 +1237,16 @@ test('code block language/copy bar, image pill/dialog and table row/column drag 
   await setSource(page, '```ini\nbLoad=1\n```\n\n![Old Alt](https://example.com/old.png)\n\nTarget paragraph');
   await page.getByRole('button', { name: 'Visual', exact: true }).click();
 
-  await page.locator('.tiptap pre').hover();
-  const codeOverlay = page.locator('.code-block-overlay');
-  await expect(codeOverlay).toBeVisible();
-  await expect(codeOverlay.getByLabel('Code Block Language', { exact: true })).toHaveValue('ini');
-  await codeOverlay.getByLabel('Code Block Language', { exact: true }).selectOption('lua');
-  await codeOverlay.getByRole('button', { name: 'Copy Code Block', exact: true }).click();
-  await expect(codeOverlay.locator('.code-copy-button')).toContainText('Copied');
+  const codeShell = page.locator('.code-block-shell').first();
+  await expect(codeShell).toHaveAttribute('data-smart-bar', 'attached');
+  const langTrigger = codeShell.getByRole('button', { name: 'Code Block Language', exact: true });
+  await expect(langTrigger).toHaveAttribute('data-language', 'ini');
+  await langTrigger.click();
+  const langSearch = page.getByLabel('Filter Languages', { exact: true });
+  await langSearch.fill('lua');
+  await langSearch.press('Enter');
+  await codeShell.getByRole('button', { name: 'Copy Code Block', exact: true }).click();
+  await expect(codeShell.locator('.code-copy-button')).toContainText('Copied');
 
   await page.getByRole('button', { name: 'Source', exact: true }).click();
   await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource(/```lua/);
@@ -5611,4 +5614,70 @@ test('Windows File Associations are strictly opt-in, support presets, persist, r
   await picker.getByRole('button', { name: 'None', exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.testDesktop.session?.preferences?.fileAssociations)).toEqual([]);
   await expect(picker.getByRole('button', { name: 'Open Windows Default Apps' })).toBeDisabled();
+});
+
+test('MDBB-068: Smart Bar code header, inline title, global Wrap toggle, tall block collapse/auto-expand, and Hybrid parity', async ({ page }) => {
+  const tallLines = Array.from({ length: 55 }, (_, i) => `const line${i + 1} = ${i + 1};`).join('\n');
+  const doc = [
+    '# Header',
+    '',
+    '```javascript title="app.js"',
+    tallLines,
+    '```',
+    '',
+    '```',
+    'bare plain block',
+    '```',
+  ].join('\n');
+  await setSource(page, doc);
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+
+  const labeledShell = page.locator('.code-block-shell').first();
+  const bareShell = page.locator('.code-block-shell').nth(1);
+  await expect(labeledShell).toHaveAttribute('data-smart-bar', 'attached');
+  await expect(bareShell).toHaveAttribute('data-smart-bar', 'floating');
+  await expect(labeledShell.getByRole('button', { name: 'Code Block Title', exact: true })).toHaveText('app.js');
+
+  // Inline title rename persists to fence metadata.
+  await labeledShell.getByRole('button', { name: 'Code Block Title', exact: true }).click();
+  const titleInput = labeledShell.locator('.code-title-input');
+  await titleInput.fill('boot.js');
+  await titleInput.press('Enter');
+  await expect(labeledShell.getByRole('button', { name: 'Code Block Title', exact: true })).toHaveText('boot.js');
+
+  // Global Word Wrap toggle persists and updates #editor-primary[data-code-wrap].
+  const wrapBtn = labeledShell.getByRole('button', { name: 'Toggle Code Block Word Wrap', exact: true });
+  await expect(wrapBtn).toHaveAttribute('aria-pressed', 'true');
+  await wrapBtn.click();
+  await expect(page.locator('#editor-primary')).toHaveAttribute('data-code-wrap', 'off');
+  await expect.poll(() => page.evaluate(() => window.testDesktop.session?.preferences?.codeBlockWrap)).toBe(false);
+
+  // Tall 55-line code block collapses at default 40 lines with Show More / Show Less.
+  await expect(labeledShell).toHaveAttribute('data-collapsed', 'true');
+  const toggleBtn = labeledShell.locator('.code-collapse-toggle');
+  await expect(toggleBtn).toHaveText('Show More');
+  await toggleBtn.click();
+  await expect(labeledShell).toHaveAttribute('data-collapsed', 'false');
+  await expect(toggleBtn).toHaveText('Show Less');
+  await toggleBtn.click();
+  await expect(labeledShell).toHaveAttribute('data-collapsed', 'true');
+
+  // Find/Replace match navigation auto-expands collapsed code blocks.
+  await page.keyboard.press('Control+f');
+  await page.getByPlaceholder('Find').fill('line52');
+  await expect(labeledShell).toHaveAttribute('data-collapsed', 'false');
+  await page.keyboard.press('Escape');
+
+  // Source keeps title metadata intact.
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource(/```javascript title="boot\.js"/);
+
+  // Hybrid inactive preview parity.
+  await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  const hybridShell = page.locator('.hybrid-preview .code-block-shell').first();
+  await expect(hybridShell).toHaveAttribute('data-smart-bar', 'attached');
+  await expect(hybridShell.getByRole('button', { name: 'Code Block Title', exact: true })).toHaveText('boot.js');
+  await expect(hybridShell).toHaveAttribute('data-collapsed', 'true');
+  await hybridShell.locator('.code-collapse-toggle').click();
+  await expect(hybridShell).toHaveAttribute('data-collapsed', 'false');
 });

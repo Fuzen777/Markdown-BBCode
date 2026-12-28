@@ -8,7 +8,8 @@ import { normalizeLinkSearchSettings } from './file-link-index.js';
 import { normalizeLigaturesMode } from './ligatures.js';
 import { normalizePreviewTabs } from './tab-strip-model.js';
 import { normalizeLinkHoverPreviews } from './doc-excerpt.js';
-export { normalizeLigaturesMode, normalizePreviewTabs, normalizeLinkHoverPreviews };
+import { normalizeCodeBlockWrap, normalizeCodeBlockMaxLines, DEFAULT_CODE_BLOCK_MAX_LINES } from './code-block-meta.js';
+export { normalizeLigaturesMode, normalizePreviewTabs, normalizeLinkHoverPreviews, normalizeCodeBlockWrap, normalizeCodeBlockMaxLines };
 export function normalizeViewportWidth(value) { return value === 'full' ? 'full' : 'page'; }
 export function normalizeBBCodeTarget(value) { return value === 'steam' ? 'steam' : 'nexus'; }
 export function normalizeOutlineMode(value) { return value === 'floating' || value === 'docked' ? value : 'off'; }
@@ -59,7 +60,7 @@ export class DocumentStore {
     this.onExternalSync = onExternalSync;
     this.documents = [];
     this.pendingImports = [];
-    this.preferences = { ...colorPreferences(), dismissedPrompts: {}, findRegexSheet: false, linkSearch: normalizeLinkSearchSettings(), linkHoverPreviews: true, tabCloseButton: 'hover', previewTabs: true, fileAssociations: [], ligatures: 'aesthetic', whatsNew: normalizeWhatsNewPreferences(), updateMode: 'notify' };
+    this.preferences = { ...colorPreferences(), dismissedPrompts: {}, findRegexSheet: false, linkSearch: normalizeLinkSearchSettings(), linkHoverPreviews: true, codeBlockWrap: true, codeBlockMaxLines: DEFAULT_CODE_BLOCK_MAX_LINES, tabCloseButton: 'hover', previewTabs: true, fileAssociations: [], ligatures: 'aesthetic', whatsNew: normalizeWhatsNewPreferences(), updateMode: 'notify' };
     this.viewportWidth = 'page';
     this.bbcodeTarget = 'nexus';
     this.outlineMode = 'off';
@@ -82,7 +83,7 @@ export class DocumentStore {
       this.pendingImports = session.documents.filter(documentRecord => documentRecord.content).map(documentRecord => ({ id: documentRecord.id, name: documentName(documentRecord), path: documentRecord.path, content: documentRecord.content }));
       return;
     }
-    this.preferences = { ...colorPreferences(session.preferences), dismissedPrompts: normalizeDismissedPrompts(session.preferences?.dismissedPrompts), findRegexSheet: Boolean(session.preferences?.findRegexSheet), linkSearch: normalizeLinkSearchSettings(session.preferences?.linkSearch), linkHoverPreviews: normalizeLinkHoverPreviews(session.preferences?.linkHoverPreviews), tabCloseButton: normalizeTabCloseButton(session.preferences?.tabCloseButton), previewTabs: normalizePreviewTabs(session.preferences?.previewTabs), fileAssociations: normalizeFileAssociations(session.preferences?.fileAssociations), ligatures: normalizeLigaturesMode(session.preferences?.ligatures), whatsNew: normalizeWhatsNewPreferences(session.preferences?.whatsNew), updateMode: normalizeUpdateMode(session.preferences?.updateMode) };
+    this.preferences = { ...colorPreferences(session.preferences), dismissedPrompts: normalizeDismissedPrompts(session.preferences?.dismissedPrompts), findRegexSheet: Boolean(session.preferences?.findRegexSheet), linkSearch: normalizeLinkSearchSettings(session.preferences?.linkSearch), linkHoverPreviews: normalizeLinkHoverPreviews(session.preferences?.linkHoverPreviews), codeBlockWrap: normalizeCodeBlockWrap(session.preferences?.codeBlockWrap), codeBlockMaxLines: normalizeCodeBlockMaxLines(session.preferences?.codeBlockMaxLines), tabCloseButton: normalizeTabCloseButton(session.preferences?.tabCloseButton), previewTabs: normalizePreviewTabs(session.preferences?.previewTabs), fileAssociations: normalizeFileAssociations(session.preferences?.fileAssociations), ligatures: normalizeLigaturesMode(session.preferences?.ligatures), whatsNew: normalizeWhatsNewPreferences(session.preferences?.whatsNew), updateMode: normalizeUpdateMode(session.preferences?.updateMode) };
     this.viewportWidth = normalizeViewportWidth(session.viewportWidth);
     this.bbcodeTarget = normalizeBBCodeTarget(session.bbcodeTarget);
     this.outlineMode = normalizeOutlineMode(session.outlineMode);

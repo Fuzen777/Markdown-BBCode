@@ -482,8 +482,50 @@ dialog p { line-height: 1.6; white-space: pre-wrap; max-height: 50vh; overflow: 
 .file-link-path { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .file-link-empty { padding: 8px 10px; font-size: 12px; color: var(--muted); }
 .code-lang-select { font-size: 12px; padding: 2px 6px; }
-.code-copy-button { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; font-size: 12px; border-color: transparent; background: transparent; color: var(--text-secondary); }
-.code-copy-button:hover { background: var(--control); color: var(--text); border-color: transparent; }
+.code-copy-button { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; font-size: 11.5px; border-color: transparent; background: transparent; color: var(--text-secondary); border-radius: 5px; }
+.code-copy-button:hover { background: var(--active-fill); color: var(--text); border-color: transparent; }
+
+.code-block-shell { position: relative; margin: 12px 0; border: 1px solid var(--border); border-radius: 8px; background: var(--control); overflow: hidden; }
+.code-block-shell .code-block-body { position: relative; overflow: auto; }
+.code-block-shell .code-block-body > pre { margin: 0; border: 0; border-radius: 0; background: transparent; padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+#editor-primary[data-code-wrap="off"] .code-block-shell .code-block-body > pre { white-space: pre; overflow-wrap: normal; overflow-x: auto; }
+.code-block-shell[data-collapsed="true"] .code-block-body { overflow: hidden; }
+
+.code-block-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 30px; padding: 0 8px; background: color-mix(in srgb, var(--surface) 78%, var(--control)); border-bottom: 1px solid var(--border); font: 12px/1 var(--font-ui); user-select: none; }
+.code-block-header-left, .code-block-header-right { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.code-block-shell[data-smart-bar="floating"] .code-block-header { position: absolute; top: 5px; right: 6px; z-index: 6; height: 26px; padding: 0 4px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); box-shadow: var(--shadow-float); opacity: 0; pointer-events: none; transition: opacity .12s ease; }
+.code-block-shell[data-smart-bar="floating"]:hover .code-block-header,
+.code-block-shell[data-smart-bar="floating"]:focus-within .code-block-header { opacity: 1; pointer-events: auto; }
+
+.code-lang-trigger { display: inline-flex; align-items: center; gap: 2px; height: 22px; padding: 0 4px 0 7px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--text-secondary); font: 500 11.5px/1 var(--font-ui); }
+.code-lang-trigger:hover { background: var(--active-fill); color: var(--text); border-color: transparent; }
+.code-lang-caret { width: 15px; height: 15px; display: inline-flex; align-items: center; justify-content: center; }
+.code-lang-caret svg { width: 15px; height: 15px; }
+.code-title-button { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; height: 22px; padding: 0 6px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--text); font: 500 11.5px/1 var(--font-mono); }
+.code-title-button:hover { background: var(--active-fill); border-color: transparent; }
+.code-title-button.empty { color: var(--muted); opacity: 0; transition: opacity .12s ease; font-family: var(--font-ui); font-weight: 400; }
+.code-block-shell:hover .code-title-button.empty,
+.code-block-shell:focus-within .code-title-button.empty { opacity: 1; }
+.code-title-input { width: 160px; height: 22px; padding: 0 6px; border: 1px solid var(--accent); border-radius: 5px; background: var(--surface); color: var(--text); font: 11.5px/1 var(--font-mono); outline: none; }
+
+.code-wrap-button.icon-button { width: 24px; height: 22px; padding: 2px; border-color: transparent; background: transparent; color: var(--muted); border-radius: 5px; }
+.code-wrap-button.icon-button:hover { background: var(--active-fill); color: var(--text); border-color: transparent; }
+.code-wrap-button.icon-button[aria-pressed="true"] { background: var(--active-fill); color: var(--text); }
+.code-wrap-button .material-icon { width: 15px; height: 15px; }
+
+.code-lang-popover { position: fixed; z-index: 60; width: 196px; padding: 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: var(--shadow-float); display: flex; flex-direction: column; gap: 4px; }
+.code-lang-search { width: 100%; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--control); color: var(--text); font: 12px var(--font-ui); outline: none; }
+.code-lang-search:focus { border-color: var(--accent); }
+.code-lang-list { max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; }
+.code-lang-option { display: flex; align-items: center; width: 100%; padding: 5px 8px; border: 0; border-radius: 5px; background: transparent; color: var(--text-secondary); font: 12px var(--font-ui); text-align: left; }
+.code-lang-option[aria-selected="true"], .code-lang-option:hover { background: var(--control); color: var(--text); }
+.code-lang-option.current { color: var(--signature-text); font-weight: 600; }
+.code-lang-empty { padding: 8px; font-size: 12px; color: var(--muted); text-align: center; }
+
+.code-block-collapse-footer { position: relative; display: flex; align-items: center; justify-content: center; padding: 6px 8px; background: var(--control); border-top: 1px solid var(--border); user-select: none; }
+.code-block-shell[data-collapsed="true"] .code-block-collapse-footer::before { content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: 42px; background: linear-gradient(to bottom, transparent, var(--control)); pointer-events: none; }
+.code-collapse-toggle { padding: 3px 10px; font-size: 11.5px; font-weight: 500; border-radius: 5px; background: var(--surface); border: 1px solid var(--border); color: var(--text-secondary); }
+.code-collapse-toggle:hover { color: var(--text); border-color: var(--accent); }
 .image-dialog-fields { display: flex; flex-direction: column; gap: 12px; margin-bottom: 10px; }
 .image-dialog-fields label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--text-secondary); }
 .image-dialog-fields input { width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--control); color: var(--text); }

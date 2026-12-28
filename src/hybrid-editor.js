@@ -28,6 +28,8 @@ import {
 import { codeFenceFor } from './code-fence.js';
 import { findDetailedMatches, splitMatchRanges, searchSliceClasses } from './find-replace.js';
 import { getCodeHighlighter, loadCodeHighlighter } from './code-highlight-loader.js';
+import { enhancePreviewCodeBlocks, refreshPreviewCodeBlocks } from './code-block-view.js';
+import { updateRawCodeFenceInfo } from './code-block-meta.js';
 import { replaceMarkdownImageAt, loadImageViaProxy, reloadImageSafely } from './image-loader.js';
 import { MAX_HISTORY_STEPS } from './tab-history.js';
 import { computeBlockStartLines, gutterDigits } from './line-numbers.js';
@@ -718,6 +720,32 @@ export class HybridEditor {
     }, 150);
   }
 
+  refreshCodeBlockPrefs() {
+    refreshPreviewCodeBlocks(this.host);
+  }
+
+  updateCodeFenceInBlock(blockIndex, patch) {
+    if (this.readonly || blockIndex < 0 || blockIndex >= this.blocks.length) return false;
+    const block = this.blocks[blockIndex];
+    const nextRaw = updateRawCodeFenceInfo(block.raw, patch);
+    if (!nextRaw || nextRaw === block.raw) return false;
+    this.remember(true);
+    const delta = nextRaw.length - block.raw.length;
+    this.body = this.body.slice(0, block.start) + nextRaw + this.body.slice(block.end);
+    block.raw = nextRaw;
+    block.end += delta;
+    for (let next = blockIndex + 1; next < this.blocks.length; next++) {
+      this.blocks[next].start += delta;
+      this.blocks[next].end += delta;
+    }
+    const preview = this.host.children[blockIndex]?.querySelector('.hybrid-preview');
+    if (preview) this.renderPreviewContent(preview, block, blockIndex);
+    else this.render(null, false, null, { preserveScroll: true });
+    this.buildUnits();
+    this.onChange();
+    return true;
+  }
+
   hideImagePopover() {
     clearTimeout(this.imageHideTimer);
     this.hoveredImageData = null;
@@ -1207,6 +1235,14 @@ export class HybridEditor {
       this.highlightPreviewElement(preview);
       layOutPreviewTables(preview);
       showPreviewDiagrams(preview);
+      enhancePreviewCodeBlocks(preview, {
+        rawBlock: block.raw,
+        getPrefs: () => this.callbacks.getCodeBlockPrefs?.() || { wrap: true, maxLines: 40 },
+        onToggleWrap: () => this.callbacks.onToggleCodeBlockWrap?.(),
+        onUpdateFence: patch => this.updateCodeFenceInBlock(index, patch),
+        createIcon,
+        isEditable: () => !this.readonly,
+      });
       showPreviewMath(preview);
       for (const img of preview.querySelectorAll('img:not(.ProseMirror-separator)')) {
         if (img.complete && img.naturalWidth === 0 && img.getAttribute('src')) {
@@ -4196,6 +4232,8 @@ export class HybridEditor {
     const shell = this.host.children[blockIndex];
     const activePreviewEl = shell?.querySelector('.hybrid-preview .search-match-active');
     if (activePreviewEl) {
+      const collapsedCode = activePreviewEl.closest('.code-block-shell[data-collapsed="true"]');
+      collapsedCode?.querySelector(':scope > .code-block-collapse-footer > .code-collapse-toggle')?.click();
       let ancestor = activePreviewEl.closest('details');
       while (ancestor) {
         ancestor.open = true;

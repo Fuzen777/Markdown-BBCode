@@ -3,7 +3,7 @@ import { keepLineEndings } from './line-endings.js';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
-import { DocumentStore, documentName, pathKey, outputPath, normalizeViewportWidth, normalizeBBCodeTarget, normalizeOutlineMode, normalizeLineNumbers, normalizeAutoSyncMdbbcodeTxt, normalizePropertiesPanel, normalizeTabCloseButton, normalizePreviewTabs, normalizeFileAssociations, normalizeLinkHoverPreviews, normalizeLigaturesMode, normalizeWhatsNewPreferences, normalizeUpdateMode, propertiesPanelCollapsed } from './documents.js';
+import { DocumentStore, documentName, pathKey, outputPath, normalizeViewportWidth, normalizeBBCodeTarget, normalizeOutlineMode, normalizeLineNumbers, normalizeAutoSyncMdbbcodeTxt, normalizePropertiesPanel, normalizeTabCloseButton, normalizePreviewTabs, normalizeFileAssociations, normalizeLinkHoverPreviews, normalizeCodeBlockWrap, normalizeCodeBlockMaxLines, normalizeLigaturesMode, normalizeWhatsNewPreferences, normalizeUpdateMode, propertiesPanelCollapsed } from './documents.js';
 import { isMarkdownPreviewTarget, extractDocExcerpt } from './doc-excerpt.js';
 import { computeTabFolderHints, resolvePreviewOpenPlan, wheelScrollDelta } from './tab-strip-model.js';
 import { createWhatsNewController } from './whats-new.js';
@@ -676,6 +676,12 @@ function renderLineNumbers() {
     toggle.setAttribute('aria-pressed', String(enabled));
     toggle.dataset.tooltip = enabled ? 'Hide Line Numbers' : 'Show Line Numbers';
   }
+}
+
+function renderCodeBlockPrefs() {
+  const wrap = normalizeCodeBlockWrap(store.preferences.codeBlockWrap);
+  if (elements['editor-primary']) elements['editor-primary'].dataset.codeWrap = wrap ? 'on' : 'off';
+  editor?.setCodeBlockPrefs?.();
 }
 
 function visibleTabs() {
@@ -1834,6 +1840,8 @@ function settingsHost() {
       collapseSiblings: Boolean(store.folderBrowser.collapseSiblings),
       linkSearch: normalizeLinkSearchSettings(store.preferences.linkSearch),
       linkHoverPreviews: normalizeLinkHoverPreviews(store.preferences.linkHoverPreviews),
+      codeBlockWrap: normalizeCodeBlockWrap(store.preferences.codeBlockWrap),
+      codeBlockMaxLines: normalizeCodeBlockMaxLines(store.preferences.codeBlockMaxLines),
       lint: store.lint,
       project: store.lint.enabled ? projectLintState : null,
       dismissedPrompts: store.preferences.dismissedPrompts,
@@ -1848,6 +1856,18 @@ function settingsHost() {
     setLinkHoverPreviews: enabled => runAction(async () => {
       store.preferences.linkHoverPreviews = normalizeLinkHoverPreviews(enabled);
       clearLinkExcerptCache();
+      settingsDialog?.sync();
+      await persist();
+    }),
+    setCodeBlockWrap: enabled => runAction(async () => {
+      store.preferences.codeBlockWrap = normalizeCodeBlockWrap(enabled);
+      renderCodeBlockPrefs();
+      settingsDialog?.sync();
+      await persist();
+    }),
+    setCodeBlockMaxLines: maxLines => runAction(async () => {
+      store.preferences.codeBlockMaxLines = normalizeCodeBlockMaxLines(maxLines);
+      renderCodeBlockPrefs();
       settingsDialog?.sync();
       await persist();
     }),
@@ -3106,6 +3126,16 @@ async function initialize() {
       onEditImage: target => runAction(() => openImageDialog(target)),
       onInsertImage: () => runAction(() => openImageDialog()),
       fetchRemoteImage: url => backend.fetchRemoteImage(url),
+      getCodeBlockPrefs: () => ({
+        wrap: normalizeCodeBlockWrap(store.preferences.codeBlockWrap),
+        maxLines: normalizeCodeBlockMaxLines(store.preferences.codeBlockMaxLines),
+      }),
+      onToggleCodeBlockWrap: () => runAction(async () => {
+        store.preferences.codeBlockWrap = !normalizeCodeBlockWrap(store.preferences.codeBlockWrap);
+        renderCodeBlockPrefs();
+        settingsDialog?.sync();
+        await persist();
+      }),
       onRendered: () => { if (lintMarkers) syncLintMarkers(); },
       getPropertiesCollapsed: () => propertiesPanelCollapsed(store.propertiesPanel),
       // Only the Remember behaviour keeps the toggled state; the fixed behaviours reapply on every open.
@@ -3688,6 +3718,7 @@ async function initialize() {
   runtimeInfo = await backend.runtimeInfo().catch(() => runtimeInfo);
   await store.restore();
   renderLineNumbers();
+  renderCodeBlockPrefs();
   editor.setLineNumbers(normalizeLineNumbers(store.lineNumbers));
   editor.setLigaturesMode(normalizeLigaturesMode(store.preferences.ligatures));
   findReplace.setSavedCheatSheetOpen(Boolean(store.preferences.findRegexSheet));

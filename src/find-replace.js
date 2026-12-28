@@ -573,6 +573,8 @@ export class FindReplaceController {
           closedToggle?.querySelector(':scope > .toggle-chevron')?.click();
           const collapsedCallout = active.closest('[data-callout-body][hidden]')?.closest('.callout');
           collapsedCallout?.querySelector(':scope > .callout-title > button[aria-label="Toggle Callout"]:not([hidden])')?.click();
+          const collapsedCode = active.closest('.code-block-shell[data-collapsed="true"]');
+          collapsedCode?.querySelector(':scope > .code-block-collapse-footer > .code-collapse-toggle')?.click();
           active.scrollIntoView({ block: 'center', inline: 'nearest' });
         });
       }

@@ -27,6 +27,8 @@ import { keepLineEndings } from './line-endings.js';
 import { ligaturesPluginKey, normalizeLigaturesMode, matchLigatureAtEnd, isMarkdownLigatureExcludedAt } from './ligatures.js';
 import { firstLineCenter } from './first-line.js';
 import { countPrefixLines, computeVisualBlockStartLines, gutterDigits } from './line-numbers.js';
+import { setCodeBlockViewHost, refreshAllCodeBlockViews } from './code-block-view.js';
+import { createIcon } from './icons.js';
 
 let propertiesModule = null;
 let propertiesLoading = null;
@@ -61,6 +63,11 @@ export class MarkdownEditor {
     this.onSelectionChange = onSelectionChange;
     this.onBubbleCommand = onBubbleCommand;
     this.overlayCallbacks = overlayCallbacks;
+    setCodeBlockViewHost({
+      getPrefs: () => this.overlayCallbacks.getCodeBlockPrefs?.() || { wrap: true, maxLines: 40 },
+      onToggleWrap: () => this.overlayCallbacks.onToggleCodeBlockWrap?.(),
+      createIcon,
+    });
     this.mode = 'source';
     this.readonly = false;
     this.sourceElement = new SourceField(sourceHost, {
@@ -1321,6 +1328,11 @@ export class MarkdownEditor {
       this.editor.view.dispatch(this.editor.state.tr.setMeta(ligaturesPluginKey, { mode: this.ligaturesMode }));
     }
     this.hybridView?.setLigaturesMode?.(this.ligaturesMode);
+  }
+
+  setCodeBlockPrefs() {
+    refreshAllCodeBlockViews();
+    this.hybridView?.refreshCodeBlockPrefs?.();
   }
 
   setLineNumbers(enabled) {

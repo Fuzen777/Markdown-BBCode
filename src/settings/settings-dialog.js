@@ -5,6 +5,7 @@ import { setButtonIcon } from '../icons.js';
 import { DISMISSABLE_PROMPTS } from '../prompts.js';
 import { LINT_PRESETS, LINT_DEBOUNCE_RANGE, LINT_LARGE_FILE_RANGE, BBCODE_SCOPES, FILE_TYPE_RULE_NOTES, clampInteger, resolveBaseLintConfig } from '../lint/lint-config.js';
 import { LINK_DEPTH_RANGE, LINK_UP_RANGE } from '../file-link-index.js';
+import { CODE_BLOCK_MAX_LINES_RANGE, DEFAULT_CODE_BLOCK_MAX_LINES } from '../code-block-meta.js';
 import {
   LINT_CATEGORIES, buildRuleCatalog, ruleMatchesSearch, resolveRuleState, overrideForState, withOverride,
   optionInputValue, parseOptionInput, withOption,
@@ -255,6 +256,7 @@ export class SettingsDialog {
     const linkSearch = state.linkSearch || { maxDepth: 5, maxUp: 1 };
     const depthField = this.numberField('Subfolder Depth', 'levels', linkSearch.maxDepth, LINK_DEPTH_RANGE, maxDepth => this.host.setLinkSearch({ maxDepth }), 1);
     const upField = this.numberField('Parent Folders Up', 'folders', linkSearch.maxUp, LINK_UP_RANGE, maxUp => this.host.setLinkSearch({ maxUp }), 1);
+    const codeMaxLinesField = this.numberField('Code Block Max Lines', 'lines', state.codeBlockMaxLines ?? DEFAULT_CODE_BLOCK_MAX_LINES, CODE_BLOCK_MAX_LINES_RANGE, maxLines => this.host.setCodeBlockMaxLines(maxLines), 5);
     const assocHost = element('div', { className: 'settings-file-associations' });
     this.fileAssociationsPicker = createFileAssociationsPicker({
       appName: 'Markdown BBCode',
@@ -289,6 +291,8 @@ export class SettingsDialog {
       settingRow('Preview Tabs', segmented('Preview Tabs', [['on', 'On'], ['off', 'Off']], state.previewTabs === false ? 'off' : 'on', value => this.host.setPreviewTabs(value === 'on')), 'Single-clicking in Files reuses one italic Preview Tab until edited, double-clicked, dragged, or pinned.'),
       settingRow('Collapse Sibling Folders', segmented('Collapse Sibling Folders', [['off', 'Off'], ['on', 'On']], state.collapseSiblings ? 'on' : 'off', value => this.host.setCollapseSiblings(value === 'on')), 'Collapse open sibling folders in the Files sidebar when expanding another folder.'),
       settingRow('Ligatures', segmented('Ligatures', [['off', 'Off'], ['replace', 'Replace'], ['aesthetic', 'Aesthetic']], state.ligatures || 'aesthetic', value => this.host.setLigatures(value)), 'Render or replace sequences like ->, ---, and != (Aesthetic keeps raw Markdown; Replace converts as you type with Backspace revert).'),
+      settingRow('Code Block Word Wrap', segmented('Code Block Word Wrap', [['on', 'On'], ['off', 'Off']], state.codeBlockWrap === false ? 'off' : 'on', value => this.host.setCodeBlockWrap(value === 'on')), 'Wrap long lines inside code blocks instead of scrolling horizontally.'),
+      settingRow('Code Block Max Lines', codeMaxLinesField, 'Collapse taller code blocks with a Show More button (0 turns collapse off).'),
       element('div', { className: 'settings-section-header' }, [element('h3', { text: 'File Linking (@ / [[)' })]),
       settingRow('Subfolder Depth', depthField, 'Maximum subfolders below the workspace root to index (0–12).'),
       settingRow('Parent Folders Up', upField, 'Parent folders above the current file or unlocked root to include (0–6). Ignored when locked.'),

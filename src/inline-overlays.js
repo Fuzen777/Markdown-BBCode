@@ -1,38 +1,10 @@
-// ==> Section 1 - Inline Link, Code Block And Image Overlays <==
-import { setButtonIcon, createIcon } from './icons.js';
+// ==> Section 1 - Inline Link And Image Overlays <==
+import { setButtonIcon } from './icons.js';
 import { loadImageViaProxy, reloadImageSafely } from './image-loader.js';
 import { createLinkExcerptController, LINK_HIDE_DELAY_MS } from './link-preview-card.js';
 
 const isLocalHref = href => Boolean(href) && !/^(?:https?:\/\/|mailto:|#)/i.test(href);
 const isFolderHref = href => isLocalHref(href) && href.split(/[?#]/)[0].endsWith('/');
-
-const codeLanguages = [
-  ['', 'Plain Text'],
-  ['ini', 'INI'],
-  ['lua', 'Lua'],
-  ['papyrus', 'Papyrus'],
-  ['xml', 'XML'],
-  ['json', 'JSON'],
-  ['yaml', 'YAML'],
-  ['toml', 'TOML'],
-  ['javascript', 'JavaScript'],
-  ['typescript', 'TypeScript'],
-  ['python', 'Python'],
-  ['bash', 'Bash'],
-  ['mermaid', 'Mermaid'],
-  ['powershell', 'PowerShell'],
-  ['css', 'CSS'],
-  ['html', 'HTML'],
-  ['markdown', 'Markdown'],
-  ['sql', 'SQL'],
-  ['c', 'C'],
-  ['cpp', 'C++'],
-  ['csharp', 'C#'],
-  ['rust', 'Rust'],
-  ['bbcode', 'BBCode'],
-  ['diff', 'Diff'],
-  ['batch', 'Batch'],
-];
 
 export class InlineOverlays {
   constructor(editor, host, callbacks = {}) {
@@ -42,18 +14,14 @@ export class InlineOverlays {
     this.hoveredLink = null;
     this.activeLinkData = null;
     this.lastLinkAnchorRect = null;
-    this.hoveredCodePre = null;
-    this.activeCodePos = null;
     this.hoveredImage = null;
     this.activeImagePos = null;
     this.linkHideTimer = null;
-    this.codeHideTimer = null;
     this.imageHideTimer = null;
 
     this.linkPopover = this.createLinkPopover();
-    this.codeOverlay = this.createCodeOverlay();
     this.imageOverlay = this.createImageOverlay();
-    document.body.append(this.linkPopover, this.codeOverlay, this.imageOverlay);
+    document.body.append(this.linkPopover, this.imageOverlay);
 
     this.boundMove = event => this.pointerMove(event);
     this.boundScroll = () => this.update();
@@ -65,7 +33,6 @@ export class InlineOverlays {
       if (event.key === 'Escape') {
         this.hoveredImage = null;
         this.hoveredLink = null;
-        this.hoveredCodePre = null;
         this.hideAll();
       }
     };
@@ -163,53 +130,6 @@ export class InlineOverlays {
     popover.addEventListener('pointerenter', () => clearTimeout(this.linkHideTimer));
     popover.addEventListener('pointerleave', () => this.scheduleHideLink());
     return popover;
-  }
-
-  createCodeOverlay() {
-    const bar = document.createElement('div');
-    bar.className = 'code-block-overlay';
-    bar.hidden = true;
-
-    this.codeLangSelect = document.createElement('select');
-    this.codeLangSelect.className = 'code-lang-select';
-    this.codeLangSelect.setAttribute('aria-label', 'Code Block Language');
-    for (const [value, label] of codeLanguages) this.codeLangSelect.add(new Option(label, value));
-    this.codeLangSelect.onchange = () => {
-      if (!this.editor.isEditable || typeof this.activeCodePos !== 'number') return;
-      const node = this.editor.state.doc.nodeAt(this.activeCodePos);
-      if (!node || node.type.name !== 'codeBlock') return;
-      this.editor.view.dispatch(
-        this.editor.state.tr.setNodeMarkup(this.activeCodePos, undefined, {
-          ...node.attrs,
-          language: this.codeLangSelect.value || null,
-        }),
-      );
-    };
-
-    this.codeCopyBtn = document.createElement('button');
-    this.codeCopyBtn.type = 'button';
-    this.codeCopyBtn.className = 'code-copy-button';
-    this.codeCopyBtn.setAttribute('aria-label', 'Copy Code Block');
-    this.codeCopyBtn.onmousedown = event => event.preventDefault();
-    const copyLabel = document.createElement('span');
-    copyLabel.textContent = 'Copy';
-    this.codeCopyLabel = copyLabel;
-    this.codeCopyBtn.append(createIcon('content_copy'), copyLabel);
-    this.codeCopyBtn.onclick = () => {
-      if (typeof this.activeCodePos !== 'number') return;
-      const node = this.editor.state.doc.nodeAt(this.activeCodePos);
-      if (!node) return;
-      navigator.clipboard?.writeText(node.textContent || '').catch(() => {});
-      this.codeCopyLabel.textContent = 'Copied';
-      clearTimeout(this.copiedTimer);
-    this.linkExcerpt?.clear();
-      this.copiedTimer = setTimeout(() => { this.codeCopyLabel.textContent = 'Copy'; }, 1200);
-    };
-
-    bar.append(this.codeLangSelect, this.codeCopyBtn);
-    bar.addEventListener('pointerenter', () => clearTimeout(this.codeHideTimer));
-    bar.addEventListener('pointerleave', () => this.scheduleHideCode());
-    return bar;
   }
 
   createImageOverlay() {
@@ -322,16 +242,6 @@ export class InlineOverlays {
     }, LINK_HIDE_DELAY_MS);
   }
 
-  scheduleHideCode() {
-    clearTimeout(this.codeHideTimer);
-    this.codeHideTimer = setTimeout(() => {
-      if (!this.codeOverlay.matches(':hover') && !this.codeOverlay.contains(document.activeElement)) {
-        this.hoveredCodePre = null;
-        this.updateCodeOverlay();
-      }
-    }, 150);
-  }
-
   scheduleHideImage() {
     clearTimeout(this.imageHideTimer);
     this.imageHideTimer = setTimeout(() => {
@@ -348,7 +258,6 @@ export class InlineOverlays {
     const inHost = event.clientX >= hostRect.left && event.clientX <= hostRect.right && event.clientY >= hostRect.top && event.clientY <= hostRect.bottom;
 
     const anchor = inHost ? event.target.closest?.('.tiptap a, .tiptap span.wiki-link[data-wiki-target]') : null;
-    const pre = inHost ? event.target.closest?.('.tiptap pre') : null;
     const rawImg = inHost ? event.target.closest?.('.tiptap img') : null;
     const img = rawImg && !rawImg.classList.contains('ProseMirror-separator') ? rawImg : null;
     const inTable = inHost && Boolean(event.target.closest?.('.tiptap table'));
@@ -360,23 +269,10 @@ export class InlineOverlays {
         this.updateLinkPopover();
       }
     } else if (this.hoveredLink && !this.linkPopover.contains(event.target)) {
-      if (pre || img || inTable || !inHost) {
+      if (img || inTable || !inHost) {
         this.hoveredLink = null;
         this.updateLinkPopover();
       } else this.scheduleHideLink();
-    }
-
-    if (pre) {
-      clearTimeout(this.codeHideTimer);
-      if (this.hoveredCodePre !== pre) {
-        this.hoveredCodePre = pre;
-        this.updateCodeOverlay();
-      }
-    } else if (this.hoveredCodePre && !this.codeOverlay.contains(event.target)) {
-      if (anchor || img || inTable || !inHost) {
-        this.hoveredCodePre = null;
-        this.updateCodeOverlay();
-      } else this.scheduleHideCode();
     }
 
     if (img) {
@@ -386,7 +282,7 @@ export class InlineOverlays {
         this.updateImageOverlay();
       }
     } else if (this.hoveredImage && !this.imageOverlay.contains(event.target)) {
-      if (anchor || pre || inTable || !inHost) {
+      if (anchor || inTable || !inHost) {
         this.hoveredImage = null;
         this.updateImageOverlay();
       } else this.scheduleHideImage();
@@ -396,21 +292,7 @@ export class InlineOverlays {
   update() {
     if (this.editor.isDestroyed) { this.hideAll(); return; }
     this.updateLinkPopover();
-    this.updateCodeOverlay();
     this.updateImageOverlay();
-  }
-
-  findCodeBlockPos(pre) {
-    try {
-      const inside = this.editor.view.posAtDOM(pre, 0);
-      const resolved = this.editor.state.doc.resolve(inside);
-      for (let depth = resolved.depth; depth > 0; depth--) {
-        if (resolved.node(depth).type.name === 'codeBlock') return resolved.before(depth);
-      }
-      if (this.editor.state.doc.nodeAt(inside)?.type.name === 'codeBlock') return inside;
-      if (inside > 0 && this.editor.state.doc.nodeAt(inside - 1)?.type.name === 'codeBlock') return inside - 1;
-    } catch { /* detached pre */ }
-    return null;
   }
 
   findImagePos(img) {
@@ -506,47 +388,6 @@ export class InlineOverlays {
     }
   }
 
-  updateCodeOverlay() {
-    let pre = null;
-    let pos = null;
-    if (this.hoveredCodePre?.isConnected) {
-      pre = this.hoveredCodePre;
-      pos = this.findCodeBlockPos(pre);
-    } else {
-      const { selection } = this.editor.state;
-      if (selection.$from.parent.type.name === 'codeBlock' && (this.editor.view.hasFocus() || this.codeOverlay.contains(document.activeElement))) {
-        pos = selection.$from.before();
-        const dom = this.editor.view.nodeDOM(pos);
-        if (dom instanceof Element) pre = dom.matches('pre') ? dom : dom.querySelector('pre');
-      }
-    }
-    if (!pre || typeof pos !== 'number') { this.hideCode(); return; }
-    const node = this.editor.state.doc.nodeAt(pos);
-    if (!node || node.type.name !== 'codeBlock') { this.hideCode(); return; }
-
-    const rect = pre.getBoundingClientRect();
-    const hostRect = this.host.getBoundingClientRect();
-    if (hostRect.height < 24 || hostRect.width < 100 || rect.bottom < hostRect.top || rect.top > hostRect.bottom || rect.height === 0) { this.hideCode(); return; }
-
-    this.activeCodePos = pos;
-    const lang = node.attrs.language || '';
-    for (const option of this.codeLangSelect.querySelectorAll('[data-custom]')) option.remove();
-    if (lang && !codeLanguages.some(([value]) => value === lang)) {
-      const custom = new Option(lang, lang);
-      custom.dataset.custom = 'true';
-      this.codeLangSelect.add(custom);
-    }
-    this.codeLangSelect.value = lang;
-    this.codeLangSelect.disabled = !this.editor.isEditable;
-    this.codeOverlay.hidden = false;
-    const width = this.codeOverlay.offsetWidth || 165;
-    const maxRight = Math.min(window.innerWidth - 8, hostRect.right - 6);
-    const left = Math.max(hostRect.left + 8, Math.min(rect.right - width - 6, maxRight - width));
-    const top = Math.max(hostRect.top + 4, rect.top + 4);
-    this.codeOverlay.style.left = `${Math.round(left)}px`;
-    this.codeOverlay.style.top = `${Math.round(top)}px`;
-  }
-
   updateImageOverlay() {
     let img = null;
     let pos = null;
@@ -593,14 +434,12 @@ export class InlineOverlays {
     this.linkExcerpt?.clear();
     this.linkPopover.hidden = true;
   }
-  hideCode() { this.activeCodePos = null; this.codeOverlay.hidden = true; }
   hideImage() { this.activeImagePos = null; this.imageOverlay.hidden = true; }
-  hideAll() { this.hideLink(); this.hideCode(); this.hideImage(); }
+  hideAll() { this.hideLink(); this.hideImage(); }
 
   destroy() {
     this.resizeObserver?.disconnect();
     clearTimeout(this.linkHideTimer);
-    clearTimeout(this.codeHideTimer);
     clearTimeout(this.imageHideTimer);
     clearTimeout(this.copiedTimer);
     this.linkExcerpt?.clear();
@@ -612,7 +451,6 @@ export class InlineOverlays {
     this.host.removeEventListener('error', this.boundMediaError, true);
     this.host.removeEventListener('load', this.boundMediaLoad, true);
     this.linkPopover.remove();
-    this.codeOverlay.remove();
     this.imageOverlay.remove();
   }
 }

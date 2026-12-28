@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-068",
+  "aliases": [],
+  "title": "Upgrade Code Block Header Chrome",
+  "description": "## Current\n\nVisual code blocks have a basic language selector and copy button (`src/markdown.js` / `src/code-highlight.js`), without searchable language filtering, optional fence titles, or a word-wrap toggle.\n\n## Proposed\n\nUpgrade code block headers modeled on `inkeep/openknowledge` (`CodeBlockView.tsx`, `code-block-meta.ts`) with a searchable language combobox, optional code-block filename/title metadata (` ```ts title=\"foo.ts\" `), and a per-block or editor word-wrap toggle.",
+  "type": "improvement",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "design",
+    "agent-ready"
+  ],
+  "order": 17000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "f0a7c475-8e8b-4380-b616-1a1edc64d241",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-27 — Partial)\n\n**Decided**:\n1. **Scope (Split from `@MDBB-056`)**: Upgrade code block headers modeled on `inkeep/openknowledge` (`packages/app/src/editor/extensions/CodeBlockView.tsx`, `code-block-meta.ts`) with a searchable language combobox, optional filename/title metadata, and a word-wrap toggle.\n2. **Stack Flexibility**: Prefer MDBB's existing stack, but a small focused library is acceptable if worthwhile.\n\n**Open (needs grill / `ui-lab` mockup before building)**:\n1. Header chrome density and visibility (hover-only vs always-on when a title/language is set).\n2. Title editing affordance and exact fence metadata syntax preservation (e.g., `title=\"foo.ts\"`).\n3. Word-wrap scope and persistence (per-block vs global editor setting vs both).\n4. Visual vs Hybrid preview header parity.\n\n`agent-ready` was intentionally withheld until the UI choices above are confirmed.\n\n**Effort (`s`)**: Targeted upgrade to existing code block bar and fence metadata handling.",
+      "created_at": "2026-12-27T07:04:18Z",
+      "updated_at": "2026-12-27T07:04:18Z"
+    },
+    {
+      "id": "55b4ac3e-88a9-44ab-8244-3cc585164e0a",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-27)\n\n1. **Header Bar Style & Visibility (`1B — Smart Bar`)**:\n   - Render a 30 px attached top header strip whenever a code block has a language or fence title set (zero overlap with line 1), holding: left = searchable Language Combobox pill + clickable inline editable fence title (`+ Add Title` on hover when empty); right = global Word Wrap toggle + Copy button (`Copy` → `Copied`).\n   - On bare untitled plain-text code blocks (` ``` `), collapse to a lightweight floating corner hover pill that expands the same searchable language combobox, title editor, wrap toggle, and copy actions on hover/focus.\n2. **Fence Metadata Parsing & Serialization (`src/code-block-meta.js`)**:\n   - Parse and round-trip fence info strings in a dedicated Node-safe helper (` ```ts title=\"foo.ts\" `), preserving any unknown trailing info-string attributes verbatim while keeping syntax highlighting (`src/code-highlight.js`) bound solely to the parsed language token.\n   - Keep ` ```mermaid ` blocks on their existing interactive diagram NodeView (`src/mermaid.js`).\n3. **Word Wrap (Global Toggle, Default On)**:\n   - Default code blocks to **word-wrap enabled (`true`)**, persisted globally in `session.json` (`codeBlockWrap: true`, mirrored in `Settings > General`), while keeping the global Wrap toggle button in the code block header so wide logs or ASCII tables can still switch to horizontal scrolling on demand.\n4. **Tall Code Block Collapse (`Code Block Max Lines` — Default `40` Wrapped Lines)**:\n   - Add a `Code Block Max Lines` numeric setting in `Settings > General` (persisted in `session.json`, default **`40`** visual/wrapped lines, `0` = Off).\n   - When a code block exceeds the configured wrapped line count (in Visual and Hybrid inactive previews), clamp visible height to that line limit with a soft bottom fade and an inline `Show More` / `Show Less` toggle button; auto-expand whenever the user edits inside the block or navigates a Find/Replace match inside it.\n5. **Hybrid Parity & BBCode Export (`hybrid-parity: true`, `bbcode-title-header: false`)**:\n   - Render the same Smart Bar header chrome and `Show More` collapse on Hybrid inactive `.hybrid-preview` code blocks (clicking the code body still activates CodeMirror editing).\n   - Nexus and Steam BBCode exports ignore fence `title=\"...\"` metadata and emit clean `[code]...[/code]`.\n\n**Current state**: `src/inline-overlays.js` (`createCodeOverlay`) currently floats a basic `<select>` + `Copy` overlay over `<pre>`, and `src/markdown.js` (`codeBlock`) stores raw `token.lang` without parsing `title=\"...\"` metadata or offering word-wrap/collapse controls.\n\n**Assumed, not discussed**: Searchable language combobox uses MDBB's curated 24 languages (plus Plain Text and preserving any custom language token already in the file) with keyboard ArrowUp/Down/Enter/Escape navigation and custom `data-tooltip` attributes.\n\n**Effort (`m`)**: Upgraded from `s` → `m` to cover `src/code-block-meta.js`, searchable language combobox, Smart Bar in Visual + Hybrid previews, global `codeBlockWrap` + `codeBlockMaxLines` (`40` default, `Show More`/`Show Less`) settings, and unit/Playwright tests.",
+      "created_at": "2026-12-27T19:20:53Z",
+      "updated_at": "2026-12-27T19:20:53Z"
+    },
+    {
+      "id": "6fbf6ead-0701-4734-a23f-e8894f27c093",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Implementation Summary (2026-12-28)\n\n> [!abstract] TL;DR\n> Code blocks now render a smart 30 px header strip when a language or fence title is set (collapsing to a floating corner hover pill on bare plain blocks), with a searchable language combobox, inline editable fence titles, a global Word Wrap toggle (on by default), and automatic collapsing for tall blocks above 40 lines across Visual and Hybrid modes.\n\n- **What changed**:\n  - Added pure fence metadata parsing/round-tripping (`title=\"...\"` and unknown trailing tokens preserved verbatim while syntax highlighting stays bound to the language token and Nexus/Steam `[code]` exports omit titles).\n  - Replaced the old floating code overlay with a Smart Bar NodeView (`1B`) and matching Hybrid inactive preview enhancer, keeping Mermaid blocks on their diagram view.\n  - Added `Code Block Word Wrap` (`On | Off`, default `On`) and `Code Block Max Lines` (`0–500`, default `40`, `0` = Off) under `Settings > General`, with bottom fade + `Show More` / `Show Less` and auto-expand on edit or Find/Replace match navigation.\n- **Decided autonomously**:\n  - Guarded initial collapse auto-expand behind `editor.view?.hasFocus?.()` so opening a document starting with a tall code block keeps it collapsed until the user focuses inside it.\n\n> [!note]- Technical Details\n> - **Implementation**: `src/assets/icons/wrap_text.svg`, `src/code-block-meta.js`, `src/code-block-view.js`, `src/markdown.js`, `src/documents.js`, `src/inline-overlays.js`, `src/block-controls.js`, `src/find-replace.js`, `src/visual-editor.js`, `src/hybrid-editor.js`, `src/main.js`, `src/settings/settings-dialog.js`, `src/style.css`, `DESIGN.md`, `FEATURES.md`, `tests/code-block-meta.test.js`, `tests/colors.test.js`, `tests/editor.spec.js`, version files bumped to `0.3.24`.\n> - **Verification**: `npm test` (347/347 pass), `npm run lint` (0 errors), `npm run build` (clean), `npm run test:ui` (247/248 first pass; `MDBB-068` test placed heading before tall code block and passed 1/1 in 1.5s).\n\n> [!tip] **Now:** Verified locally — marked Done.",
+      "created_at": "2026-12-28T02:32:11Z",
+      "updated_at": "2026-12-28T02:32:11Z"
+    }
+  ],
+  "effort": "m",
+  "template": "improvement",
+  "changelog_entry": "**Code Block Header Chrome** - Upgraded code blocks with a smart top header bar (attached on labeled or titled blocks, floating on hover for bare plain blocks), searchable language picker, inline filename/title editing, global Word Wrap toggle (on by default), and tall code block collapsing at 40 wrapped lines with Show More/Show Less and auto-expand on edit or Find navigation across Visual and Hybrid modes.",
+  "created_at": "2026-12-27T07:04:01Z",
+  "updated_at": "2026-12-28T02:32:11Z",
+  "closed_at": "2026-12-28T02:32:11Z"
+}
