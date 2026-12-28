@@ -28,6 +28,7 @@ import { cleanPastedHtml, detectPasteSource, vscodeCodeLanguage } from './paste-
 import { HIGHLIGHT_SPAN, HIGHLIGHT_WARNING } from './highlight-syntax.js';
 import { INTERNAL_LINK_WARNING, isInternalAnchorHref } from './heading-links.js';
 import { isCdnImageUrl } from './image-loader.js';
+import { parseImageWidth, parseSimpleImgTag, formatResizedImageMarkdown } from './image-resize-model.js';
 import { Marked } from 'marked';
 import { HtmlComment, HtmlBlock, RawBlock, isRawBlockType } from './html-block.js';
 import { LinkReferences, groupDefinitions, isLinkDefinitions, referenceOf, withReferenceLabels } from './link-references.js';
@@ -1407,13 +1408,34 @@ const BoundedTaskList = TaskList.extend({
 });
 
 const ReferenceImage = Image.extend({
-  addAttributes() { return { ...this.parent?.(), reference: { default: null, rendered: false } }; },
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      reference: { default: null, rendered: false },
+      width: {
+        default: null,
+        parseHTML: element => parseImageWidth(element.getAttribute('width') || element.style?.width),
+        renderHTML: attributes => {
+          const width = parseImageWidth(attributes.width);
+          return width ? { width: String(width), style: `width: ${width}px` } : {};
+        },
+      },
+    };
+  },
   parseMarkdown: (token, helpers) => {
     const reference = referenceOf(token);
-    return helpers.createNode('image', { src: token.href, title: token.title, alt: token.text, reference: reference && { ...reference, raw: token.raw, alt: token.text } });
+    const width = parseImageWidth(token.width);
+    return helpers.createNode('image', {
+      src: token.href,
+      title: token.title,
+      alt: token.text,
+      width,
+      reference: reference && { ...reference, raw: token.raw, alt: token.text },
+    });
   },
   renderMarkdown(node) {
-    const { src, alt, reference } = node.attrs || {};
+    const { src, alt, title, width, reference } = node.attrs || {};
+    if (parseImageWidth(width)) return formatResizedImageMarkdown({ src, alt, title, width });
     return reference && reference.href === src && reference.alt === alt ? reference.raw : this.parent?.(node);
   },
 });
@@ -1432,6 +1454,14 @@ function htmlBlockToken(token) {
   if (token?.type === 'def' || token?.type === 'rawBlock') return { ...token, type: 'rawBlock', raw: token.raw.replace(/\n+$/, '') };
   if (token?.type !== 'html' || !token.block) return token;
   const raw = token.raw.replace(/\n+$/, '');
+  const img = parseSimpleImgTag(raw);
+  if (img) {
+    return {
+      type: 'paragraph',
+      raw,
+      tokens: [{ type: 'image', raw, href: img.src, title: img.title, text: img.alt, width: img.width }],
+    };
+  }
   return {
     type: isStandaloneHtmlComment(raw) ? 'htmlComment' : 'htmlBlock',
     raw,
@@ -1483,7 +1513,14 @@ class EditorMarkdownManager extends MarkdownManager {
   }
   encodeTextForMarkdown(text, node, parentNode) { return node.isRaw ? text : super.encodeTextForMarkdown(text, node, parentNode); }
   parseInlineTokens(tokens) {
-    return super.parseInlineTokens(tokens.map(token => (token.type === 'html' && !token.block ? { type: 'rawInlineHtml', raw: token.raw } : token)));
+    return super.parseInlineTokens(tokens.map(token => {
+      if (token.type !== 'html' || token.block) return token;
+      const img = parseSimpleImgTag(token.raw);
+      if (img) {
+        return { type: 'image', raw: token.raw, href: img.src, title: img.title, text: img.alt, width: img.width };
+      }
+      return { type: 'rawInlineHtml', raw: token.raw };
+    }));
   }
   applyMarkToContent(markType, content, attrs) {
     const mapped = super.applyMarkToContent(markType, content, attrs);

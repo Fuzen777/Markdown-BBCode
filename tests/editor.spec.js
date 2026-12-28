@@ -5681,3 +5681,81 @@ test('MDBB-068: Smart Bar code header, inline title, global Wrap toggle, tall bl
   await hybridShell.locator('.code-collapse-toggle').click();
   await expect(hybridShell).toHaveAttribute('data-collapsed', 'false');
 });
+
+test('MDBB-069: image alignment icon pill, side-edge resize/reset, and lazy 3B lightbox gallery across Visual and Hybrid', async ({ page }) => {
+  await page.route('https://img.test/**', route => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240"><rect width="400" height="240" fill="#4f46e5"/></svg>';
+    return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: svg });
+  });
+  await setSource(page, '# Gallery\n\n![First Shot](https://img.test/one.svg)\n\nCaption between images.\n\n![Second Shot](https://img.test/two.svg)');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+
+  const imgs = page.locator('.tiptap img:not(.ProseMirror-separator)');
+  await expect(imgs).toHaveCount(2);
+
+  // Single-click selects image without opening Lightbox.
+  await imgs.first().click();
+  await expect(page.locator('dialog.image-lightbox')).toHaveCount(0);
+
+  // Hover shows unified pill with icon buttons for Align L/C/R, Zoom, Edit, Copy, Delete.
+  await imgs.first().hover();
+  const pill = page.locator('.image-pill');
+  await expect(pill).toBeVisible();
+  await expect(pill.getByRole('button', { name: 'Align Center', exact: true })).toBeVisible();
+  await expect(pill.getByRole('button', { name: 'Reset Image Size', exact: true })).toBeHidden();
+
+  // Drag right-edge resize handle commits <img ... width="N"> and shows Reset Image Size.
+  const rightHandle = page.locator('.image-resize-handle-right');
+  await expect(rightHandle).toBeVisible();
+  const handleBox = await rightHandle.boundingBox();
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(handleBox.x - 160, handleBox.y + handleBox.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await expect(imgs.first()).toHaveAttribute('width', /^\d+$/);
+
+  await imgs.first().hover();
+  await expect(pill.getByRole('button', { name: 'Reset Image Size', exact: true })).toBeVisible();
+  await pill.getByRole('button', { name: 'Align Center', exact: true }).click();
+
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource(/<div style="text-align: center">[\s\S]*<img src="https:\/\/img\.test\/one\.svg" alt="First Shot" width="\d+">/);
+
+  // Switch back to Visual, Reset size back to plain ![alt](url), and double-click to open 3B Lightbox.
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  await imgs.first().hover();
+  await pill.getByRole('button', { name: 'Reset Image Size', exact: true }).click();
+  await expect(imgs.first()).not.toHaveAttribute('width');
+  await pill.getByRole('button', { name: 'Align Left', exact: true }).click();
+
+  await imgs.first().dblclick();
+  const lightbox = page.locator('dialog.image-lightbox');
+  await expect(lightbox).toBeVisible();
+  await expect(lightbox.locator('.image-lightbox-counter')).toHaveText('1 / 2');
+  await expect(lightbox.locator('.image-lightbox-caption')).toHaveText('First Shot');
+  await expect(lightbox.locator('.image-lightbox-thumb')).toHaveCount(2);
+
+  await lightbox.press('ArrowRight');
+  await expect(lightbox.locator('.image-lightbox-counter')).toHaveText('2 / 2');
+  await expect(lightbox.locator('.image-lightbox-caption')).toHaveText('Second Shot');
+  await lightbox.getByRole('button', { name: 'Zoom In', exact: true }).click();
+  await expect(lightbox.locator('.image-lightbox-zoom')).toHaveText('125%');
+  await lightbox.press('0');
+  await expect(lightbox.locator('.image-lightbox-zoom')).toHaveText('100%');
+  await lightbox.press('Escape');
+  await expect(lightbox).toHaveCount(0);
+
+  // Hybrid inactive preview parity: Zoom icon opens Lightbox and Align Right wraps block.
+  await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  const hybridImg = page.locator('.hybrid-preview img:not(.ProseMirror-separator)').first();
+  await hybridImg.hover();
+  const hybridPill = page.locator('.hybrid-image-pill');
+  await expect(hybridPill).toBeVisible();
+  await hybridPill.getByRole('button', { name: 'Zoom Image', exact: true }).click();
+  await expect(page.locator('dialog.image-lightbox')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await hybridImg.hover();
+  await hybridPill.getByRole('button', { name: 'Align Right', exact: true }).click();
+  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource(/<div style="text-align: right">[\s\S]*!\[Second Shot\]\(https:\/\/img\.test\/two\.svg\)/);
+});

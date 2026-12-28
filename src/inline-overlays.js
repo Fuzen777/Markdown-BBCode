@@ -2,6 +2,9 @@
 import { setButtonIcon } from './icons.js';
 import { loadImageViaProxy, reloadImageSafely } from './image-loader.js';
 import { createLinkExcerptController, LINK_HIDE_DELAY_MS } from './link-preview-card.js';
+import { parseImageWidth } from './image-resize-model.js';
+import { createImageResizeHandles } from './image-resize-ui.js';
+import { isFormatFeatureVisible } from './format-capabilities.js';
 
 const isLocalHref = href => Boolean(href) && !/^(?:https?:\/\/|mailto:|#)/i.test(href);
 const isFolderHref = href => isLocalHref(href) && href.split(/[?#]/)[0].endsWith('/');
@@ -49,6 +52,16 @@ export class InlineOverlays {
         if (this.hoveredImage === target) this.updateImageOverlay();
       }
     };
+    this.boundDblClick = event => {
+      const rawImg = event.target?.closest?.('.tiptap img');
+      if (!rawImg || rawImg.classList.contains('ProseMirror-separator')) return;
+      const pos = this.findImagePos(rawImg);
+      if (typeof pos !== 'number') return;
+      event.preventDefault();
+      event.stopPropagation();
+      const idx = this.imageDocumentIndex(pos);
+      if (idx >= 0) this.callbacks.onOpenImageLightbox?.(idx);
+    };
 
     document.addEventListener('pointermove', this.boundMove);
     host.addEventListener('scroll', this.boundScroll);
@@ -56,6 +69,7 @@ export class InlineOverlays {
     document.addEventListener('keydown', this.boundKey, true);
     host.addEventListener('error', this.boundMediaError, true);
     host.addEventListener('load', this.boundMediaLoad, true);
+    host.addEventListener('dblclick', this.boundDblClick);
     this.resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(() => this.update()) : null;
     this.resizeObserver?.observe(host);
     editor.on('transaction', this.boundTransaction);
@@ -165,6 +179,26 @@ export class InlineOverlays {
       this.updateImageOverlay();
     });
     this.imageRetryBtn.hidden = true;
+    this.imageAlignLeftBtn = makeBtn('format_align_left', 'Align Left', () => this.setImageAlignment('left'));
+    this.imageAlignCenterBtn = makeBtn('format_align_center', 'Align Center', () => this.setImageAlignment('center'));
+    this.imageAlignRightBtn = makeBtn('format_align_right', 'Align Right', () => this.setImageAlignment('right'));
+    this.imageZoomBtn = makeBtn('zoom_in', 'Zoom Image', () => {
+      if (typeof this.activeImagePos !== 'number') return;
+      const idx = this.imageDocumentIndex(this.activeImagePos);
+      if (idx >= 0) this.callbacks.onOpenImageLightbox?.(idx);
+    });
+    this.imageResetSizeBtn = makeBtn('restart_alt', 'Reset Image Size', () => {
+      if (typeof this.activeImagePos !== 'number' || !this.editor.isEditable) return;
+      const pos = this.activeImagePos;
+      const node = this.editor.state.doc.nodeAt(pos);
+      if (!node || node.type.name !== 'image') return;
+      this.editor.view.dispatch(
+        this.editor.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, width: null }),
+      );
+      this.refreshHoveredImageAt(pos);
+      this.updateImageOverlay();
+    });
+    this.imageResetSizeBtn.hidden = true;
     this.imageEditBtn = makeBtn('edit', 'Edit Image', () => {
       if (typeof this.activeImagePos !== 'number') return;
       const node = this.editor.state.doc.nodeAt(this.activeImagePos);
@@ -189,10 +223,134 @@ export class InlineOverlays {
       this.editor.commands.focus();
     });
 
-    pill.append(this.imageStatus, this.imageRetryBtn, this.imageEditBtn, this.imageCopyBtn, this.imageDeleteBtn);
+    const alignDivider = document.createElement('span');
+    alignDivider.className = 'image-pill-divider';
+    pill.append(
+      this.imageStatus,
+      this.imageRetryBtn,
+      alignDivider,
+      this.imageAlignLeftBtn,
+      this.imageAlignCenterBtn,
+      this.imageAlignRightBtn,
+      this.imageZoomBtn,
+      this.imageResetSizeBtn,
+      this.imageEditBtn,
+      this.imageCopyBtn,
+      this.imageDeleteBtn,
+    );
     pill.addEventListener('pointerenter', () => clearTimeout(this.imageHideTimer));
     pill.addEventListener('pointerleave', () => this.scheduleHideImage());
+    this.imageResize = createImageResizeHandles({
+      onHoverEnter: () => clearTimeout(this.imageHideTimer),
+      onHoverLeave: () => this.scheduleHideImage(),
+      getTarget: () => {
+        if (typeof this.activeImagePos !== 'number' || !this.editor.isEditable) return null;
+        const dom = this.editor.view.nodeDOM(this.activeImagePos);
+        const img = this.hoveredImage?.isConnected ? this.hoveredImage : (dom instanceof Element ? (dom.tagName === 'IMG' ? dom : dom.querySelector('img')) : null);
+        if (!img) return null;
+        const tiptap = this.host.querySelector('.tiptap');
+        const colStyle = tiptap ? window.getComputedStyle(tiptap) : null;
+        const padLeft = colStyle ? Number.parseFloat(colStyle.paddingLeft) || 0 : 0;
+        const padRight = colStyle ? Number.parseFloat(colStyle.paddingRight) || 0 : 0;
+        const columnWidth = tiptap ? Math.max(120, tiptap.clientWidth - padLeft - padRight) : this.host.clientWidth;
+        return {
+          img,
+          editable: this.editor.isEditable,
+          columnWidth,
+          centered: this.imageAlignmentAt(this.activeImagePos) === 'center',
+          meta: this.activeImagePos,
+        };
+      },
+      onCommit: (pos, width) => {
+        if (!this.editor.isEditable || typeof pos !== 'number') return;
+        const node = this.editor.state.doc.nodeAt(pos);
+        if (!node || node.type.name !== 'image') return;
+        this.editor.view.dispatch(
+          this.editor.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, width }),
+        );
+        this.refreshHoveredImageAt(pos);
+        this.updateImageOverlay();
+      },
+    });
     return pill;
+  }
+
+  refreshHoveredImageAt(pos) {
+    if (typeof pos !== 'number') return;
+    clearTimeout(this.imageHideTimer);
+    try {
+      const dom = this.editor.view.nodeDOM(pos);
+      const nextImg = dom instanceof Element ? (dom.tagName === 'IMG' ? dom : dom.querySelector('img')) : null;
+      if (nextImg?.isConnected) {
+        this.hoveredImage = nextImg;
+        this.activeImagePos = pos;
+      }
+    } catch { /* ignore detached pos */ }
+  }
+
+  imageDocumentIndex(pos) {
+    let index = -1;
+    let current = 0;
+    this.editor.state.doc.descendants((node, nodePos) => {
+      if (node.type.name === 'image') {
+        if (nodePos === pos) index = current;
+        current += 1;
+      }
+      return true;
+    });
+    return index;
+  }
+
+  imageAlignmentAt(pos) {
+    try {
+      const $pos = this.editor.state.doc.resolve(pos);
+      for (let depth = $pos.depth; depth > 0; depth--) {
+        const name = $pos.node(depth).type.name;
+        if (name === 'centerBlock') return 'center';
+        if (name === 'rightBlock') return 'right';
+      }
+    } catch { /* ignore */ }
+    return 'left';
+  }
+
+  setImageAlignment(align) {
+    if (!this.editor.isEditable || typeof this.activeImagePos !== 'number') return;
+    const { state } = this.editor;
+    const pos = this.activeImagePos;
+    const node = state.doc.nodeAt(pos);
+    if (!node || node.type.name !== 'image') return;
+    const $pos = state.doc.resolve(pos);
+    let paraDepth = -1;
+    for (let depth = $pos.depth; depth > 0; depth--) {
+      if ($pos.node(depth).type.name === 'paragraph') { paraDepth = depth; break; }
+    }
+    if (paraDepth < 1) return;
+    const paraPos = $pos.before(paraDepth);
+    const paraNode = $pos.node(paraDepth);
+    const wrapperDepth = paraDepth - 1;
+    const wrapperNode = wrapperDepth > 0 ? $pos.node(wrapperDepth) : null;
+    const isAlignWrapper = wrapperNode && (wrapperNode.type.name === 'centerBlock' || wrapperNode.type.name === 'rightBlock');
+    const targetType = align === 'center' ? state.schema.nodes.centerBlock : align === 'right' ? state.schema.nodes.rightBlock : null;
+
+    if (isAlignWrapper && wrapperNode.childCount === 1) {
+      const wrapPos = $pos.before(wrapperDepth);
+      const wrapEnd = $pos.after(wrapperDepth);
+      let nextPos = pos;
+      if (!targetType) {
+        this.editor.view.dispatch(state.tr.replaceWith(wrapPos, wrapEnd, paraNode));
+        nextPos = Math.max(0, pos - 1);
+      } else if (wrapperNode.type !== targetType) {
+        this.editor.view.dispatch(state.tr.replaceWith(wrapPos, wrapEnd, targetType.create(null, paraNode)));
+      }
+      this.refreshHoveredImageAt(nextPos);
+      this.updateImageOverlay();
+      return;
+    }
+    if (targetType) {
+      this.editor.view.dispatch(state.tr.replaceWith(paraPos, paraPos + paraNode.nodeSize, targetType.create(null, paraNode)));
+      this.refreshHoveredImageAt(pos + 1);
+      this.updateImageOverlay();
+    }
   }
 
   handleBrokenImage(img) {
@@ -243,9 +401,10 @@ export class InlineOverlays {
   }
 
   scheduleHideImage() {
+    if (this.imageResize?.isDragging()) return;
     clearTimeout(this.imageHideTimer);
     this.imageHideTimer = setTimeout(() => {
-      if (!this.imageOverlay.matches(':hover')) {
+      if (!this.imageOverlay.matches(':hover') && !this.imageResize?.isDragging()) {
         this.hoveredImage = null;
         this.updateImageOverlay();
       }
@@ -281,7 +440,7 @@ export class InlineOverlays {
         this.hoveredImage = img;
         this.updateImageOverlay();
       }
-    } else if (this.hoveredImage && !this.imageOverlay.contains(event.target)) {
+    } else if (this.hoveredImage && !this.imageOverlay.contains(event.target) && !this.imageResize?.contains(event.target)) {
       if (anchor || inTable || !inHost) {
         this.hoveredImage = null;
         this.updateImageOverlay();
@@ -413,6 +572,18 @@ export class InlineOverlays {
     this.imageStatus.textContent = broken ? 'Broken Image' : (node.attrs.alt || 'No Alt Text');
     this.imageStatus.classList.toggle('broken', broken);
     this.imageRetryBtn.hidden = !broken;
+    const currentAlign = this.imageAlignmentAt(pos);
+    const format = this.callbacks.getFormatFilter?.() ?? null;
+    this.imageAlignCenterBtn.hidden = !isFormatFeatureVisible(format, 'center');
+    this.imageAlignRightBtn.hidden = !isFormatFeatureVisible(format, 'right');
+    this.imageAlignLeftBtn.setAttribute('aria-pressed', String(currentAlign === 'left'));
+    this.imageAlignCenterBtn.setAttribute('aria-pressed', String(currentAlign === 'center'));
+    this.imageAlignRightBtn.setAttribute('aria-pressed', String(currentAlign === 'right'));
+    this.imageAlignLeftBtn.disabled = !this.editor.isEditable;
+    this.imageAlignCenterBtn.disabled = !this.editor.isEditable;
+    this.imageAlignRightBtn.disabled = !this.editor.isEditable;
+    this.imageResetSizeBtn.hidden = !parseImageWidth(node.attrs.width);
+    this.imageResetSizeBtn.disabled = !this.editor.isEditable;
     this.imageEditBtn.disabled = !this.editor.isEditable;
     this.imageDeleteBtn.disabled = !this.editor.isEditable;
     this.imageOverlay.hidden = false;
@@ -425,6 +596,7 @@ export class InlineOverlays {
     const top = aboveTop >= hostRect.top + 4 ? aboveTop : Math.min(hostRect.bottom - height - 6, belowTop);
     this.imageOverlay.style.left = `${Math.round(left)}px`;
     this.imageOverlay.style.top = `${Math.round(top)}px`;
+    this.imageResize?.show(rect, this.editor.isEditable && !broken);
   }
 
   hideLink() {
@@ -434,7 +606,12 @@ export class InlineOverlays {
     this.linkExcerpt?.clear();
     this.linkPopover.hidden = true;
   }
-  hideImage() { this.activeImagePos = null; this.imageOverlay.hidden = true; }
+  hideImage() {
+    if (this.imageResize?.isDragging()) return;
+    this.activeImagePos = null;
+    this.imageOverlay.hidden = true;
+    this.imageResize?.hide();
+  }
   hideAll() { this.hideLink(); this.hideImage(); }
 
   destroy() {
@@ -443,6 +620,7 @@ export class InlineOverlays {
     clearTimeout(this.imageHideTimer);
     clearTimeout(this.copiedTimer);
     this.linkExcerpt?.clear();
+    this.imageResize?.destroy();
     this.editor.off('transaction', this.boundTransaction);
     document.removeEventListener('pointermove', this.boundMove);
     this.host.removeEventListener('scroll', this.boundScroll);
@@ -450,6 +628,7 @@ export class InlineOverlays {
     document.removeEventListener('keydown', this.boundKey, true);
     this.host.removeEventListener('error', this.boundMediaError, true);
     this.host.removeEventListener('load', this.boundMediaLoad, true);
+    this.host.removeEventListener('dblclick', this.boundDblClick);
     this.linkPopover.remove();
     this.imageOverlay.remove();
   }

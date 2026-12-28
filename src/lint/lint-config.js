@@ -10,7 +10,7 @@ export const APP_LINT_CONFIG = Object.freeze({
   MD024: { siblings_only: true },
   MD025: { front_matter_title: '' },
   // `div` and `span` are what the editor itself writes for Center and Color.
-  MD033: { allowed_elements: ['div', 'span', 'center', 'details', 'summary', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'br', 'sup', 'sub', 'u', 'kbd', 'mark'] },
+  MD033: { allowed_elements: ['div', 'span', 'center', 'details', 'summary', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'br', 'sup', 'sub', 'u', 'kbd', 'mark', 'img'] },
 });
 
 export const LINT_DEBOUNCE_MS = 400;

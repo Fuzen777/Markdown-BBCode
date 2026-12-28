@@ -1,5 +1,6 @@
 // ==> Section 1 - Pure Online Image URL And Markdown Image Helpers <==
 import { matchOpeningFence, isClosingFence } from './code-fence.js';
+import { formatResizedImageMarkdown, parseImageWidth } from './image-resize-model.js';
 
 export function isCdnImageUrl(urlObj) {
   if (!urlObj || typeof urlObj.hostname !== 'string') return false;
@@ -154,12 +155,14 @@ export function findMarkdownImages(raw) {
         const rawTag = source.slice(i, closeTag + 1);
         const srcMatch = rawTag.match(/\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
         const altMatch = rawTag.match(/\balt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+        const widthMatch = rawTag.match(/\bwidth\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
         hits.push({
           kind: 'html',
           from: i,
           to: closeTag + 1,
           alt: altMatch ? (altMatch[1] ?? altMatch[2] ?? altMatch[3] ?? '') : '',
           src: srcMatch ? (srcMatch[1] ?? srcMatch[2] ?? srcMatch[3] ?? '') : '',
+          width: widthMatch ? parseImageWidth(widthMatch[1] ?? widthMatch[2] ?? widthMatch[3] ?? '') : null,
         });
         i = closeTag;
       }
@@ -182,10 +185,12 @@ export function replaceMarkdownImageAt(raw, ordinal, replacement) {
     }
     return next.replace(/^[ \t]+\n/gm, '').replace(/\n{3,}/g, '\n\n');
   }
-  const nextAlt = String(replacement.alt || '').replace(/[\r\n]+/g, ' ').replace(/]/g, '\\]');
-  const cleanSrc = String(replacement.src || '').trim();
-  const formattedDest = /[\s()<>]/.test(cleanSrc) ? `<${cleanSrc}>` : cleanSrc;
-  const formatted = `![${nextAlt}](${formattedDest})`;
+  const formatted = formatResizedImageMarkdown({
+    src: replacement.src,
+    alt: replacement.alt,
+    title: replacement.title ?? null,
+    width: replacement.width !== undefined ? replacement.width : target.width ?? null,
+  });
   return source.slice(0, target.from) + formatted + source.slice(target.to);
 }
 

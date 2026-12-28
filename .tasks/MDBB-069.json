@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "id": "MDBB-069",
+  "aliases": [],
+  "title": "Add Image Lightbox Viewer And Inline Image Resize And Alignment",
+  "description": "## Goal\n\nAdd a click-to-zoom Image Lightbox viewer (with pan and document-wide prev/next gallery) alongside inline image drag-resize handles and alignment controls.\n\n## Behavior\n\nModeled on `inkeep/openknowledge` (`ImageViewer.tsx`, `viewer-zoom.ts`, `ResizeHandles.tsx`, `ImageAlignButtons.tsx`). Serialization is settled: keep untouched images as plain `![alt](url)`, serialize resized images as `<img src=\"...\" alt=\"...\" width=\"N\">`, and reuse Markdown BBCode's existing `<div style=\"text-align: center|right\">` wrapper for alignment so Nexus `[center]`/`[right]` export continues working. Lazy-load the lightbox viewer chunk.\n\n## Out of Scope\n\nLocal image file uploads, managed attachment folders, and image editing/cropping.",
+  "type": "feature",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "design",
+    "agent-ready"
+  ],
+  "order": 18000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "b44ca780-b7a5-489c-8112-836e0907cff2",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-27 — Partial)\n\n**Decided**:\n1. **Scope (Split from `@MDBB-056`)**: Add a lazy-loaded Image Lightbox viewer (zoom, pan, document-wide prev/next gallery) plus inline drag-resize handles and alignment controls modeled on `inkeep/openknowledge` (`ImageViewer.tsx`, `viewer-zoom.ts`, `ResizeHandles.tsx`, `ImageAlignButtons.tsx`).\n2. **Serialization**: Keep untouched images as plain `![alt](url)`, serialize resized images as `<img src=\"...\" alt=\"...\" width=\"N\">`, and reuse Markdown BBCode's existing `<div style=\"text-align: center|right\">` wrapper for alignment so Nexus `[center]`/`[right]` export keeps working.\n\n**Open (needs grill / `ui-lab` mockup before building)**:\n1. Lightbox open gesture (single-click image vs double-click vs button inside existing image hover pill).\n2. Lightbox zoom, pan, and gallery navigation chrome.\n3. Resize handle drag UX, min/max bounds, and width snapping (px vs percentage).\n4. Alignment control placement (Bubble Bar vs existing image hover pill vs both).\n\n`agent-ready` was intentionally withheld until the UI choices above are confirmed.\n\n**Effort (`m`)**: Lazy lightbox modal with gallery/zoom, inline resize handles, and alignment wiring preserving existing Markdown/BBCode rules.",
+      "created_at": "2026-12-27T07:04:19Z",
+      "updated_at": "2026-12-27T07:04:19Z"
+    },
+    {
+      "id": "8e30bcc5-d860-4fa7-aeec-7d821788494e",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-27)\n\n1. **Inline Resize Handles & Alignment Placement (`1A — Side Edge Pills + Unified Image Pill`, Icon Buttons)**:\n   - Show subtle left/right vertical pill resize handles on image hover/select (dragging resizes width smoothly between `80 px` and the editor column width with locked aspect ratio and a floating width badge while dragging).\n   - Keep alignment (`Align Left` / `Align Center` / `Align Right`), `Zoom`, `Reset Size` (when resized), `Edit Image`, `Copy Image URL`, and `Delete Image` together inside the existing unified image hover pill using **Material Symbols Rounded icon buttons** (with `data-tooltip` labels, never text labels `L/C/R`).\n   - Support gentle snap ticks at `25% / 50% / 75% / 100%` column width while dragging (`Shift` overrides for free pixel precision).\n2. **Lightbox Open Gesture (`2A — Double-Click Image or Zoom Icon`)**:\n   - Single-clicking an image selects the image node cleanly for resizing or keyboard `Delete`.\n   - Double-clicking an image OR clicking the `Zoom` icon inside the image pill opens the Lightbox viewer (both in Visual and on Hybrid inactive previews).\n3. **Lightbox Chrome & Gallery Layout (`3B — Top Header Bar + Bottom Filmstrip`)**:\n   - Lazy-load the Lightbox viewer in its own chunk so startup stays unchanged.\n   - Render a dedicated top header bar (`index / total · caption/alt`, `− / % / + / Fit` zoom controls, `Close`), edge `‹` / `›` prev/next gallery navigation across every image in the document, and a clickable bottom thumbnail filmstrip for direct jumping.\n   - Support wheel zoom, drag-to-pan when zoomed > 100%, and keyboard navigation (`ArrowLeft` / `ArrowRight`, `+` / `-` / `0`, `Escape` or backdrop click to close).\n4. **Serialization (Settled)**:\n   - Untouched images stay plain `![alt](url)`.\n   - Resized images serialize as `<img src=\"...\" alt=\"...\" width=\"N\">`.\n   - Alignment reuses existing `<div style=\"text-align: center|right\">` wrappers so Nexus `[center]` / `[right]` BBCode export continues working; resized `<img>` exports cleanly as `[img]...[/img]`.\n\n**Current state**: `src/markdown.js` (`ReferenceImage` extending `Image` with `referrerpolicy=\"no-referrer\"`), `src/inline-overlays.js` (`createImageOverlay` pill), and `src/style.css` (`.image-pill`) currently handle image hover actions, broken-image retry, and SSRF-guarded proxy fallback. Out of scope: local image file uploads, managed attachment folders, and cropping/editing.\n\n**Effort (`m`)**: Resizable `Image` node attribute/serialization (`width`), side-edge drag handles with snap ticks, icon-only unified image pill, lazy Lightbox chunk (`3B` header + filmstrip + zoom/pan + gallery), Hybrid preview hook, and unit/Playwright tests.",
+      "created_at": "2026-12-27T19:37:14Z",
+      "updated_at": "2026-12-27T19:37:14Z"
+    },
+    {
+      "id": "e56de6b0-263c-4343-bcae-81d30ca20c5c",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Implementation Summary (2026-12-28)\n\n> [!abstract] TL;DR\n> Images now resize directly from left/right edge handles with snap guides and one-click width reset, share a compact icon-only alignment and action pill across Visual and Hybrid modes, and open a lazy-loaded full-screen Lightbox gallery on double-click or zoom click.\n\n- **What changed**:\n  - Added draggable side-edge resize handles with live width badge, 25%/50%/75%/100% snap ticks (`Shift` overrides snapping), and automatic `Reset Image Size` button once a custom width is set.\n  - Upgraded the image action pill to icon-only `Align Left` / `Align Center` / `Align Right` (respecting Nexus vs Steam format filtering), `Zoom Image`, `Reset Image Size`, `Edit Image`, `Copy Image URL`, and `Delete Image` across Visual and Hybrid inactive previews.\n  - Added a lazy-loaded modal Lightbox gallery with counter, caption, zoom controls (wheel zoom, drag-to-pan, double-click zoom toggle), edge arrows, clickable bottom thumbnail filmstrip, keyboard navigation, and backdrop close.\n  - Kept the image hover pill attached when ProseMirror replaces the image DOM node during resize commit, width reset, or alignment toggle.\n- **Decided autonomously**: Added `img` to `MD033.allowed_elements` so resized `<img ... width=\"N\">` tags do not trigger false lint warnings; updated the `MDBB-069` Playwright fixture with a heading and separating paragraph so Hybrid opens on an inactive image preview block.\n\n> [!note]- Technical Details\n> - **Implementation**: `src/image-resize-model.js`, `src/image-resize-ui.js`, `src/image-lightbox.js`, `src/markdown.js` (`ReferenceImage` `width` attr, `parseSimpleImgTag`), `src/image-loader.js`, `src/lint/lint-config.js`, `src/block-controls.js`, `src/inline-overlays.js` (`refreshHoveredImageAt`), `src/hybrid-editor.js`, `src/visual-editor.js`, `src/style.css`, 6 MIT Material SVG icons in `src/assets/icons/`, `DESIGN.md`, `FEATURES.md`, `tests/image-resize-model.test.js`, `tests/editor.spec.js`. Version bumped `0.3.24` → `0.3.25` across all 5 version files.\n> - **Verification**: Lazy chunk confirmed (`dist/assets/image-lightbox-CzE3Edp0.js`, 4,698 bytes). `npm run lint` (0 errors), `npm test` (351/351 pass), `npm run build` (exit 0). Playwright: full `npm run test:ui` passed 248/248 prior tests (hit 260 s timeout right before test 249), then `MDBB-069` + existing image tests (`-g \"MDBB-030|image\"`) passed **5/5 (13.4s)** after the `refreshHoveredImageAt` fix.\n\n> [!tip] **Now:** Verified locally — marked Done.",
+      "created_at": "2026-12-28T02:53:43Z",
+      "updated_at": "2026-12-28T02:53:43Z"
+    }
+  ],
+  "effort": "m",
+  "template": "feature",
+  "changelog_entry": "**Image Resize, Alignment, And Lightbox** - Added side-edge image resize handles with snap ticks and width reset, unified icon-only alignment and action controls across Visual and Hybrid modes, and a lazy-loaded Lightbox gallery with zoom, pan, and filmstrip navigation.",
+  "created_at": "2026-12-27T07:04:01Z",
+  "updated_at": "2026-12-28T02:53:43Z",
+  "closed_at": "2026-12-28T02:53:43Z"
+}

@@ -30,7 +30,9 @@ import { findDetailedMatches, splitMatchRanges, searchSliceClasses } from './fin
 import { getCodeHighlighter, loadCodeHighlighter } from './code-highlight-loader.js';
 import { enhancePreviewCodeBlocks, refreshPreviewCodeBlocks } from './code-block-view.js';
 import { updateRawCodeFenceInfo } from './code-block-meta.js';
-import { replaceMarkdownImageAt, loadImageViaProxy, reloadImageSafely } from './image-loader.js';
+import { replaceMarkdownImageAt, findMarkdownImages, loadImageViaProxy, reloadImageSafely } from './image-loader.js';
+import { parseImageWidth } from './image-resize-model.js';
+import { createImageResizeHandles } from './image-resize-ui.js';
 import { MAX_HISTORY_STEPS } from './tab-history.js';
 import { computeBlockStartLines, gutterDigits } from './line-numbers.js';
 import { STANDARD_CALLOUT_TYPES } from './callout.js';
@@ -594,6 +596,30 @@ export class HybridEditor {
       this.retryPreviewImage(data.img, data.src);
     });
     this.imageRetryBtn.hidden = true;
+    this.imageAlignLeftBtn = makeBtn('format_align_left', 'Align Left', () => {
+      const data = this.hoveredImageData;
+      if (data) this.setImageAlignmentInBlock(data.blockIndex, 'left');
+    });
+    this.imageAlignCenterBtn = makeBtn('format_align_center', 'Align Center', () => {
+      const data = this.hoveredImageData;
+      if (data) this.setImageAlignmentInBlock(data.blockIndex, 'center');
+    });
+    this.imageAlignRightBtn = makeBtn('format_align_right', 'Align Right', () => {
+      const data = this.hoveredImageData;
+      if (data) this.setImageAlignmentInBlock(data.blockIndex, 'right');
+    });
+    this.imageZoomBtn = makeBtn('zoom_in', 'Zoom Image', () => {
+      const data = this.hoveredImageData;
+      if (!data) return;
+      const idx = this.hybridImageDocumentIndex(data.blockIndex, data.imageOrdinal);
+      if (idx >= 0) this.callbacks.onOpenImageLightbox?.(idx);
+    });
+    this.imageResetSizeBtn = makeBtn('restart_alt', 'Reset Image Size', () => {
+      const data = this.hoveredImageData;
+      if (!data || this.readonly) return;
+      this.updateImageInBlock(data.blockIndex, data.imageOrdinal, { src: data.src, alt: data.alt, width: null });
+    });
+    this.imageResetSizeBtn.hidden = true;
     this.imageEditBtn = makeBtn('edit', 'Edit Image', () => {
       const data = this.hoveredImageData;
       if (!data) return;
@@ -617,10 +643,89 @@ export class HybridEditor {
       this.updateImageInBlock(data.blockIndex, data.imageOrdinal, null);
     });
 
-    pill.append(this.imageStatus, this.imageRetryBtn, this.imageEditBtn, this.imageCopyBtn, this.imageDeleteBtn);
+    const alignDivider = document.createElement('span');
+    alignDivider.className = 'image-pill-divider';
+    pill.append(
+      this.imageStatus,
+      this.imageRetryBtn,
+      alignDivider,
+      this.imageAlignLeftBtn,
+      this.imageAlignCenterBtn,
+      this.imageAlignRightBtn,
+      this.imageZoomBtn,
+      this.imageResetSizeBtn,
+      this.imageEditBtn,
+      this.imageCopyBtn,
+      this.imageDeleteBtn,
+    );
     pill.addEventListener('pointerenter', () => clearTimeout(this.imageHideTimer));
     pill.addEventListener('pointerleave', () => this.scheduleHideImage());
+    this.imageResize = createImageResizeHandles({
+      onHoverEnter: () => clearTimeout(this.imageHideTimer),
+      onHoverLeave: () => this.scheduleHideImage(),
+      getTarget: () => {
+        const data = this.hoveredImageData;
+        if (!data?.img?.isConnected || this.readonly) return null;
+        const preview = data.img.closest('.hybrid-preview');
+        const colWidth = preview ? Math.max(120, preview.clientWidth - 24) : this.scroller.clientWidth;
+        return {
+          img: data.img,
+          editable: !this.readonly,
+          columnWidth: colWidth,
+          centered: this.blockAlignment(data.blockIndex) === 'center',
+          meta: data,
+        };
+      },
+      onCommit: (data, width) => {
+        if (!data || this.readonly) return;
+        this.updateImageInBlock(data.blockIndex, data.imageOrdinal, { src: data.src, alt: data.alt, width });
+      },
+    });
     return pill;
+  }
+
+  hybridImageDocumentIndex(blockIndex, imageOrdinal) {
+    let offset = 0;
+    for (let i = 0; i < blockIndex && i < this.blocks.length; i++) {
+      offset += findMarkdownImages(this.blocks[i].raw).length;
+    }
+    return offset + imageOrdinal;
+  }
+
+  blockAlignment(blockIndex) {
+    const raw = String(this.blocks[blockIndex]?.raw || '').trim();
+    if (/^<div\s+style=(['"])\s*text-align:\s*center\s*;?\s*\1\s*>[\s\S]*<\/div>$/i.test(raw)) return 'center';
+    if (/^<div\s+style=(['"])\s*text-align:\s*right\s*;?\s*\1\s*>[\s\S]*<\/div>$/i.test(raw)) return 'right';
+    return 'left';
+  }
+
+  setImageAlignmentInBlock(blockIndex, align) {
+    if (this.readonly || blockIndex < 0 || blockIndex >= this.blocks.length) return false;
+    const block = this.blocks[blockIndex];
+    const ending = block.raw.match(/\r?\n$/)?.[0] || '';
+    const rawBody = ending ? block.raw.slice(0, -ending.length) : block.raw;
+    const match = rawBody.trim().match(/^<div\s+style=(['"])\s*text-align:\s*(?:center|right)\s*;?\s*\1\s*>([\s\S]*)<\/div>$/i);
+    const inner = (match ? match[2] : rawBody).trim();
+    let nextBody = inner;
+    if (align === 'center') nextBody = `<div style="text-align: center">\n\n${inner}\n\n</div>`;
+    else if (align === 'right') nextBody = `<div style="text-align: right">\n\n${inner}\n\n</div>`;
+    const nextRaw = `${nextBody}${ending}`;
+    if (nextRaw === block.raw) return false;
+    this.remember(true);
+    const delta = nextRaw.length - block.raw.length;
+    this.body = this.body.slice(0, block.start) + nextRaw + this.body.slice(block.end);
+    block.raw = nextRaw;
+    block.end += delta;
+    for (let next = blockIndex + 1; next < this.blocks.length; next++) {
+      this.blocks[next].start += delta;
+      this.blocks[next].end += delta;
+    }
+    const preview = this.host.children[blockIndex]?.querySelector('.hybrid-preview');
+    if (preview) this.renderPreviewContent(preview, block, blockIndex);
+    else this.render(null, false, null, { preserveScroll: true });
+    this.buildUnits();
+    this.onChange();
+    return true;
   }
 
   handlePreviewBrokenImage(img) {
@@ -699,6 +804,18 @@ export class HybridEditor {
     this.imageStatus.textContent = broken ? 'Broken Image' : (data.alt || 'No Alt Text');
     this.imageStatus.classList.toggle('broken', broken);
     this.imageRetryBtn.hidden = !broken;
+    const currentAlign = this.blockAlignment(data.blockIndex);
+    const format = this.callbacks.getFormatFilter?.() ?? null;
+    this.imageAlignCenterBtn.hidden = !isFormatFeatureVisible(format, 'center');
+    this.imageAlignRightBtn.hidden = !isFormatFeatureVisible(format, 'right');
+    this.imageAlignLeftBtn.setAttribute('aria-pressed', String(currentAlign === 'left'));
+    this.imageAlignCenterBtn.setAttribute('aria-pressed', String(currentAlign === 'center'));
+    this.imageAlignRightBtn.setAttribute('aria-pressed', String(currentAlign === 'right'));
+    this.imageAlignLeftBtn.disabled = this.readonly;
+    this.imageAlignCenterBtn.disabled = this.readonly;
+    this.imageAlignRightBtn.disabled = this.readonly;
+    this.imageResetSizeBtn.hidden = !parseImageWidth(img.getAttribute('width'));
+    this.imageResetSizeBtn.disabled = this.readonly;
     this.imageEditBtn.disabled = this.readonly;
     this.imageDeleteBtn.disabled = this.readonly;
     this.imageOverlay.hidden = false;
@@ -711,12 +828,14 @@ export class HybridEditor {
     const top = aboveTop >= hostRect.top + 4 ? aboveTop : Math.min(hostRect.bottom - height - 6, belowTop);
     this.imageOverlay.style.left = `${Math.round(left)}px`;
     this.imageOverlay.style.top = `${Math.round(top)}px`;
+    this.imageResize?.show(rect, !this.readonly && !broken);
   }
 
   scheduleHideImage() {
+    if (this.imageResize?.isDragging()) return;
     clearTimeout(this.imageHideTimer);
     this.imageHideTimer = setTimeout(() => {
-      if (!this.imageOverlay.matches(':hover')) this.hideImagePopover();
+      if (!this.imageOverlay.matches(':hover') && !this.imageResize?.isDragging()) this.hideImagePopover();
     }, 150);
   }
 
@@ -747,9 +866,11 @@ export class HybridEditor {
   }
 
   hideImagePopover() {
+    if (this.imageResize?.isDragging()) return;
     clearTimeout(this.imageHideTimer);
     this.hoveredImageData = null;
     this.imageOverlay.hidden = true;
+    this.imageResize?.hide();
   }
 
   updateImageInBlock(blockIndex, imageOrdinal, replacement) {
@@ -782,7 +903,7 @@ export class HybridEditor {
   previewPointerMove(event) {
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
-    if (this.imageOverlay.contains(target)) {
+    if (this.imageOverlay.contains(target) || this.imageResize?.contains(target)) {
       clearTimeout(this.imageHideTimer);
     } else {
       const rawImg = this.host.contains(target) ? target.closest('.hybrid-preview img') : null;
@@ -1336,6 +1457,13 @@ export class HybridEditor {
         if (img) this.retryPreviewImage(img);
         return;
       }
+      if (event.target.matches?.('img:not(.ProseMirror-separator)')) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.hoveredImageData = this.previewImageData(event.target);
+        this.updateImagePopover();
+        return;
+      }
       const link = event.target.closest('a');
       const wiki = event.target.closest('span.wiki-link[data-wiki-target]');
       if ((event.ctrlKey || event.metaKey) && link) {
@@ -1364,6 +1492,16 @@ export class HybridEditor {
       const plainOffset = clickedPlainOffset(preview, event.clientX, event.clientY);
       const rawOffset = mapRenderedOffsetToRaw(editableText, plainOffset);
       this.activate(liveIndex, true, rawOffset);
+    };
+
+    preview.ondblclick = event => {
+      if (!event.target.matches?.('img:not(.ProseMirror-separator)')) return;
+      const data = this.previewImageData(event.target);
+      if (!data) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const idx = this.hybridImageDocumentIndex(data.blockIndex, data.imageOrdinal);
+      if (idx >= 0) this.callbacks.onOpenImageLightbox?.(idx);
     };
 
     preview.onkeydown = event => {
@@ -4417,6 +4555,7 @@ export class HybridEditor {
     this.multiBar.remove();
     this.slashMenu.remove();
     this.linkPopover.remove();
+    this.imageResize?.destroy();
     this.imageOverlay.remove();
     this.code?.destroy();
     this.host.replaceChildren();

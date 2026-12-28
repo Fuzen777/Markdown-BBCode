@@ -28,6 +28,7 @@ import { ligaturesPluginKey, normalizeLigaturesMode, matchLigatureAtEnd, isMarkd
 import { firstLineCenter } from './first-line.js';
 import { countPrefixLines, computeVisualBlockStartLines, gutterDigits } from './line-numbers.js';
 import { setCodeBlockViewHost, refreshAllCodeBlockViews } from './code-block-view.js';
+import { findMarkdownImages } from './image-loader.js';
 import { createIcon } from './icons.js';
 
 let propertiesModule = null;
@@ -238,6 +239,7 @@ export class MarkdownEditor {
           this.onChange();
         }, this.onSelectionChange, {
           ...this.overlayCallbacks,
+          onOpenImageLightbox: idx => void this.openImageLightboxAt(idx),
           linkPicker: this.linkPicker,
           path: this.path,
           scroller: this.hybridElement,
@@ -361,7 +363,10 @@ export class MarkdownEditor {
           getFormatFilter: () => this.overlayCallbacks.getFormatFilter?.() ?? null,
         });
         this.tableControls = new TableEdgeControls(this.editor, this.visualElement);
-        this.inlineOverlays = new InlineOverlays(this.editor, this.visualElement, this.overlayCallbacks);
+        this.inlineOverlays = new InlineOverlays(this.editor, this.visualElement, {
+          ...this.overlayCallbacks,
+          onOpenImageLightbox: idx => void this.openImageLightboxAt(idx),
+        });
         this.bubbleMenu = new BubbleMenu(this.editor, this.visualElement, (command, value) => this.onBubbleCommand(command, value), {
           getFormatFilter: () => this.overlayCallbacks.getFormatFilter?.() ?? null,
           getSavedColors: () => this.overlayCallbacks.getSavedColors?.() ?? [],
@@ -1333,6 +1338,42 @@ export class MarkdownEditor {
   setCodeBlockPrefs() {
     refreshAllCodeBlockViews();
     this.hybridView?.refreshCodeBlockPrefs?.();
+  }
+
+  collectDocumentImages() {
+    if (this.mode === 'visual' && this.editor && !this.editor.isDestroyed) {
+      const images = [];
+      this.editor.state.doc.descendants(node => {
+        if (node.type.name === 'image' && node.attrs?.src) {
+          images.push({ src: node.attrs.src, alt: node.attrs.alt || '', width: node.attrs.width || null });
+        }
+        return true;
+      });
+      return images;
+    }
+    if (this.mode === 'hybrid' && this.hybridView) {
+      return findMarkdownImages(this.hybridView.body).map(item => ({
+        src: item.src,
+        alt: item.alt || '',
+        width: item.width || null,
+      }));
+    }
+    return findMarkdownImages(this.val()).map(item => ({
+      src: item.src,
+      alt: item.alt || '',
+      width: item.width || null,
+    }));
+  }
+
+  async openImageLightboxAt(startIndex = 0) {
+    const images = this.collectDocumentImages();
+    if (!images.length) return;
+    const { openImageLightbox } = await import('./image-lightbox.js');
+    openImageLightbox({
+      images,
+      startIndex,
+      fetchRemoteImage: this.overlayCallbacks.fetchRemoteImage,
+    });
   }
 
   setLineNumbers(enabled) {
