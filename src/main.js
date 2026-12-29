@@ -3,7 +3,7 @@ import { keepLineEndings } from './line-endings.js';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
-import { DocumentStore, documentName, pathKey, outputPath, normalizeViewportWidth, normalizeBBCodeTarget, normalizeOutlineMode, normalizeLineNumbers, normalizeAutoSyncMdbbcodeTxt, normalizePropertiesPanel, normalizeTabCloseButton, normalizePreviewTabs, normalizeFileAssociations, normalizeLinkHoverPreviews, normalizeCodeBlockWrap, normalizeCodeBlockMaxLines, normalizeLigaturesMode, normalizeWhatsNewPreferences, normalizeUpdateMode, propertiesPanelCollapsed } from './documents.js';
+import { DocumentStore, documentName, pathKey, outputPath, normalizeRailWidth, normalizeViewportWidth, normalizeBBCodeTarget, normalizeOutlineMode, normalizeLineNumbers, normalizeAutoSyncMdbbcodeTxt, normalizePropertiesPanel, normalizeTabCloseButton, normalizePreviewTabs, normalizeFileAssociations, normalizeLinkHoverPreviews, normalizeCodeBlockWrap, normalizeCodeBlockMaxLines, normalizeLigaturesMode, normalizeWhatsNewPreferences, normalizeUpdateMode, propertiesPanelCollapsed } from './documents.js';
 import { isMarkdownPreviewTarget, extractDocExcerpt } from './doc-excerpt.js';
 import { computeTabFolderHints, resolvePreviewOpenPlan, wheelScrollDelta } from './tab-strip-model.js';
 import { clampSplitRatio, otherPaneSide, complementarySplitMode, normalizeSplitState, paneMode, setPaneMode, isSameDocumentInBothPanes, paneForDocument, addDocToPane, splitPaneWithDoc, moveTabBetweenPanes, reorderTabInPane, closeTabInPane, swapSplitPanes, closeSplit } from './split-panes-model.js';
@@ -809,6 +809,45 @@ function renderBBCodeTarget() {
     elements['bbcode-preview-title'].textContent = target === 'steam' ? 'Steam BBCode Preview' : 'Nexus BBCode Preview';
   }
   editor?.properties?.syncGlobalTarget?.();
+}
+
+function installRailResizer() {
+  const handle = elements['rail-resizer'];
+  const applyWidth = width => {
+    store.railWidth = normalizeRailWidth(width);
+    elements['workspace-shell'].style.setProperty('--rail-width', store.railWidth + 'px');
+    handle.setAttribute('aria-valuenow', String(store.railWidth));
+  };
+  const saveWidth = () => {
+    window.dispatchEvent(new Event('resize'));
+    void runAction(() => persist());
+  };
+  applyWidth(store.railWidth);
+  let offset = 0;
+  handle.onpointerdown = event => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    event.preventDefault();
+    offset = event.clientX - store.railWidth;
+    handle.setPointerCapture(event.pointerId);
+    handle.classList.add('dragging');
+  };
+  handle.onpointermove = event => {
+    if (handle.hasPointerCapture(event.pointerId)) applyWidth(event.clientX - offset);
+  };
+  handle.onlostpointercapture = () => {
+    handle.classList.remove('dragging');
+    saveWidth();
+  };
+  handle.ondblclick = () => {
+    applyWidth();
+    saveWidth();
+  };
+  handle.onkeydown = event => {
+    if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    event.preventDefault();
+    applyWidth(store.railWidth + (event.key === 'ArrowLeft' ? -4 : 4));
+    saveWidth();
+  };
 }
 
 function renderViewportWidth() {
@@ -4483,6 +4522,7 @@ async function initialize() {
     document.querySelector('#title-bar .brand').append(pill);
   }
   await store.restore();
+  installRailResizer();
   renderLineNumbers();
   renderCodeBlockPrefs();
   editor.setLineNumbers(normalizeLineNumbers(store.lineNumbers));

@@ -171,6 +171,7 @@ test('viewport width defaults to page, persists globally, and rejects invalid va
   const initialPrefs = { ...store.preferences };
 
   assert.equal(normalizeViewportWidth('custom'), 'custom');
+  store.railWidth = 56;
   store.customWidth = 640;
   store.viewportWidth = normalizeViewportWidth('full');
   await store.persist();
@@ -181,6 +182,7 @@ test('viewport width defaults to page, persists globally, and rejects invalid va
   const restored = new DocumentStore(backend);
   await restored.restore();
   assert.equal(restored.viewportWidth, 'full');
+  assert.equal(restored.railWidth, 56);
   assert.equal(restored.customWidth, 640);
   assert.deepEqual(restored.preferences, initialPrefs);
 

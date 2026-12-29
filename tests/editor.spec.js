@@ -2566,6 +2566,24 @@ test('What\'s New opens from Settings About, Command Palette, and post-update st
   await expect(modal).toBeHidden();
 });
 
+test('Activity rail scales icons and clamps drag and keyboard resizing', async ({ page }) => {
+  const rail = page.locator('#activity-rail');
+  const handle = page.locator('#rail-resizer');
+  const icon = rail.locator('#open .material-icon');
+  await expect(rail).toHaveCSS('width', '48px');
+  await expect(icon).toHaveCSS('width', '22px');
+  await handle.hover();
+  await page.mouse.down();
+  await page.mouse.move(110, 340);
+  await page.mouse.up();
+  await expect(rail).toHaveCSS('width', '72px');
+  await expect(icon).toHaveCSS('width', '34px');
+  await handle.press('ArrowLeft');
+  await expect(rail).toHaveCSS('width', '68px');
+  await handle.dblclick();
+  await expect(rail).toHaveCSS('width', '48px');
+});
+
 test('Custom editor width applies to both panes and switching back restores Page', async ({ page }) => {
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('group', { name: 'Editor Width' }).getByRole('button', { name: 'Custom' }).click();
