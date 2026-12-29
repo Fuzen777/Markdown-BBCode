@@ -89,10 +89,14 @@ export function openImageLightbox({ images = [], startIndex = 0, fetchRemoteImag
     btn.setAttribute('role', 'tab');
     btn.setAttribute('aria-label', entry.alt ? `Image ${idx + 1}: ${entry.alt}` : `Image ${idx + 1}`);
     const thumb = document.createElement('img');
-    thumb.src = entry.src;
+    btn.classList.add('loading');
+    const finishLoading = () => btn.classList.remove('loading');
+    thumb.onload = finishLoading;
+    thumb.onerror = finishLoading;
     thumb.alt = '';
     thumb.referrerPolicy = 'no-referrer';
     thumb.loading = 'lazy';
+    thumb.src = entry.src;
     btn.append(thumb);
     btn.onclick = () => showAt(idx);
     filmstrip.append(btn);
@@ -146,7 +150,15 @@ export function openImageLightbox({ images = [], startIndex = 0, fetchRemoteImag
   zoomInBtn.onclick = () => { zoom = stepLightboxZoom(zoom, 1); applyTransform(); };
   zoomOutBtn.onclick = () => { zoom = stepLightboxZoom(zoom, -1); applyTransform(); };
   fitBtn.onclick = resetView;
-  closeBtn.onclick = () => dialog.close();
+  const close = () => {
+    if (!dialog.open || dialog.classList.contains('closing')) return;
+    dialog.classList.add('closing');
+    const exit = dialog.getAnimations().find(animation => animation.animationName === 'lightbox-exit');
+    if (exit) exit.finished.then(() => dialog.close(), () => dialog.close());
+    else dialog.close();
+  };
+  dialog.addEventListener('cancel', event => { event.preventDefault(); close(); });
+  closeBtn.onclick = close;
   prevBtn.onclick = event => { event.stopPropagation(); showAt(index - 1); };
   nextBtn.onclick = event => { event.stopPropagation(); showAt(index + 1); };
 
@@ -186,7 +198,7 @@ export function openImageLightbox({ images = [], startIndex = 0, fetchRemoteImag
 
   // Clicking empty stage backdrop closes the lightbox.
   stage.addEventListener('click', event => {
-    if (event.target === stage) dialog.close();
+    if (event.target === stage) close();
   });
 
   const onKey = event => {
@@ -195,7 +207,7 @@ export function openImageLightbox({ images = [], startIndex = 0, fetchRemoteImag
     else if (event.key === '+' || event.key === '=') { event.preventDefault(); zoom = stepLightboxZoom(zoom, 1); applyTransform(); }
     else if (event.key === '-') { event.preventDefault(); zoom = stepLightboxZoom(zoom, -1); applyTransform(); }
     else if (event.key === '0') { event.preventDefault(); resetView(); }
-    else if (event.key === 'Escape') { event.preventDefault(); dialog.close(); }
+    else if (event.key === 'Escape') { event.preventDefault(); close(); }
   };
   dialog.addEventListener('keydown', onKey);
   dialog.addEventListener('close', () => {
@@ -207,5 +219,5 @@ export function openImageLightbox({ images = [], startIndex = 0, fetchRemoteImag
   document.body.append(dialog);
   showAt(index);
   dialog.showModal();
-  return { close: () => dialog.close(), showAt };
+  return { close, showAt };
 }

@@ -5773,6 +5773,7 @@ test('MDBB-068: Smart Bar code header, inline title, global Wrap toggle, tall bl
 });
 
 test('MDBB-069: image alignment icon pill, side-edge resize/reset, and lazy 3B lightbox gallery across Visual and Hybrid', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.route('https://img.test/**', route => {
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240"><rect width="400" height="240" fill="#4f46e5"/></svg>';
     return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: svg });
@@ -5824,6 +5825,10 @@ test('MDBB-069: image alignment icon pill, side-edge resize/reset, and lazy 3B l
   await expect(lightbox.locator('.image-lightbox-counter')).toHaveText('1 / 2');
   await expect(lightbox.locator('.image-lightbox-caption')).toHaveText('First Shot');
   await expect(lightbox.locator('.image-lightbox-thumb')).toHaveCount(2);
+  await expect(lightbox.locator('.image-lightbox-thumb.loading')).toHaveCount(0);
+  expect(await lightbox.evaluate(el => getComputedStyle(el, '::backdrop').backdropFilter)).toBe('blur(4px)');
+  await expect(lightbox.locator('.image-lightbox-stage')).toHaveCSS('animation-duration', '0.2s');
+  await expect(lightbox.locator('.image-lightbox-thumb img').first()).toHaveCSS('transition-duration', '0.22s');
 
   await lightbox.press('ArrowRight');
   await expect(lightbox.locator('.image-lightbox-counter')).toHaveText('2 / 2');
@@ -5835,6 +5840,7 @@ test('MDBB-069: image alignment icon pill, side-edge resize/reset, and lazy 3B l
   await lightbox.press('Escape');
   await expect(lightbox).toHaveCount(0);
 
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   // Hybrid inactive preview parity: Zoom icon opens Lightbox and Align Right wraps block.
   await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
   const hybridImg = page.locator('.hybrid-preview img:not(.ProseMirror-separator)').first();
@@ -5843,6 +5849,8 @@ test('MDBB-069: image alignment icon pill, side-edge resize/reset, and lazy 3B l
   await expect(hybridPill).toBeVisible();
   await hybridPill.getByRole('button', { name: 'Zoom Image', exact: true }).click();
   await expect(page.locator('dialog.image-lightbox')).toBeVisible();
+  await expect(lightbox.locator('.image-lightbox-stage')).toHaveCSS('animation-name', 'none');
+  await expect(lightbox.locator('.image-lightbox-img')).toHaveCSS('transition-duration', '0s');
   await page.keyboard.press('Escape');
   await hybridImg.hover();
   await hybridPill.getByRole('button', { name: 'Align Right', exact: true }).click();

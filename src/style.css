@@ -490,9 +490,38 @@ dialog p { line-height: 1.6; white-space: pre-wrap; max-height: 50vh; overflow: 
 .image-resize-handle:hover, .image-resize-handle.dragging { opacity: 1; transform: scaleX(1.25); }
 .image-resize-badge { position: fixed; z-index: 46; padding: 3px 8px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border); color: var(--text); box-shadow: var(--shadow-float); font: 600 11px/1.2 var(--font-mono); font-variant-numeric: tabular-nums; pointer-events: none; }
 
-dialog.image-lightbox { width: 100vw; max-width: 100vw; height: 100vh; max-height: 100vh; margin: 0; padding: 0; border: 0; border-radius: 0; background: rgba(10, 10, 10, .92); color: var(--text); box-shadow: none; display: flex; flex-direction: column; overflow: hidden; }
+dialog.image-lightbox { width: 100vw; max-width: 100vw; height: 100vh; max-height: 100vh; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--text); box-shadow: none; display: flex; flex-direction: column; overflow: hidden; }
 dialog.image-lightbox:not([open]) { display: none; }
-dialog.image-lightbox::backdrop { background: rgba(0, 0, 0, .82); }
+dialog.image-lightbox, dialog.image-lightbox::backdrop {
+  --ease-surface: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+}
+dialog.image-lightbox::backdrop { background: rgba(0, 0, 0, .82); backdrop-filter: blur(4px); }
+.image-lightbox-thumb { position: relative; }
+.image-lightbox-thumb.loading img { opacity: 0; }
+.image-lightbox-thumb.loading::after { content: ''; position: absolute; inset: 0; background: var(--border); }
+@keyframes lightbox-enter { from { opacity: 0; } }
+@keyframes lightbox-zoom { from { transform: scale(.92); } }
+@keyframes lightbox-exit { to { opacity: 0; } }
+@keyframes lightbox-shimmer { from { background-position: 150% 0; } to { background-position: -50% 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  dialog.image-lightbox[open], dialog.image-lightbox[open]::backdrop { animation: lightbox-enter 200ms var(--ease-surface); }
+  dialog.image-lightbox[open] .image-lightbox-stage { animation: lightbox-zoom 200ms var(--ease-surface); }
+  dialog.image-lightbox.closing[open], dialog.image-lightbox.closing[open]::backdrop { animation: lightbox-exit 120ms var(--ease-exit) forwards; }
+  .image-lightbox-thumb img { transition: opacity 220ms var(--ease-surface); }
+  .image-lightbox-thumb::after {
+    content: ''; position: absolute; inset: 0; pointer-events: none; opacity: 0;
+    background: var(--border); transition: opacity 220ms var(--ease-surface);
+  }
+  .image-lightbox-thumb.loading::after {
+    opacity: 1;
+    background: linear-gradient(105deg, var(--border) 35%, var(--surface) 50%, var(--border) 65%) 0 0 / 220% 100%;
+    animation: lightbox-shimmer 1.2s linear infinite;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  dialog.image-lightbox .image-lightbox-img, dialog.image-lightbox .image-lightbox-thumb { transition: none; }
+}
 .image-lightbox-header { flex: 0 0 48px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 16px; background: color-mix(in srgb, var(--surface) 92%, transparent); border-bottom: 1px solid var(--border); }
 .image-lightbox-meta { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .image-lightbox-counter { flex-shrink: 0; padding: 2px 7px; border-radius: 5px; background: var(--control); color: var(--text-secondary); font: 600 11.5px/1.4 var(--font-mono); font-variant-numeric: tabular-nums; }

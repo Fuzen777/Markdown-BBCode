@@ -2,6 +2,8 @@
 
 ## Documents
 
+**Image viewer.** The gallery opens over a frosted backdrop with a smooth zoom. Loading thumbnails shimmer and fade into view. Reduced motion skips the animations.
+
 **Source selections.** Multiline highlighting stays inside the Page or Custom text column, including when line numbers are on.
 
 **Visual clipboard.** Copy and Cut put Markdown and rich HTML on the clipboard for selected text and whole blocks. Right-click → Copy As offers Markdown, Nexus BBCode, Steam BBCode, Rich Text and Unformatted alongside native spelling commands.
