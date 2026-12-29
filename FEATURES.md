@@ -2,6 +2,8 @@
 
 ## Documents
 
+**Source selections.** Multiline highlighting stays inside the Page or Custom text column, including when line numbers are on.
+
 **Visual clipboard.** Copy and Cut put Markdown and rich HTML on the clipboard for selected text and whole blocks. Right-click → Copy As offers Markdown, Nexus BBCode, Steam BBCode, Rich Text and Unformatted alongside native spelling commands.
 
 **Activity rail.** Drag the right edge of the far-left strip to resize its icons and buttons from a 40–72 px rail width. Arrow keys resize the focused edge. Double-click resets to 48 px. The width is saved.

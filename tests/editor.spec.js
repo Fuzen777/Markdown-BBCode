@@ -2631,6 +2631,27 @@ test('Custom editor width applies to both panes and switching back restores Page
   await expect(page.locator('#editor-primary')).toHaveCSS('--editor-page-width', '800px');
 });
 
+test('Source multiline selection stays inside the page column with and without numbers', async ({ page }) => {
+  await page.setViewportSize({ width: 1680, height: 800 });
+  const source = 'First\n\n' + 'Long line '.repeat(30) + '\nLast';
+  await setSource(page, source);
+  for (const numbers of [false, true]) {
+    if (numbers) {
+      await openViewMenu(page);
+      await page.locator('#line-numbers-toggle').click();
+      await page.keyboard.press('Escape');
+    }
+    await page.locator('#markdown-source').press('Control+a');
+    await expect.poll(() => page.locator('#source-editor-wrap').evaluate(root => {
+      const line = root.querySelector('.cm-line').getBoundingClientRect();
+      const highlights = [...root.querySelectorAll('.cm-selectionBackground')];
+      return highlights.length > 0 && line.width <= 801 &&
+        highlights.every(item => item.getBoundingClientRect().right <= line.right + 1);
+    })).toBe(true);
+    expect(await page.locator('#markdown-source').evaluate(el => el.sourceField.selectionEnd)).toBe(source.length);
+  }
+});
+
 test('viewport width segmented toggle switches between Page (800px) and Full across all modes and persists globally', async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 800 });
   const editorPrimary = page.locator('#editor-primary');

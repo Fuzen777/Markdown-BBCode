@@ -980,7 +980,7 @@ button.icon-button { display: inline-flex; align-items: center; justify-content:
 .editor-pane-surface[data-viewport="page"] .visual-editor .tiptap > .table-block { --table-width: clamp(100%, calc(var(--table-columns) * var(--table-column-min)), max(100%, calc(var(--view-width, 0px) - var(--page-gutters)))); width: var(--table-width); margin-left: calc((100% - var(--table-width)) / 2); }
 .editor-pane-surface[data-viewport="page"] .hybrid-editor .hybrid-block { max-width: max(var(--editor-page-width), calc(var(--table-columns, 0) * var(--table-column-min) + 20px)); }
 .editor-pane-surface[data-viewport="page"] .source-editor-wrap .cm-gutters { min-width: max(22px, calc((100% - var(--editor-page-width)) / 2)); }
-.editor-pane-surface[data-viewport="page"] .source-editor-wrap .cm-content { padding-right: max(22px, calc((100% - var(--editor-page-width)) / 2)); }
+.editor-pane-surface[data-viewport="page"] .source-editor-wrap .cm-content { padding-right: 0; margin-right: max(22px, calc((100% - var(--editor-page-width)) / 2)); }
 .editor-pane-surface[data-line-numbers="on"] .hybrid-editor { padding-left: calc(108px + var(--ln-gutter-width)); }
 .hybrid-line-number { position: absolute; right: calc(100% + 66px); top: 4px; width: var(--ln-gutter-width); text-align: right; color: var(--muted); font: 12px/25.5px var(--font-mono); font-variant-numeric: tabular-nums; pointer-events: none; user-select: none; }
 .hybrid-block.active > .hybrid-line-number, .hybrid-block.blank-block > .hybrid-line-number { display: none; }
