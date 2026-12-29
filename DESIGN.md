@@ -130,3 +130,9 @@ Informational confirmations (the Visual fix fallback, `BBCode Export Notes`, `BB
 ## Packaging And Updates
 
 `npm run portable` compiles `markdown-bbcode.exe` and deploys directly to `D:\Apps\Markdown BBCode\Markdown BBCode.exe`, keeping `portable-data` intact and triggering graceful close via `--graceful-close` (single-instance IPC) with a `WM_CLOSE` fallback (waiting up to `10s` and aborting safely if blocked by a save/conflict dialog) before swapping and relaunching an already-open instance in that folder. `npm run build:installer` produces a per-user signed NSIS installer (`currentUser`, storing data under `%APPDATA%\Markdown BBCode` with one-time legacy migration from `%APPDATA%\BBCode Editor`). Both modes check GitHub Releases asynchronously after startup or on demand from the footer version button (`vX.Y.Z`) and provide a one-click header `Update` pill that flushes open documents (blocking if any unresolved conflict/save error exists) before delegating to `tauri-plugin-updater` (installed) or verifying SHA-256 + Ed25519 minisign signatures and extracting non-user files safely (portable). Official GitHub Releases run only via `.github/workflows/release.yml` on manual dispatch or `release/v*` tag push.
+
+## Motion
+
+Follows the workspace's shared [Motion](../../DESIGN.md#motion) rules and tokens (`Selective Spring`, honoring `prefers-reduced-motion`).
+
+- **Image viewer lightbox & loading**: Loading tiles use a directional skeleton shimmer that dissolves simultaneously into loaded content (`220 ms` `--ease-surface`, no grid wave stagger); opening the image lightbox (`src/image-lightbox.js`) fades in a `4 px` frosted dark scrim with a smooth `0.92 → 1` surface zoom (`200 ms` `--ease-surface`, zero bounce).
