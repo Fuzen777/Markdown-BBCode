@@ -9,3 +9,6 @@ test-results/
 portable-data/
 data/
 public/vendor/
+
+# Koma tasks are kept in a private repository.
+/.tasks/
