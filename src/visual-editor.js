@@ -14,7 +14,7 @@ import { closeHistory } from '@tiptap/pm/history';
 import { isInTable } from '@tiptap/pm/tables';
 import { sourceToggleTarget } from './toggle-block.js';
 import { contentBlocks, sourceToVisual, visualToSource } from './mode-position.js';
-import { editorExtensions, parseMarkdown, serializeDocument, isHttpUrl, isImageUrl, stripMarkdownFormatting } from './markdown.js';
+import { editorExtensions, parseMarkdown, serializeDocument, serializeMarkdown, isHttpUrl, isImageUrl, stripMarkdownFormatting } from './markdown.js';
 import { formatMarkdownSelection, inspectMarkdownFormatting, moveSourceLines, deleteSourceLines, duplicateSourceLines } from './source-formatting.js';
 import { FileLinkPicker, detectFileLinkTrigger } from './file-link-picker.js';
 import { linkTitleFromFile, relativeMarkdownHref, formatWikiTarget } from './file-link-index.js';
@@ -274,6 +274,7 @@ export class MarkdownEditor {
           element: this.visualElement, extensions: editorExtensions, content,
           editable: !this.readonly,
           editorProps: {
+            clipboardTextSerializer: slice => serializeMarkdown({ type: 'doc', content: slice.content.toJSON() }),
             // Room for a table's frozen header above the caret.
             scrollThreshold: { top: 48, right: 0, bottom: 0, left: 0 },
             scrollMargin: { top: 52, right: 5, bottom: 5, left: 5 },

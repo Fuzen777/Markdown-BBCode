@@ -2034,9 +2034,59 @@ fn planContextMenuRemovals(
 }
 
 #[cfg(target_os = "windows")]
+fn createCopyAsMenu(
+    environment: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment,
+    app: tauri::AppHandle,
+) -> windows_core::Result<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2ContextMenuItem>
+{
+    use webview2_com::{
+        CustomItemSelectedEventHandler,
+        Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2Environment9, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
+            COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU,
+        },
+    };
+    use windows_core::{w, Interface};
+    let environment = environment.cast::<ICoreWebView2Environment9>()?;
+    unsafe {
+        let menu = environment.CreateContextMenuItem(
+            w!("Copy As"),
+            None,
+            COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU,
+        )?;
+        let children = menu.Children()?;
+        for (index, (label, format)) in [
+            (w!("Markdown"), "markdown"),
+            (w!("Nexus BBCode"), "nexus"),
+            (w!("Steam BBCode"), "steam"),
+            (w!("Rich Text"), "rich"),
+            (w!("Unformatted"), "plain"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let item = environment.CreateContextMenuItem(
+                label,
+                None,
+                COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
+            )?;
+            let app = app.clone();
+            let handler = CustomItemSelectedEventHandler::create(Box::new(move |_, _| {
+                let _ = app.emit("visual-copy-as", format);
+                Ok(())
+            }));
+            let mut token = 0;
+            item.add_CustomItemSelected(&handler, &mut token)?;
+            children.InsertValueAtIndex(index as u32, &item)?;
+        }
+        Ok(menu)
+    }
+}
+
+#[cfg(target_os = "windows")]
 fn configureContextMenuFilter(window: &tauri::WebviewWindow) {
     use webview2_com::{
-        take_pwstr, ContextMenuRequestedEventHandler,
+        take_pwstr, ContextMenuRequestedEventHandler, ExecuteScriptCompletedHandler,
         Microsoft::Web::WebView2::Win32::{
             ICoreWebView2_11, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND,
             COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR, COREWEBVIEW2_PERMISSION_KIND,
@@ -2046,7 +2096,9 @@ fn configureContextMenuFilter(window: &tauri::WebviewWindow) {
     };
     use windows_core::{Interface, BOOL, PWSTR};
 
-    let _ = window.with_webview(|webview| unsafe {
+    let app = window.app_handle().clone();
+    let _ = window.with_webview(move |webview| unsafe {
+        let copyAs = createCopyAsMenu(&webview.environment(), app).ok();
         let Ok(coreWebView) = webview.controller().CoreWebView2() else {
             return;
         };
@@ -2067,7 +2119,7 @@ fn configureContextMenuFilter(window: &tauri::WebviewWindow) {
         let Ok(coreWebView11) = coreWebView.cast::<ICoreWebView2_11>() else {
             return;
         };
-        let handler = ContextMenuRequestedEventHandler::create(Box::new(move |_, args| {
+        let handler = ContextMenuRequestedEventHandler::create(Box::new(move |sender, args| {
             let Some(args) = args else {
                 return Ok(());
             };
@@ -2120,8 +2172,38 @@ fn configureContextMenuFilter(window: &tauri::WebviewWindow) {
                 let _ = args.SetHandled(true);
                 return Ok(());
             }
+            let insertAt = entries
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| removals.binary_search(index).is_err())
+                .position(|(_, entry)| entry.name.eq_ignore_ascii_case("copy"))
+                .map_or(0, |index| index as u32 + 1);
             for index in removals.into_iter().rev() {
                 let _ = items.RemoveValueAtIndex(index as u32);
+            }
+            // Block selections may have no native selection. Ask the editor about this
+            // context click before extending WebView2's own spelling and editing menu.
+            if let (Some(menu), Some(view)) = (copyAs.clone(), sender) {
+                let deferral = args.GetDeferral()?;
+                let pending = deferral.clone();
+                let callback =
+                    ExecuteScriptCompletedHandler::create(Box::new(move |status, result| {
+                        if status.is_ok() && result == "true" {
+                            let _ = items.InsertValueAtIndex(insertAt, &menu);
+                        }
+                        pending.Complete()
+                    }));
+                if view
+                    .ExecuteScript(
+                        windows_core::w!(
+                            "document.documentElement.hasAttribute('data-visual-copy')"
+                        ),
+                        &callback,
+                    )
+                    .is_err()
+                {
+                    deferral.Complete()?;
+                }
             }
             Ok(())
         }));

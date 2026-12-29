@@ -2,6 +2,7 @@
 import { setButtonIcon, setMenuItemLabel } from './icons.js';
 import { blockHighlightPluginKey, liftListItemInTr, parseMarkdown, serializeMarkdown } from './markdown.js';
 import { installBlockClipboard } from './block-clipboard.js';
+import { Fragment, Slice } from '@tiptap/pm/model';
 import { Selection, TextSelection } from '@tiptap/pm/state';
 import { canJoin } from '@tiptap/pm/transform';
 import { closeHistory, isHistoryTransaction, redo, redoDepth, undo, undoDepth } from '@tiptap/pm/history';
@@ -360,11 +361,7 @@ export class BlockControls {
     this.removeClipboard = installBlockClipboard({
       active: target => this.selectedIndices.size && this.editor.isEditable && this.menu.hidden &&
         !document.querySelector('dialog[open]') && !this.isExternalInputTarget(target),
-      markdown: () => {
-        const units = this.selectedTopUnits().map(entry => entry.unit);
-        const nodes = wrapUnitsAsPayload(units, 'block', null, this.editor.schema);
-        return serializeMarkdown({ type: 'doc', content: nodes.map(node => node.toJSON()) });
-      },
+      serialize: () => this.clipboardSelection(),
       cut: () => this.deleteSelected(),
       paste: text => {
         const nodes = this.editor.schema.nodeFromJSON(parseMarkdown(text)).content;
@@ -724,6 +721,16 @@ export class BlockControls {
       if (unit.depth === 0 && unitEnd < pos) break;
     }
     return 0;
+  }
+
+  clipboardSelection() {
+    const { state, view } = this.editor;
+    const units = this.selectedTopUnits().map(entry => entry.unit);
+    if (!units.length && state.selection.empty) return null;
+    const slice = units.length
+      ? new Slice(Fragment.fromArray(wrapUnitsAsPayload(units, 'block', null, state.schema)), 0, 0)
+      : state.selection.content();
+    return view.serializeForClipboard(slice);
   }
 
   selectedTopUnits() {

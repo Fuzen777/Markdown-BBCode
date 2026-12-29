@@ -37,6 +37,7 @@ import { openPopupMenu } from './popup-menu.js';
 import { NEXUS_FONTS } from './fonts.js';
 import { installTitleBar, switchTheme } from './title-bar.js';
 import { installReorderDrag } from './reorder-drag.js';
+import { markdownToBBCode } from './markdown.js';
 import { getToastHost, showToast } from './toasts.js';
 import { hiddenDrafts, removeDocuments, restoreDocuments } from './drafts.js';
 import { FileLinkIndex, normalizeLinkSearchSettings, linkTitleFromFile, resolveLocalLinkPath, resolveWikiLinkTarget } from './file-link-index.js';
@@ -3347,6 +3348,37 @@ function clearPlainPastePending() {
   clearTimeout(plainPasteTimer);
 }
 
+async function installVisualCopyMenu() {
+  let selection = null;
+  document.addEventListener('contextmenu', event => {
+    selection = null;
+    document.documentElement.removeAttribute('data-visual-copy');
+    const pane = Object.values(panes).find(({ editor }) =>
+      editor?.mode === 'visual' && editor.editor?.view.dom.contains(event.target));
+    if (!pane || event.target.closest('input, textarea, .html-block-editor')) return;
+    selection = pane.editor.blockControls?.clipboardSelection();
+    if (selection) document.documentElement.setAttribute('data-visual-copy', '');
+  }, true);
+  await listen('visual-copy-as', event => {
+    if (!selection) return;
+    const { text, dom, slice } = selection;
+    selection = null;
+    document.documentElement.removeAttribute('data-visual-copy');
+    void runAction(async () => {
+      const format = event.payload;
+      if (format === 'markdown') return navigator.clipboard.writeText(text);
+      if (format === 'nexus' || format === 'steam') return navigator.clipboard.writeText(markdownToBBCode(text, format));
+      const plain = slice.content.textBetween(0, slice.content.size, '\n\n', node =>
+        node.type.name === 'hardBreak' ? '\n' : node.attrs.alt || node.attrs.label || node.attrs.raw || '');
+      if (format === 'plain') return navigator.clipboard.writeText(plain);
+      if (format === 'rich') await navigator.clipboard.write([new ClipboardItem({
+        'text/plain': new Blob([plain], { type: 'text/plain' }),
+        'text/html': new Blob([dom.innerHTML], { type: 'text/html' }),
+      })]);
+    });
+  });
+}
+
 function runPlainClipboardPaste() {
   void runAction(async () => {
     const text = await navigator.clipboard?.readText().catch(() => '');
@@ -4505,6 +4537,7 @@ async function initialize() {
     themePreference ??= theme;
     titleBar.setTheme(themePreference);
   }).catch(() => {});
+  await installVisualCopyMenu();
   await listen('request-close', () => runAction(closeWindow));
   await listen('file-drag', event => { elements['editor-host'].classList.toggle('file-drop-active', Boolean(event.payload)); });
   await listen('open-files', () => { void drainPendingPaths(); });

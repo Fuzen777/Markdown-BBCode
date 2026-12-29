@@ -289,6 +289,10 @@ for (const mode of ['Visual', 'Hybrid']) {
     await field.press('Escape');
     await page.keyboard.press('Control+c');
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toMatch(/^# Alpha\s*$/);
+    if (mode === 'Visual') {
+      const formats = await page.evaluate(async () => (await navigator.clipboard.read())[0].types);
+      expect(formats).toContain('text/html');
+    }
     await page.keyboard.press('Control+x');
     await expect(page.locator(mode === 'Visual' ? '.tiptap' : '#hybrid-blocks')).not.toContainText('Alpha');
     await page.keyboard.press('Control+z');
@@ -2564,6 +2568,32 @@ test('What\'s New opens from Settings About, Command Palette, and post-update st
   await expect(modal).toContainText(/What's New|Updated|Changelog/i);
   await page.keyboard.press('Escape');
   await expect(modal).toBeHidden();
+});
+
+test('Visual text Copy and Cut offer Markdown plus HTML and Copy As converts the selection', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await setSource(page, '**Alpha** rest');
+  await page.getByRole('button', { name: 'Visual', exact: true }).click();
+  const field = page.locator('.tiptap');
+  await field.press('Control+Home');
+  for (let i = 0; i < 5; i++) await page.keyboard.press('Shift+ArrowRight');
+  const read = () => page.evaluate(() => navigator.clipboard.readText());
+  const html = () => page.evaluate(async () => (await (await navigator.clipboard.read())[0].getType('text/html')).text());
+  await page.keyboard.press('Control+c');
+  await expect.poll(read).toBe('**Alpha**');
+  expect(await html()).toContain('<strong>Alpha</strong>');
+  for (const [format, expected] of [['plain', 'Alpha'], ['markdown', '**Alpha**'], ['nexus', '[b]Alpha[/b]'], ['steam', '[b]Alpha[/b]'], ['rich', 'Alpha']]) {
+    await field.locator('strong').dispatchEvent('contextmenu');
+    await expect(page.locator('html')).toHaveAttribute('data-visual-copy', '');
+    await page.evaluate(value => window.testDesktop.emit('visual-copy-as', value), format);
+    await expect.poll(read).toBe(expected);
+  }
+  expect(await html()).toContain('<strong>Alpha</strong>');
+  await page.keyboard.press('Control+x');
+  await expect.poll(read).toBe('**Alpha**');
+  await expect(field).not.toContainText('Alpha');
+  await page.keyboard.press('Control+z');
+  await expect(field).toContainText('Alpha rest');
 });
 
 test('Activity rail scales icons and clamps drag and keyboard resizing', async ({ page }) => {
