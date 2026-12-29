@@ -10,7 +10,7 @@
 
 **Activity rail.** Drag the right edge of the far-left strip to resize its icons and buttons from a 40–72 px rail width. Arrow keys resize the focused edge. Double-click resets to 48 px. The width is saved.
 
-**Custom editor width.** Choose Custom in View or Settings → General. Set the width in pixels (default 1000). Both panes and all editor modes share it. Page remains 800 px.
+**Custom editor width.** Choose Custom in View or Settings → General, then set the width in pixels (240–10000, default 1000) with the stepper right below. Its buttons change it by 10 px, or by 100 with Shift and 1000 with Ctrl. Both panes and all editor modes share it. Page remains 800 px.
 
 **Floating outline.** Hover the heading marks at the top right and move directly into the adjacent outline. Long lists scroll inside the pane.
 

@@ -39,6 +39,7 @@ import { installTitleBar, switchTheme } from './title-bar.js';
 import { installReorderDrag } from './reorder-drag.js';
 import { markdownToBBCode } from './markdown.js';
 import { getToastHost, showToast } from './toasts.js';
+import { createCustomWidthStepper } from './custom-width-stepper.js';
 import { hiddenDrafts, removeDocuments, restoreDocuments } from './drafts.js';
 import { FileLinkIndex, normalizeLinkSearchSettings, linkTitleFromFile, resolveLocalLinkPath, resolveWikiLinkTarget } from './file-link-index.js';
 import { TabHistoryStore } from './tab-history.js';
@@ -851,6 +852,9 @@ function installRailResizer() {
   };
 }
 
+let customWidthStepper = null;
+let customWidthSaveTimer = 0;
+
 function renderViewportWidth() {
   const mode = normalizeViewportWidth(store.viewportWidth);
   for (const pane of [elements['editor-primary'], elements['editor-secondary']]) {
@@ -862,6 +866,12 @@ function renderViewportWidth() {
   elements['viewport-custom']?.setAttribute('aria-pressed', String(mode === 'custom'));
   elements['viewport-page']?.setAttribute('aria-pressed', String(mode === 'page'));
   elements['viewport-full']?.setAttribute('aria-pressed', String(mode === 'full'));
+  elements['custom-width-row'].hidden = mode !== 'custom';
+  if (mode !== 'custom') return;
+  if (!customWidthStepper) {
+    customWidthStepper = createCustomWidthStepper(store.customWidth, width => runAction(() => setViewportWidth('custom', width)));
+    elements['custom-width-row'].append(customWidthStepper.element);
+  } else if (customWidthStepper.getValue() !== store.customWidth) customWidthStepper.setValue(store.customWidth);
 }
 
 function renderLineNumbers() {
@@ -1681,16 +1691,21 @@ async function changeMode(mode) {
 
 async function setViewportWidth(mode, customWidth = store.customWidth) {
   const next = normalizeViewportWidth(mode);
-  if (store.viewportWidth === next && store.customWidth === customWidth) return;
+  const modeChanged = store.viewportWidth !== next;
+  if (!modeChanged && store.customWidth === customWidth) return;
   store.customWidth = customWidth;
   store.viewportWidth = next;
   renderViewportWidth();
-  settingsDialog?.sync();
+  // Redrawing Settings for a new width would replace the stepper while its button is held.
+  if (modeChanged) settingsDialog?.sync();
   requestAnimationFrame(() => {
     editor?.refreshLineNumbers?.();
     window.dispatchEvent(new Event('resize'));
   });
-  await persist();
+  // A held button steps many times a second, so width changes save once they pause. Closing the app saves too.
+  clearTimeout(customWidthSaveTimer);
+  if (modeChanged) await persist();
+  else customWidthSaveTimer = setTimeout(() => runAction(persist), 250);
 }
 
 async function setLineNumbers(enabled) {
@@ -4434,6 +4449,8 @@ async function initialize() {
     }, true);
     document.addEventListener('keydown', event => {
       if (event.key !== 'Escape' || viewPopover.hidden) return;
+      // In the width field, Escape first drops the typed value.
+      if (event.target.closest?.('#custom-width-row .fui-stepper-input')) return;
       event.preventDefault();
       event.stopPropagation();
       const returnToggle = activeViewMenuWrap?.querySelector('button');

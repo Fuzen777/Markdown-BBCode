@@ -2631,6 +2631,56 @@ test('Custom editor width applies to both panes and switching back restores Page
   await expect(page.locator('#editor-primary')).toHaveCSS('--editor-page-width', '800px');
 });
 
+test('View menu offers a Custom Width stepper that stays in sync with Settings', async ({ page }) => {
+  await openViewMenu(page);
+  const row = page.locator('#custom-width-row');
+  const field = row.getByRole('spinbutton', { name: 'Custom Width' });
+  const pane = page.locator('#editor-primary');
+  // The field selects its text one frame after focus, which would take focus back from a faster Enter.
+  const typeWidth = async (value, key) => {
+    await field.focus();
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await field.fill(value);
+    await field.press(key);
+    await expect(field).not.toBeFocused();
+  };
+  await expect(row).toBeHidden();
+  await page.locator('#viewport-custom').click();
+  await expect(field).toHaveValue('1000');
+  const switchBox = await page.locator('#viewport-switch').boundingBox();
+  expect((await row.boundingBox()).y).toBeGreaterThanOrEqual(switchBox.y + switchBox.height);
+  await row.getByRole('button', { name: 'Increase' }).click();
+  await expect(pane).toHaveCSS('--editor-page-width', '1010px');
+  await row.getByRole('button', { name: 'Decrease' }).click({ modifiers: ['Shift'] });
+  await expect(pane).toHaveCSS('--editor-page-width', '910px');
+  await typeWidth('20', 'Enter');
+  await expect(field).toHaveValue('240');
+  await typeWidth('700', 'Escape');
+  await expect(field).toHaveValue('240');
+  await expect(page.locator('#view-menu-popover')).toBeVisible();
+  await typeWidth('640', 'Enter');
+  await expect.poll(() => page.evaluate(() => window.testDesktop.session?.customWidth)).toBe(640);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#view-menu-popover')).toBeHidden();
+
+  await page.keyboard.press('Control+,');
+  const settingsField = page.locator('#settings-dialog').getByRole('spinbutton', { name: 'Custom Width' });
+  await expect(settingsField).toHaveValue('640');
+  const increase = page.locator('#settings-dialog .fui-stepper-btn--inc');
+  await increase.hover();
+  await page.mouse.down();
+  await expect.poll(async () => Number(await settingsField.inputValue())).toBeGreaterThan(670);
+  await page.mouse.up();
+  const held = await settingsField.inputValue();
+  await page.waitForTimeout(200);
+  await expect(settingsField).toHaveValue(held);
+  await page.keyboard.press('Escape');
+  await openViewMenu(page);
+  await expect(field).toHaveValue(held);
+  await page.locator('#viewport-page').click();
+  await expect(row).toBeHidden();
+});
+
 test('Source multiline selection stays inside the page column with and without numbers', async ({ page }) => {
   await page.setViewportSize({ width: 1680, height: 800 });
   const source = 'First\n\n' + 'Long line '.repeat(30) + '\nLast';

@@ -262,6 +262,7 @@ main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: colu
 .view-menu-popover { position: absolute; right: 0; top: calc(100% + 6px); z-index: 46; display: flex; flex-direction: column; gap: 8px; padding: 10px; min-width: 240px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: var(--shadow-float); }
 .view-menu-popover .mode-switch { justify-content: space-between; }
 .view-menu-popover .document-bar-toggle { width: 100%; text-align: left; }
+.custom-width-row { display: flex; align-items: center; justify-content: space-between; }
 .pane-document-path { display: flex; align-items: center; min-height: 24px; overflow: hidden; white-space: nowrap; color: var(--text-secondary); font-size: 12px; }
 button.document-bar-icon-btn.icon-button { width: 26px; height: 26px; padding: 4px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); flex-shrink: 0; }
 button.document-bar-icon-btn.icon-button:hover { background: var(--control); color: var(--text); border-color: transparent; }
@@ -1236,6 +1237,7 @@ button.find-regex-chip-group code { padding: 1px 4px; border-radius: 3px; }
 .settings-number-field { display: inline-flex; align-items: center; gap: 6px; }
 .settings-number { width: 88px; font-variant-numeric: tabular-nums; }
 .settings-unit { font-size: 12px; color: var(--muted); }
+#settings-dialog .fui-stepper input.fui-stepper-input { height: 100%; padding: 0 4px; border: 0; border-radius: 0; background: transparent; }
 .settings-preset-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .settings-preset-sample { flex: 0 0 72px; box-sizing: border-box; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .settings-preset-sample.quoted { border-left: 2px solid var(--border); padding-left: 6px; }
