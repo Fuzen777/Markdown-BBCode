@@ -2330,6 +2330,7 @@ function settingsHost() {
       propertiesPanel: store.propertiesPanel.behavior,
       tabCloseButton: normalizeTabCloseButton(store.preferences.tabCloseButton),
       previewTabs: normalizePreviewTabs(store.preferences.previewTabs),
+      isDev: Boolean(runtimeInfo?.isDev),
       fileAssociations: normalizeFileAssociations(store.preferences.fileAssociations),
       fileAssociationsStatus,
       ligatures: normalizeLigaturesMode(store.preferences.ligatures),
@@ -4467,6 +4468,12 @@ async function initialize() {
     });
   }
   runtimeInfo = await backend.runtimeInfo().catch(() => runtimeInfo);
+  if (runtimeInfo.isDev) {
+    const pill = document.createElement('span');
+    pill.className = 'fui-dev-pill';
+    pill.textContent = 'Dev';
+    document.querySelector('#title-bar .brand').append(pill);
+  }
   await store.restore();
   renderLineNumbers();
   renderCodeBlockPrefs();

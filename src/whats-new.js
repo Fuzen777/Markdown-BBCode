@@ -41,6 +41,7 @@ export function createWhatsNewController({
   onBeforeOpen = () => {},
   onAfterClose = () => {},
 }) {
+  const appName = () => (getRuntimeInfo()?.isDev ? `${APP_NAME} Dev` : APP_NAME);
   let activeModal = null;
   let deferredFocusHandler = null;
 
@@ -64,7 +65,7 @@ export function createWhatsNewController({
     }
     onBeforeOpen();
     activeModal = mountWhatsNewModal(document.body, {
-      appName: APP_NAME,
+      appName: appName(),
       appIcon: APP_ICON_SVG,
       repoUrl: REPO_URL,
       currentVersion: getVersion(),
@@ -207,7 +208,12 @@ export function createWhatsNewController({
 
     let dataLocationHandle = null;
     const initialLocation = dataLocationStateFromRuntime(getRuntimeInfo());
-    if (initialLocation) {
+    if (getRuntimeInfo()?.isDev) {
+      const hint = document.createElement('p');
+      hint.className = 'settings-hint';
+      hint.textContent = `Every copy of Markdown BBCode Dev on this PC keeps its data in ${getRuntimeInfo().dataFolder}.`;
+      container.appendChild(hint);
+    } else if (initialLocation) {
       dataLocationHandle = createDataLocationRow({
         state: initialLocation,
         onOpenFolder: () => void onOpenDataFolder(),
@@ -231,7 +237,7 @@ export function createWhatsNewController({
       const currentVersion = getVersion();
       const snapshot = getUpdaterSnapshot();
       const card = createWhatsNewAboutCard({
-        appName: APP_NAME,
+        appName: appName(),
         appIcon: APP_ICON_SVG,
         version: currentVersion,
         hasUnseen: Boolean(prefs?.lastSeenVersion && prefs.lastSeenVersion !== currentVersion),
@@ -240,7 +246,7 @@ export function createWhatsNewController({
         onToggleAutoOpen: next => {
           void updatePrefs({ showAfterUpdate: next });
         },
-        updater: snapshot
+        updater: snapshot && !getRuntimeInfo()?.isDev
           ? {
               snapshot,
               idleActivityDetail: 'unsaved conflicts or open dialogs',

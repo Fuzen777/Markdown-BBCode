@@ -21,9 +21,9 @@ export async function copyPackageLicenses(destinationDir, lockfilePath = 'packag
   }
 }
 
-export async function stagePortableFiles({ destinationDir, exeSource }) {
+export async function stagePortableFiles({ destinationDir, exeSource, exeName = 'Markdown BBCode.exe' }) {
   await mkdir(destinationDir, { recursive: true });
-  const destExe = join(destinationDir, 'Markdown BBCode.exe');
+  const destExe = join(destinationDir, exeName);
   await cp(exeSource, destExe, { force: true });
   await rm(join(destinationDir, 'BBCode Editor.exe'), { force: true }).catch(() => {});
   await cp('README.md', join(destinationDir, 'README.md'), { force: true });
@@ -80,7 +80,8 @@ export async function runPackage(argv = process.argv.slice(2)) {
 
   const stageArg = readOptionValue(argv, '--stage', 'Missing output directory after --stage');
   const stageDir = stageArg || process.env.PORTABLE_TARGET_DIR || 'release/portable';
-  await stagePortableFiles({ destinationDir: stageDir, exeSource });
+  const exeName = readOptionValue(argv, '--exe-name', 'Missing program name after --exe-name') || undefined;
+  await stagePortableFiles({ destinationDir: stageDir, exeSource, exeName });
   console.log(`Portable files staged: ${stageDir}`);
 }
 

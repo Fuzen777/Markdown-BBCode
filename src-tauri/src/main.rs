@@ -20,7 +20,18 @@ use std::{
 use tauri::{Emitter, Manager};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags, WindowExt};
 
-const APP_IDENTIFIER: &str = "com.fuzen777.markdown-bbcode";
+/// Whether this is Markdown BBCode Dev, which runs beside the daily app and never touches its data or Windows' file types.
+const IS_DEV_BUILD: bool = tauri_plugin_fuzen_dev::is_dev_build!();
+const APP_IDENTIFIER: &str = if IS_DEV_BUILD {
+    "com.fuzen777.markdown-bbcode.dev"
+} else {
+    "com.fuzen777.markdown-bbcode"
+};
+const APP_NAME: &str = if IS_DEV_BUILD {
+    "Markdown BBCode Dev"
+} else {
+    "Markdown BBCode"
+};
 const COMPANION_PATHS: &[&str] = &["README.md", "licenses"];
 const LEGACY_DATA_FOLDERS: &[&str] = &["portable-data"];
 
@@ -124,6 +135,7 @@ struct PathKind {
 #[derive(Debug, Serialize, Deserialize)]
 struct RuntimeInfo {
     version: String,
+    isDev: bool,
     isPortable: bool,
     executablePath: String,
     installStatus: String,
@@ -1634,7 +1646,7 @@ fn save_style_presets(
 
 #[tauri::command]
 fn app_runtime_info(state: tauri::State<AppState>) -> RuntimeInfo {
-    let (installStatus, isPortable, canUseLocalData, readOnlyReason) = if cfg!(debug_assertions) {
+    let (installStatus, isPortable, canUseLocalData, readOnlyReason) = if IS_DEV_BUILD {
         (
             state.installStatus,
             state.isPortable,
@@ -1663,6 +1675,7 @@ fn app_runtime_info(state: tauri::State<AppState>) -> RuntimeInfo {
     };
     RuntimeInfo {
         version: env!("CARGO_PKG_VERSION").to_owned(),
+        isDev: IS_DEV_BUILD,
         isPortable,
         executablePath: normalizeDisplayPath(&state.executablePath),
         installStatus: installStatusKey(installStatus).to_owned(),
@@ -1698,9 +1711,9 @@ fn move_data_location(
     state: tauri::State<AppState>,
     toLocal: bool,
 ) -> Result<(), StorageError> {
-    if cfg!(debug_assertions) {
+    if IS_DEV_BUILD {
         return Err(StorageError::io(
-            "Moving data location is disabled in development builds.",
+            "Every copy of Markdown BBCode Dev shares one data folder, so it can't be moved.",
         ));
     }
     if state.updaterBusy.load(Ordering::Relaxed) {
@@ -1778,6 +1791,11 @@ fn apply_file_associations(
     state: tauri::State<AppState>,
     selectedIds: Vec<String>,
 ) -> Result<fuzen_launch::FileAssociationsStatus, StorageError> {
+    if IS_DEV_BUILD {
+        return Err(StorageError::io(
+            "Markdown BBCode Dev never changes Windows' file types.",
+        ));
+    }
     let spec = markdownBbcodeAssociationsSpec();
     fuzen_launch::apply_file_associations(
         &fuzen_launch::WindowsRegistry,
@@ -2118,11 +2136,13 @@ fn main() {
         .iter()
         .any(|arg| arg == fuzen_launch::REMOVE_HANDLERS_ARG)
     {
-        let _ = fuzen_launch::unregister_file_associations(
-            &fuzen_launch::WindowsRegistry,
-            &markdownBbcodeAssociationsSpec(),
-            &executablePath,
-        );
+        if !IS_DEV_BUILD {
+            let _ = fuzen_launch::unregister_file_associations(
+                &fuzen_launch::WindowsRegistry,
+                &markdownBbcodeAssociationsSpec(),
+                &executablePath,
+            );
+        }
         std::process::exit(0);
     }
     let mut startupNotes: Vec<String> = Vec::new();
@@ -2143,14 +2163,14 @@ fn main() {
         installStatus,
         canUseLocalData,
         isPortable,
-    ) = if cfg!(debug_assertions) {
-        let localDir = executableDir.join(fuzen_launch::DATA_FOLDER_NAME);
+    ) = if IS_DEV_BUILD {
+        // Every copy of Dev shares this folder, whether it runs live or as a portable.
         (
-            localDir,
+            realAppDataDir.clone(),
             realAppDataDir,
-            fuzen_launch::DataLocationKind::Local,
+            fuzen_launch::DataLocationKind::AppData,
             fuzen_launch::InstallStatus::Portable,
-            true,
+            false,
             true,
         )
     } else {
@@ -2242,6 +2262,7 @@ fn main() {
     let setupUpdaterBusy = Arc::clone(&updaterBusy);
     let setupWindowStateHandle = Arc::clone(&windowStateAppHandle);
     let updaterPlugin = tauri_plugin_fuzen_updater::Builder::new()
+        .dev_build(IS_DEV_BUILD)
         .companion_paths(COMPANION_PATHS.iter().copied())
         .updates_dir(dataDirectory.join("updates"))
         .initial_mode(initialUpdateMode)
@@ -2301,7 +2322,12 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         // Windows' Snap Layouts over the title bar's Maximize, which `@fuzen/ui` draws.
         .plugin(tauri_plugin_fuzen_title_bar::init());
-    let builder = updaterPlugin.register(builder);
+    let mut builder = updaterPlugin.register(builder);
+    let mut context = tauri::generate_context!();
+    tauri_plugin_fuzen_dev::apply_channel(&mut context, IS_DEV_BUILD);
+    if IS_DEV_BUILD {
+        builder = builder.plugin(tauri_plugin_fuzen_dev::init());
+    }
     builder
         .setup(move |app| {
             if gracefulCloseRequested {
@@ -2335,7 +2361,7 @@ fn main() {
                 "main",
                 tauri::WebviewUrl::App("index.html".into()),
             )
-            .title("Markdown BBCode")
+            .title(APP_NAME)
             .inner_size(1120.0, 800.0)
             .min_inner_size(720.0, 480.0)
             // The app header is the title bar (index.html `#title-bar`); Tauri keeps native edge resizing and the shadow.
@@ -2414,7 +2440,7 @@ fn main() {
             apply_file_associations,
             open_default_apps
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("Could not start Markdown BBCode. Ensure Microsoft Edge WebView2 is installed and the application folder is writable.");
 }
 

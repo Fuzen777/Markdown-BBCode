@@ -4,6 +4,8 @@ fn main() {
     // embedded Windows resource icon and runtime window icon fresh after icon regeneration.
     for icon in [
         "icons/icon.ico",
+        "icons/dev/icon.ico",
+        "icons/dev/32x32.png",
         "icons/icon.png",
         "icons/32x32.png",
         "icons/128x128.png",

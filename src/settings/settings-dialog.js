@@ -258,7 +258,7 @@ export class SettingsDialog {
     const upField = this.numberField('Parent Folders Up', 'folders', linkSearch.maxUp, LINK_UP_RANGE, maxUp => this.host.setLinkSearch({ maxUp }), 1);
     const codeMaxLinesField = this.numberField('Code Block Max Lines', 'lines', state.codeBlockMaxLines ?? DEFAULT_CODE_BLOCK_MAX_LINES, CODE_BLOCK_MAX_LINES_RANGE, maxLines => this.host.setCodeBlockMaxLines(maxLines), 5);
     const assocHost = element('div', { className: 'settings-file-associations' });
-    this.fileAssociationsPicker = createFileAssociationsPicker({
+    if (!state.isDev) this.fileAssociationsPicker = createFileAssociationsPicker({
       appName: 'Markdown BBCode',
       selectedIds: state.fileAssociations || [],
       status: state.fileAssociationsStatus || this.emptyFileAssociationsStatus(),
@@ -277,7 +277,7 @@ export class SettingsDialog {
         void this.host.openDefaultApps?.();
       },
     });
-    assocHost.append(this.fileAssociationsPicker.element);
+    if (this.fileAssociationsPicker) assocHost.append(this.fileAssociationsPicker.element);
     this.content.replaceChildren(
       element('h3', { text: 'General' }),
       settingRow('Theme', segmented('Theme', [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']], state.theme, value => this.host.setTheme(value)), 'Auto follows Windows.'),
@@ -298,10 +298,10 @@ export class SettingsDialog {
       settingRow('Parent Folders Up', upField, 'Parent folders above the current file or unlocked root to include (0–6). Ignored when locked.'),
       settingRow('Link Hover Previews', segmented('Link Hover Previews', [['on', 'On'], ['off', 'Off']], state.linkHoverPreviews === false ? 'off' : 'on', value => this.host.setLinkHoverPreviews(value === 'on')), 'Show a 3-line excerpt underneath the link action bar when hovering local Markdown links.'),
       element('div', { className: 'settings-section-header' }, [element('h3', { text: 'Windows File Associations' })]),
-      element('p', { className: 'settings-hint', text: 'Opt-in per-user Open With and Windows Default Apps registration (no admin rights or Explorer context menu entries). Nothing is registered until you select an extension.' }),
+      element('p', { className: 'settings-hint', text: state.isDev ? 'Markdown BBCode Dev never opens files from Windows. File types stay with Markdown BBCode.' : 'Opt-in per-user Open With and Windows Default Apps registration (no admin rights or Explorer context menu entries). Nothing is registered until you select an extension.' }),
       assocHost,
     );
-    if (refreshAssociations) void this.host.refreshFileAssociationsStatus?.();
+    if (refreshAssociations && !state.isDev) void this.host.refreshFileAssociationsStatus?.();
   }
 
   // ==> Section 3 - Linting Page <==

@@ -1242,8 +1242,8 @@ dependencies = [
 
 [[package]]
 name = "fuzen-launch"
-version = "0.10.0"
-source = "git+https://github.com/Fuzen777/Fuzen-Kit?tag=v0.10.0#19c09baa2ca9c4b51ddbdb9c0e6d9b86d79dde00"
+version = "0.10.23"
+source = "git+https://github.com/Fuzen777/Fuzen-Kit?tag=v0.10.23#0f031dcfc3f2d0721a15dccde1ad9f913c65318a"
 dependencies = [
  "serde",
  "serde_json",
@@ -2244,7 +2244,7 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
 name = "markdown-bbcode"
-version = "0.3.26"
+version = "0.3.27"
 dependencies = [
  "base64 0.22.1",
  "fuzen-launch",
@@ -2255,6 +2255,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+ "tauri-plugin-fuzen-dev",
  "tauri-plugin-fuzen-title-bar",
  "tauri-plugin-fuzen-updater",
  "tauri-plugin-single-instance",
@@ -4317,9 +4318,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tauri-plugin-fuzen-dev"
+version = "0.10.23"
+source = "git+https://github.com/Fuzen777/Fuzen-Kit?tag=v0.10.23#0f031dcfc3f2d0721a15dccde1ad9f913c65318a"
+dependencies = [
+ "tauri",
+]
+
+[[package]]
 name = "tauri-plugin-fuzen-title-bar"
-version = "0.10.0"
-source = "git+https://github.com/Fuzen777/Fuzen-Kit?tag=v0.10.0#19c09baa2ca9c4b51ddbdb9c0e6d9b86d79dde00"
+version = "0.10.23"
+source = "git+https://github.com/Fuzen777/Fuzen-Kit?tag=v0.10.23#0f031dcfc3f2d0721a15dccde1ad9f913c65318a"
 dependencies = [
  "serde",
  "tauri",
@@ -4329,8 +4338,8 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-fuzen-updater"
-version = "0.10.0"
-source = "git+https://github.com/Fuzen777/Fuzen-Kit?tag=v0.10.0#19c09baa2ca9c4b51ddbdb9c0e6d9b86d79dde00"
+version = "0.10.23"
+source = "git+https://github.com/Fuzen777/Fuzen-Kit?tag=v0.10.23#0f031dcfc3f2d0721a15dccde1ad9f913c65318a"
 dependencies = [
  "fuzen-launch",
  "serde",
