@@ -2566,6 +2566,23 @@ test('What\'s New opens from Settings About, Command Palette, and post-update st
   await expect(modal).toBeHidden();
 });
 
+test('Custom editor width applies to both panes and switching back restores Page', async ({ page }) => {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('group', { name: 'Editor Width' }).getByRole('button', { name: 'Custom' }).click();
+  const field = page.getByRole('spinbutton', { name: 'Custom Width' });
+  await expect(field).toHaveValue('1000');
+  await field.fill('640');
+  await field.press('Enter');
+  await page.keyboard.press('Escape');
+  for (const pane of ['#editor-primary', '#editor-secondary']) {
+    await expect(page.locator(pane)).toHaveCSS('--editor-page-width', '640px');
+  }
+  await openViewMenu(page);
+  await expect(page.locator('#viewport-custom')).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('#viewport-page').click();
+  await expect(page.locator('#editor-primary')).toHaveCSS('--editor-page-width', '800px');
+});
+
 test('viewport width segmented toggle switches between Page (800px) and Full across all modes and persists globally', async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 800 });
   const editorPrimary = page.locator('#editor-primary');

@@ -813,8 +813,13 @@ function renderBBCodeTarget() {
 
 function renderViewportWidth() {
   const mode = normalizeViewportWidth(store.viewportWidth);
-  if (elements['editor-primary']) elements['editor-primary'].dataset.viewport = mode;
-  if (elements['editor-secondary']) elements['editor-secondary'].dataset.viewport = mode;
+  for (const pane of [elements['editor-primary'], elements['editor-secondary']]) {
+    if (!pane) continue;
+    pane.dataset.viewport = mode === 'full' ? 'full' : 'page';
+    if (mode === 'custom') pane.style.setProperty('--editor-page-width', store.customWidth + 'px');
+    else pane.style.removeProperty('--editor-page-width');
+  }
+  elements['viewport-custom']?.setAttribute('aria-pressed', String(mode === 'custom'));
   elements['viewport-page']?.setAttribute('aria-pressed', String(mode === 'page'));
   elements['viewport-full']?.setAttribute('aria-pressed', String(mode === 'full'));
 }
@@ -1634,9 +1639,10 @@ async function changeMode(mode) {
   return changePaneMode(activePaneSide(), mode);
 }
 
-async function setViewportWidth(mode) {
+async function setViewportWidth(mode, customWidth = store.customWidth) {
   const next = normalizeViewportWidth(mode);
-  if (store.viewportWidth === next) return;
+  if (store.viewportWidth === next && store.customWidth === customWidth) return;
+  store.customWidth = customWidth;
   store.viewportWidth = next;
   renderViewportWidth();
   settingsDialog?.sync();
@@ -2325,6 +2331,7 @@ function settingsHost() {
       bbcodeTarget: normalizeBBCodeTarget(store.bbcodeTarget),
       autoSyncMdbbcodeTxt: normalizeAutoSyncMdbbcodeTxt(store.autoSyncMdbbcodeTxt),
       viewportWidth: normalizeViewportWidth(store.viewportWidth),
+      customWidth: store.customWidth,
       outlineMode: normalizeOutlineMode(store.outlineMode),
       lineNumbers: normalizeLineNumbers(store.lineNumbers),
       propertiesPanel: store.propertiesPanel.behavior,
@@ -2384,7 +2391,7 @@ function settingsHost() {
     setTheme: theme => runAction(() => changeTheme(theme)),
     setBBCodeTarget: target => runAction(() => setBBCodeTarget(target)),
     setAutoSyncMdbbcodeTxt: enabled => runAction(() => setAutoSyncMdbbcodeTxt(enabled)),
-    setViewportWidth: mode => runAction(() => setViewportWidth(mode)),
+    setViewportWidth: (mode, width) => runAction(() => setViewportWidth(mode, width)),
     setOutlineMode: mode => runAction(() => setOutlineMode(mode)),
     setLineNumbers: enabled => runAction(() => setLineNumbers(enabled)),
     setPropertiesPanel: behavior => runAction(() => updatePropertiesPanel({ behavior })),
@@ -4325,6 +4332,7 @@ async function initialize() {
   if (elements['target-nexus']) elements['target-nexus'].onclick = () => runAction(() => setBBCodeTarget('nexus'));
   if (elements['target-steam']) elements['target-steam'].onclick = () => runAction(() => setBBCodeTarget('steam'));
   if (elements['viewport-page']) elements['viewport-page'].onclick = () => runAction(() => setViewportWidth('page'));
+  elements['viewport-custom'].onclick = () => runAction(() => setViewportWidth('custom'));
   if (elements['viewport-full']) elements['viewport-full'].onclick = () => runAction(() => setViewportWidth('full'));
   if (elements['line-numbers-toggle']) elements['line-numbers-toggle'].onclick = () => runAction(() => setLineNumbers(!store.lineNumbers));
   if (elements['view-menu-toggle'] && elements['view-menu-popover']) {

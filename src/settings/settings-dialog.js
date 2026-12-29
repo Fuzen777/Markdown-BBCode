@@ -3,6 +3,7 @@
 import { createFileAssociationsPicker } from '@fuzen/ui/vanilla';
 import { setButtonIcon } from '../icons.js';
 import { DISMISSABLE_PROMPTS } from '../prompts.js';
+import { CUSTOM_WIDTH_RANGE } from '../documents.js';
 import { LINT_PRESETS, LINT_DEBOUNCE_RANGE, LINT_LARGE_FILE_RANGE, BBCODE_SCOPES, FILE_TYPE_RULE_NOTES, clampInteger, resolveBaseLintConfig } from '../lint/lint-config.js';
 import { LINK_DEPTH_RANGE, LINK_UP_RANGE } from '../file-link-index.js';
 import { CODE_BLOCK_MAX_LINES_RANGE, DEFAULT_CODE_BLOCK_MAX_LINES } from '../code-block-meta.js';
@@ -283,7 +284,8 @@ export class SettingsDialog {
       settingRow('Theme', segmented('Theme', [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']], state.theme, value => this.host.setTheme(value)), 'Auto follows Windows.'),
       settingRow('BBCode Dialect', segmented('BBCode Dialect', [['nexus', 'Nexus'], ['steam', 'Steam']], state.bbcodeTarget, value => this.host.setBBCodeTarget(value)), 'Used for the preview, Copy BBCode and Export.'),
       settingRow('Auto-Sync .mdbbcode To .txt', segmented('Auto-Sync .mdbbcode To .txt', [['off', 'Off'], ['on', 'On']], state.autoSyncMdbbcodeTxt ? 'on' : 'off', value => this.host.setAutoSyncMdbbcodeTxt(value === 'on')), 'Automatically create and update a same-name .txt BBCode file whenever a .mdbbcode document saves.'),
-      settingRow('Editor Width', segmented('Editor Width', [['page', 'Page'], ['full', 'Full']], state.viewportWidth, value => this.host.setViewportWidth(value)), 'Page caps content at 800 px.'),
+      settingRow('Editor Width', segmented('Editor Width', [['page', 'Page'], ['custom', 'Custom'], ['full', 'Full']], state.viewportWidth, value => this.host.setViewportWidth(value)), 'Page caps content at 800 px.'),
+      ...(state.viewportWidth === 'custom' ? [settingRow('Custom Width', this.numberField('Custom Width', 'px', state.customWidth, CUSTOM_WIDTH_RANGE, width => this.host.setViewportWidth('custom', width), 1))] : []),
       settingRow('Document Outline', segmented('Document Outline', [['off', 'Off'], ['floating', 'Float'], ['docked', 'Dock']], state.outlineMode, value => this.host.setOutlineMode(value))),
       settingRow('Line Numbers', segmented('Line Numbers', [['off', 'Off'], ['on', 'On']], state.lineNumbers ? 'on' : 'off', value => this.host.setLineNumbers(value === 'on')), 'Show source line numbers in Visual, Hybrid, and Source modes.'),
       settingRow('Properties Panel', segmented('Properties Panel', [['remember', 'Remember'], ['expanded', 'Expanded'], ['collapsed', 'Collapsed']], state.propertiesPanel, value => this.host.setPropertiesPanel(value)), 'How the front matter panel opens in Visual and Hybrid.'),

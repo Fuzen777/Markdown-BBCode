@@ -2,6 +2,8 @@
 
 ## Documents
 
+**Custom editor width.** Choose Custom in View or Settings → General. Set the width in pixels (default 1000). Both panes and all editor modes share it. Page remains 800 px.
+
 **Floating outline.** Hover the heading marks at the top right and move directly into the adjacent outline. Long lists scroll inside the pane.
 
 **Windows file associations.** Normal startup repairs selected associations after moving the app. Installer updates preserve them. Dev leaves them alone.
