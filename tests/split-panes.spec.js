@@ -161,11 +161,12 @@ test('Dragging tab to right-edge drop zone opens split and dragging last tab bac
   // Drag Beta.md back over Left tab strip to auto-close split.
   const rightBeta = page.locator('#tabs-right .tab-group').first();
   const leftStrip = page.locator('#title-tabs-left');
-  const rbBox = await rightBeta.boundingBox();
+  // The split aligns its tab strips on the next frame. Hover waits for stable geometry.
+  await rightBeta.hover();
   const lsBox = await leftStrip.boundingBox();
-  await page.mouse.move(rbBox.x + rbBox.width / 2, rbBox.y + rbBox.height / 2);
   await page.mouse.down();
   await page.mouse.move(lsBox.x + lsBox.width * 0.7, lsBox.y + lsBox.height / 2, { steps: 8 });
+  await expect(leftStrip).toHaveAttribute('data-drop-pane', 'true');
   await page.mouse.up();
 
   await expect(page.locator('#editor-split-area')).toHaveAttribute('data-split', 'false');
