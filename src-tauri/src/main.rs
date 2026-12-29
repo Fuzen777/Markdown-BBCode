@@ -1540,13 +1540,21 @@ fn realRoamingAppDataDir(executableDir: &Path) -> PathBuf {
         .unwrap_or_else(|_| executableDir.join(fuzen_launch::DATA_FOLDER_NAME))
 }
 
-fn readInitialUpdateMode(dataDirectory: &Path) -> tauri_plugin_fuzen_updater::UpdateMode {
+fn readStartupPreferences(
+    dataDirectory: &Path,
+) -> (tauri_plugin_fuzen_updater::UpdateMode, Vec<String>) {
     let parsed = fs::read(dataDirectory.join("session.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
-    match parsed
-        .as_ref()
-        .and_then(|value| value.get("preferences"))
+    let preferences = parsed.as_ref().and_then(|value| value.get("preferences"));
+    let associations = preferences
+        .and_then(|prefs| prefs.get("fileAssociations"))
+        .and_then(|ids| ids.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|id| id.as_str().map(str::to_owned))
+        .collect();
+    let mode = match preferences
         .and_then(|prefs| prefs.get("updateMode"))
         .and_then(|mode| mode.as_str())
     {
@@ -1555,7 +1563,8 @@ fn readInitialUpdateMode(dataDirectory: &Path) -> tauri_plugin_fuzen_updater::Up
         Some("download") => tauri_plugin_fuzen_updater::UpdateMode::Download,
         Some("auto") => tauri_plugin_fuzen_updater::UpdateMode::Auto,
         _ => tauri_plugin_fuzen_updater::UpdateMode::Notify,
-    }
+    };
+    (mode, associations)
 }
 
 // The theme preference lives in its own tiny file so Rust can read it before building the window
@@ -2246,10 +2255,10 @@ fn main() {
             appendDiagnosticLog(&dataDirectory, note);
         }
     }
-    let initialUpdateMode = if gracefulCloseRequested {
-        tauri_plugin_fuzen_updater::UpdateMode::Notify
+    let (initialUpdateMode, associationIds) = if gracefulCloseRequested {
+        (tauri_plugin_fuzen_updater::UpdateMode::Notify, Vec::new())
     } else {
-        readInitialUpdateMode(&dataDirectory)
+        readStartupPreferences(&dataDirectory)
     };
     let updaterBusy = Arc::new(AtomicBool::new(false));
     let busyCheck = Arc::clone(&updaterBusy);
@@ -2336,6 +2345,18 @@ fn main() {
             }
             if let Ok(mut slot) = setupWindowStateHandle.lock() {
                 *slot = Some(app.handle().clone());
+            }
+            if !IS_DEV_BUILD && !associationIds.is_empty() {
+                if let Err(error) = fuzen_launch::refresh_file_associations(
+                    &fuzen_launch::WindowsRegistry,
+                    &markdownBbcodeAssociationsSpec(),
+                    &setupExecutablePath,
+                    Some(&associationIds),
+                    Some(false),
+                    isPortable,
+                ) {
+                    eprintln!("File association refresh failed: {error}");
+                }
             }
             app.manage(AppState {
                 dataDirectory: setupDataDirectory.clone(),
@@ -2695,12 +2716,12 @@ mod tests {
     fn reads_initial_update_mode_and_ignores_data_directory() {
         let root = tempfile::tempdir().unwrap();
         assert_eq!(
-            readInitialUpdateMode(root.path()),
+            readStartupPreferences(root.path()).0,
             tauri_plugin_fuzen_updater::UpdateMode::Notify
         );
         fs::write(root.path().join("session.json"), b"not json").unwrap();
         assert_eq!(
-            readInitialUpdateMode(root.path()),
+            readStartupPreferences(root.path()).0,
             tauri_plugin_fuzen_updater::UpdateMode::Notify
         );
         for (raw, expected) in [
@@ -2710,13 +2731,15 @@ mod tests {
             ("auto", tauri_plugin_fuzen_updater::UpdateMode::Auto),
             ("invalid", tauri_plugin_fuzen_updater::UpdateMode::Notify),
         ] {
-            let content = serde_json::json!({ "preferences": { "updateMode": raw } });
+            let content = serde_json::json!({ "preferences": { "updateMode": raw, "fileAssociations": [".md", ".txt"] } });
             fs::write(
                 root.path().join("session.json"),
                 serde_json::to_vec(&content).unwrap(),
             )
             .unwrap();
-            assert_eq!(readInitialUpdateMode(root.path()), expected);
+            let (mode, ids) = readStartupPreferences(root.path());
+            assert_eq!(mode, expected);
+            assert_eq!(ids, [".md", ".txt"]);
         }
         assert!(ignoredDirName("data"));
         assert!(ignoredDirName("Data"));

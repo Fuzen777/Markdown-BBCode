@@ -2,6 +2,8 @@
 
 ## Documents
 
+**Windows file associations.** Normal startup repairs selected associations after moving the app. Installer updates preserve them. Dev leaves them alone.
+
 With linting enabled, the active block or list item defers MD009 trailing-space warnings in all three editing modes. **Fix Trailing Spaces When Leaving a Block (MD009)** is on by default. Turning it off shows the warning after leaving the block.
 
 | Feature | Behaviour |
