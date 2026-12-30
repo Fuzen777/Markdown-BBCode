@@ -1,19 +1,27 @@
 // ==> Section 1 - Custom Title Bar <==
 // The app header is the window's title bar (decorations are off in main.rs), drawn by @fuzen/ui: its empty space drags
 // the window, a double-click there toggles maximize, and Close goes through the usual CloseRequested → `request-close`
-// flush and unsaved-changes guard. The theme button is an ordinary header icon button after Settings.
-import { mountThemeButton, mountTitleBar } from '@fuzen/ui/tauri/vanilla';
+// flush and unsaved-changes guard. Fuzen-Kit owns the theme button and its reveal.
+import { mountThemeButton, mountTitleBar, runThemeTransition } from '@fuzen/ui/tauri/vanilla';
 
 const DARK_SCHEME_QUERY = '(prefers-color-scheme: dark)';
-const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
 
 // `setTheme` shows a theme picked elsewhere, such as in Settings; `fit` and `visibleButton` are Section 2's.
 export function installTitleBar(bar, { onThemeChange }) {
   const content = bar.querySelector('.header-content');
   mountTitleBar(bar, { height: 'auto' });
   const themeButton = mountThemeButton(content, { theme: 'auto', onChange: onThemeChange });
-  themeButton.element.classList.add('icon-button');
-  return { setTheme: theme => themeButton.setTheme(theme), ...keepOneRow(content) };
+  return {
+    setTheme: themeButton.setTheme,
+    // Settings uses the same origin as the title button, which already animates its own clicks.
+    chooseTheme(theme) {
+      runThemeTransition(themeButton.element, () => onThemeChange(theme), {
+        toDark: theme === 'auto' ? undefined : theme === 'dark',
+        targetKey: theme,
+      });
+    },
+    ...keepOneRow(content),
+  };
 }
 
 // ==> Section 2 - Slim Tabs-In-Title-Bar Crowding <==
@@ -58,35 +66,15 @@ function keepOneRow(content) {
   };
 }
 
-// ==> Section 3 - Theme Crossfade <==
-function onScreenTheme() {
-  return window.matchMedia(DARK_SCHEME_QUERY).matches ? 'dark' : 'light';
-}
-
-// Waits until the page's color scheme follows the native window theme, at most `timeout` ms.
-function waitForScheme(expected, timeout = 300) {
+// WebView2 can report the new scheme after the native command resolves.
+// Let the shared reveal capture the new colors. Fuzen-Kit handles Auto itself.
+export function waitForNativeTheme(theme) {
+  if (theme === 'auto') return;
   const query = window.matchMedia(DARK_SCHEME_QUERY);
-  if (expected && (query.matches ? 'dark' : 'light') === expected) return Promise.resolve();
+  if (query.matches === (theme === 'dark')) return;
   return new Promise(resolve => {
     const done = () => { query.removeEventListener('change', done); clearTimeout(timer); resolve(); };
-    const timer = setTimeout(done, timeout);
+    const timer = setTimeout(done, 300);
     query.addEventListener('change', done);
   });
-}
-
-// Applies a theme through `apply` (which persists it and sets the native window theme), crossfading
-// the window unless motion is reduced or nothing on screen would change.
-export async function switchTheme(preference, apply) {
-  const expected = preference === 'auto' ? null : preference;
-  const unchanged = expected === onScreenTheme();
-  if (unchanged || window.matchMedia(REDUCED_MOTION_QUERY).matches || !document.startViewTransition) {
-    return apply(preference);
-  }
-  let result;
-  const transition = document.startViewTransition(async () => {
-    result = await apply(preference);
-    await waitForScheme(expected);
-  });
-  await transition.updateCallbackDone;
-  return result;
 }

@@ -35,7 +35,7 @@ import { shortcutKey, isTurnIntoShortcut, isSettingsShortcut, isAddPropertyShort
 import { installContextMenuGuard } from './context-menu.js';
 import { openPopupMenu } from './popup-menu.js';
 import { NEXUS_FONTS } from './fonts.js';
-import { installTitleBar, switchTheme } from './title-bar.js';
+import { installTitleBar, waitForNativeTheme } from './title-bar.js';
 import { installReorderDrag } from './reorder-drag.js';
 import { markdownToBBCode } from './markdown.js';
 import { getToastHost, showToast } from './toasts.js';
@@ -2443,7 +2443,7 @@ function settingsHost() {
       settingsDialog?.sync();
       await persist();
     }),
-    setTheme: theme => runAction(() => changeTheme(theme)),
+    setTheme: theme => { if (theme !== themePreference) titleBar.chooseTheme(theme); },
     setBBCodeTarget: target => runAction(() => setBBCodeTarget(target)),
     setAutoSyncMdbbcodeTxt: enabled => runAction(() => setAutoSyncMdbbcodeTxt(enabled)),
     setViewportWidth: (mode, width) => runAction(() => setViewportWidth(mode, width)),
@@ -2492,15 +2492,16 @@ function settingsHost() {
   };
 }
 
-// One path for the title bar's button and Settings: persists appearance.json, sets the native window theme, crossfades.
+// Both entry points save appearance.json and update the native window through this command.
 // The button shows a theme as soon as it is picked, so it goes back to the current one when the change fails.
 async function changeTheme(theme) {
   try {
-    themePreference = await switchTheme(theme, backend.setThemePreference);
+    themePreference = await backend.setThemePreference(theme);
   } finally {
     titleBar?.setTheme(themePreference ?? 'auto');
   }
   settingsDialog?.sync();
+  await waitForNativeTheme(themePreference);
 }
 
 async function setCollapseSiblings(enabled) {
@@ -4549,7 +4550,7 @@ async function initialize() {
       whatsNew.openUpdateOffer(updaterSnapshot);
     }
   };
-  titleBar = installTitleBar(elements['title-bar'], { onThemeChange: theme => void runAction(() => changeTheme(theme)) });
+  titleBar = installTitleBar(elements['title-bar'], { onThemeChange: theme => runAction(() => changeTheme(theme)) });
   void backend.getThemePreference().then(theme => {
     themePreference ??= theme;
     titleBar.setTheme(themePreference);

@@ -188,8 +188,6 @@ header { display: flex; align-items: stretch; height: 38px; overflow-x: clip; ba
 button.title-new-tab.icon-button, button.title-action-btn.icon-button { width: 26px; height: 26px; padding: 3px; border-color: transparent; background: transparent; color: var(--muted); border-radius: 5px; flex-shrink: 0; }
 button.title-new-tab.icon-button:hover, button.title-action-btn.icon-button:hover { background: var(--control); color: var(--text); border-color: transparent; }
 button.title-new-tab .material-icon, button.title-action-btn .material-icon { width: 17px; height: 17px; }
-.header-content > .fui-theme-button.icon-button { width: 28px; height: 28px; padding: 4px; border-color: transparent; background: transparent; border-radius: 5px; }
-.header-content > .fui-theme-button.icon-button:hover { background: var(--control); color: var(--text); border-color: transparent; }
 button.primary, .primary { background: var(--signature-fill); color: var(--signature-on-fill); border-color: transparent; font-weight: 600; }
 button.primary:hover, .primary:hover { background: var(--signature-fill); color: var(--signature-on-fill); border-color: transparent; filter: brightness(1.12); }
 .tabs-strip { display: flex; align-items: flex-end; gap: 2px; flex: 0 1 auto; min-width: 0; height: 100%; padding: 5px 2px 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
@@ -233,9 +231,7 @@ button.primary:hover, .primary:hover { background: var(--signature-fill); color:
 .rail-divider { width: 20px; height: 1px; background: var(--border); margin: 3px 0; flex-shrink: 0; }
 .rail-spacer { flex: 1 1 auto; }
 .rail-badge { position: absolute; top: 1px; right: 0; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 9999px; background: var(--signature-fill); color: var(--signature-on-fill); font-size: 9px; font-weight: 700; line-height: 14px; text-align: center; font-variant-numeric: tabular-nums; pointer-events: none; }
-.rail-target-switch { flex-direction: column; padding: 2px; gap: 2px; border-radius: 6px; background: var(--surface); }
-.rail-target-switch button.icon-button { width: 26px; height: 24px; padding: 3px; border-radius: 4px; }
-.rail-target-switch .material-icon { width: 16px; height: 16px; }
+.rail-target-switch { flex-direction: column; flex-shrink: 0; }
 .tab-group, .folder-tree-row[data-path], .folder-switcher-pinned-row[data-pinned-path], .folder-launch-pinned[data-pinned-path] { user-select: none; touch-action: none; }
 .reorder-drag-ghost .close-tab, .reorder-dragging .close-tab,
 .reorder-drag-ghost .folder-unpin-mini, .reorder-dragging .folder-unpin-mini { position: absolute !important; opacity: 0 !important; pointer-events: none !important; }
@@ -1031,8 +1027,6 @@ button.icon-button { display: inline-flex; align-items: center; justify-content:
 .bbcode-preview-heading { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 #bbcode-preview-icon { display: inline-flex; align-items: center; flex-shrink: 0; }
 #bbcode-preview-icon .material-icon { width: 16px; height: 16px; }
-#bbcode-target-switch button.icon-button { width: 26px; height: 24px; padding: 3px; }
-#bbcode-target-switch .material-icon { width: 16px; height: 16px; }
 #target-nexus .material-icon svg, .brand-icon-nexus svg { fill: #171717; }
 #target-nexus[aria-pressed=false] .material-icon { opacity: .68; filter: saturate(.75); }
 #target-nexus:hover .material-icon, #target-nexus[aria-pressed=true] .material-icon { opacity: 1; filter: none; }
@@ -1469,7 +1463,7 @@ button.drafts-delete.icon-button:hover { background: var(--active-fill); color: 
 .font-menu .block-type-item[aria-checked=true] { background: var(--active-fill); color: var(--text); }
 
 /* ==> Custom Title Bar <== */
-/* The header is the title bar (title-bar.js), with @fuzen/ui's window buttons filling its height, flush top-right. Its theme button looks like the header's other icon buttons. */
+/* The header is the title bar (title-bar.js), with @fuzen/ui's window buttons filling its height, flush top-right. */
 :root {
   --fui-font-sans: var(--font-ui);
   --fui-font-mono: var(--font-mono);
@@ -1496,16 +1490,6 @@ button.drafts-delete.icon-button:hover { background: var(--active-fill); color: 
   --fui-tooltip-fg: var(--text);
   --fui-tooltip-border: var(--border);
   --fui-tooltip-shadow: var(--shadow-float);
-}
-#title-bar .fui-theme-button { margin: 0; border: 1px solid var(--border); border-radius: 6px; background: var(--control); }
-#title-bar .fui-theme-button:hover { border-color: var(--accent); }
-#title-bar .fui-theme-button:focus-visible { outline-offset: 2px; }
-.fui-theme-button svg { width: 22px; height: 22px; flex-shrink: 0; }
-
-/* The window crossfades when the theme changes. */
-::view-transition-old(root), ::view-transition-new(root) { animation-duration: 240ms; }
-@media (prefers-reduced-motion: reduce) {
-  ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
 }
 
 .settings-file-associations { margin-top: 8px; width: 100%; }

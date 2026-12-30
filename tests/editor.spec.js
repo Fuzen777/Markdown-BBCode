@@ -1453,6 +1453,39 @@ test('Settings dialog opens from the gear and Ctrl+, without loading at startup,
   await expect(dialog).toBeHidden();
 });
 
+test('Fuzen-Kit owns one reversible theme reveal and skips it with reduced motion', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
+  await page.evaluate(() => {
+    const start = document.startViewTransition.bind(document);
+    window.testDesktop.reveals = 0;
+    document.startViewTransition = callback => {
+      window.testDesktop.reveals++;
+      return start(callback);
+    };
+  });
+  const button = page.locator('.fui-theme-button');
+  const rim = page.locator('.fui-theme-transition-rim');
+  await button.click();
+  await expect(rim).toHaveCount(1);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await button.dispatchEvent('click');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(rim).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.testDesktop.theme)).toBe('light');
+  expect(await page.evaluate(() => window.testDesktop.reveals)).toBe(1);
+
+  await page.keyboard.press('Control+,');
+  const theme = page.getByRole('group', { name: 'Theme', exact: true });
+  await theme.getByRole('button', { name: 'Dark' }).click();
+  await expect(rim).toHaveCount(1);
+  await expect(button).toHaveAttribute('data-theme-choice', 'dark');
+  await expect(rim).toHaveCount(0);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await theme.getByRole('button', { name: 'Auto' }).click();
+  await expect(button).toHaveAttribute('data-theme-choice', 'auto');
+  expect(await page.evaluate(() => window.testDesktop.reveals)).toBe(2);
+});
+
 test('Settings Theme choice reads and saves the native preference', async ({ page }) => {
   await page.evaluate(() => localStorage.setItem('seedTheme', 'dark'));
   await page.reload();
@@ -2612,6 +2645,33 @@ test('Activity rail scales icons and clamps drag and keyboard resizing', async (
   await expect(rail).toHaveCSS('width', '68px');
   await handle.dblclick();
   await expect(rail).toHaveCSS('width', '48px');
+});
+
+test('Nexus and Steam keep their padding and click targets at every rail size', async ({ page }) => {
+  const handle = page.locator('#rail-resizer');
+  const buttons = [page.locator('#target-nexus'), page.locator('#target-steam')];
+  for (const width of [48, 40, 72]) {
+    await handle.hover();
+    await page.mouse.down();
+    await page.mouse.move(width, 340);
+    await page.mouse.up();
+    await expect(page.locator('#activity-rail')).toHaveCSS('width', width + 'px');
+    const icons = [];
+    for (const button of buttons) {
+      const box = await button.boundingBox();
+      const icon = await button.locator('.material-icon').boundingBox();
+      expect(icon.width).toBe(width / 2 - 2);
+      expect(box.width - icon.width).toBe(12);
+      expect(box.height - icon.height).toBe(12);
+      expect(icon.y - box.y).toBeCloseTo(6, 0);
+      icons.push(icon);
+    }
+    expect(icons[1].y - icons[0].y - icons[0].height).toBe(15);
+  }
+  for (const button of [...buttons].reverse()) {
+    await button.click();
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+  }
 });
 
 test('Custom editor width applies to both panes and switching back restores Page', async ({ page }) => {

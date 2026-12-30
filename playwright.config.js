@@ -7,6 +7,6 @@ export default defineConfig({
   timeout: 30_000,
   globalTimeout: 260_000,
   maxFailures: 5,
-  use: { baseURL: 'http://127.0.0.1:1420', channel: 'msedge', headless: true, viewport: { width: 1120, height: 800 } },
-  webServer: { command: 'npm run dev', url: 'http://127.0.0.1:1420', reuseExistingServer: false, timeout: 20_000 },
+  use: { baseURL: 'http://127.0.0.1:15420', channel: 'msedge', headless: true, viewport: { width: 1120, height: 800 } },
+  webServer: { command: 'npm run dev', url: 'http://127.0.0.1:15420', reuseExistingServer: false, timeout: 20_000 },
 });
