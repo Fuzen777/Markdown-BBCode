@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.4.0 - 2026-12-30
+
+### Features
+
+- **Split View** - Drag a tab to the right edge to work side by side. Open the same document in both panes to edit in different modes and optionally scroll them together.
+- **Source Editor** - Source colors Markdown and YAML, folds sections, closes brackets and supports multiple cursors.
+- **Copy As** - Copy and Cut in Visual give you Markdown in plain text apps and formatting in rich text apps. Right-click a selection to choose Markdown, Nexus BBCode, Steam BBCode, Rich Text or Unformatted.
+- **Images** - Drag an image’s edges to resize it, change its alignment or open the gallery to zoom, pan and browse thumbnails.
+- **Mermaid and Math** - Visual and Hybrid display Mermaid diagrams and LaTeX equations. Click either to edit it with a live preview.
+- **Footnotes** - Jump from a footnote reference to its definition and back in Visual and Hybrid.
+- **Highlights and Emoji** - Highlight text with `==text==` or `Ctrl+Shift+H`. Type `:` followed by a name to find an emoji.
+- **Windows File Associations** - Choose which file types to register in Settings → General. Registration is off by default.
+
+### Improved
+
+- **Workspace** - Tabs share the title bar, and the left activity rail resizes its buttons as you drag its edge. Choose a custom editor width in View or Settings.
+- **Preview Tabs** - Single-click files to browse them in one reusable tab. Folder names distinguish open files with the same name.
+- **Document Navigation** - Switch modes without losing your place, hover over a local link to preview its destination or hover over a heading to copy its link.
+- **Paths and Counts** - Click folders in the document path to navigate, and select text to see its word and character counts.
+- **Code Blocks** - Search for a language, add a title, wrap long lines or collapse tall blocks.
+- **Tables** - Headers stay visible as you scroll, and wide tables use the page margins before scrolling sideways.
+- **Visual Editing** - Typed web addresses become links, Enter moves down a table column and unsupported blocks stay editable as source within the document.
+- **Pasting** - Lists, tables and checkboxes keep their structure when you paste from other apps, without bringing along unwanted fonts and colors.
+- **Large Documents** - Long documents open and save faster.
+- **Appearance** - The theme switcher uses a circular transition that reverses on a second click and respects reduced motion.
+- **Updates and Data** - Choose how the app checks for and installs updates, review what’s new and see where your data is stored.
+
+### Fixed
+
+- **Startup** - The window appears reliably when you launch the app.
+- **Linked Images** - Visual preserves links and formatting around images when you edit a document.
+- **Floating Outline** - The heading marks and popup sit together at the top right so you can move directly between them.
+- **Source Selections** - Multiline highlighting stays inside the Page and Custom text columns.
+
 ## 0.3.0 - 2026-12-25
 
 ### Features
