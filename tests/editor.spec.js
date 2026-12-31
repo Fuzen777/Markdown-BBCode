@@ -1317,6 +1317,10 @@ test('right-side Document Outline toggles Off/Float/Dock, jumps across modes and
   await expect(page.locator('#outline-floating-popover')).toBeVisible();
   const marks = await page.locator('#outline-floating-ticks').boundingBox();
   const popup = await page.locator('#outline-floating-popover').boundingBox();
+  const documentBar = await page.locator('#editor-primary .document-bar').boundingBox();
+  expect(marks.y).toBeGreaterThan(documentBar.y + documentBar.height + 8);
+  expect(marks.width).toBeGreaterThanOrEqual(36);
+  expect(marks.height).toBeGreaterThanOrEqual(40);
   expect(marks.y).toBeCloseTo(popup.y, 0);
   expect(marks.x).toBeCloseTo(popup.x + popup.width, 0);
   await page.locator('#outline-floating-list').getByRole('button', { name: 'Installation' }).click();

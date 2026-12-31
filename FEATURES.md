@@ -2,6 +2,8 @@
 
 ## Documents
 
+**Floating outline.** The larger heading marks and their hover area sit below the document controls. Move straight across to the adjoining outline to choose a heading.
+
 **Image viewer.** The gallery opens over a frosted backdrop with a smooth zoom. Loading thumbnails shimmer and fade into view. Reduced motion skips the animations.
 
 **Source selections.** Multiline highlighting stays inside the Page or Custom text column, including when line numbers are on.
