@@ -3113,7 +3113,8 @@ async function openPaths(paths, { forceImport = false, knownKind = null, explici
         }
       } else if (fileKind === 'txt' || /\.txt$/i.test(resolvedPath)) {
         const snapshot = await backend.readFile(resolvedPath);
-        if (detectTextFormat(snapshot.content) === 'bbcode') {
+        const textFormat = detectTextFormat(snapshot.content);
+        if (textFormat === 'bbcode') {
           if (await importDocument(snapshot)) {
             needsShow = false;
             stateChanged = true;
@@ -3124,7 +3125,7 @@ async function openPaths(paths, { forceImport = false, knownKind = null, explici
             if (!store.folderBrowser.rootPath && folderBrowser) await folderBrowser.openFolder(parent, { lock: false, openSidebar: false });
           }
         } else {
-          await openDocumentPath(resolvedPath, fileKind);
+          await openDocumentPath(resolvedPath, fileKind, { snapshot, initialMode: textFormat === 'plain' ? 'source' : 'visual' });
           needsShow = true;
           stateChanged = true;
         }
@@ -3219,9 +3220,9 @@ async function closeTab(documentRecord, { pane = null } = {}) {
   render();
 }
 
-async function openDocumentPath(path, knownKind) {
+async function openDocumentPath(path, knownKind, options = {}) {
   if (pathKey(path) !== pathKey(store.active?.path)) await finishEditingBlock();
-  return store.open(path, { knownKind });
+  return store.open(path, { knownKind, ...options });
 }
 
 async function newDocument({ pane = activePaneSide() } = {}) {

@@ -2,6 +2,8 @@
 
 ## Documents
 
+**Text files.** Plain or empty `.txt` files open in Source. Detected Markdown opens in Visual and BBCode still follows the import flow. Returning to an open tab preserves its mode.
+
 **Right sidebar.** Outline and Lint share one saved width. Drag the left edge or use its arrow keys to resize between 210 and 420 px. Double-click to restore 300 px. The panel adapts to narrow windows.
 
 **Floating outline.** The larger heading marks and their hover area sit below the document controls. Move straight across to the adjoining outline to choose a heading.

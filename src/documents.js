@@ -195,16 +195,16 @@ export class DocumentStore {
     this.activeId = documentRecord.id;
     return documentRecord;
   }
-  async open(path, { knownKind = null } = {}) {
+  async open(path, { knownKind = null, snapshot = null, initialMode = 'visual' } = {}) {
     const allowedByExt = /\.(mdbbcode|md|markdown|txt)$/i.test(path);
     const allowedByKind = knownKind === 'markdown' || knownKind === 'txt';
     if (!allowedByExt && !allowedByKind) {
       throw new Error('Open a Markdown or text document, or use Import BBCode for an existing BBCode file.');
     }
-    const snapshot = await this.backend.readFile(path);
+    snapshot ??= await this.backend.readFile(path);
     const existing = this.documents.find(documentRecord => (documentRecord.path && pathKey(documentRecord.path) === pathKey(snapshot.path)) || (snapshot.canonicalPath && (pathKey(documentRecord.canonicalPath) === pathKey(snapshot.canonicalPath) || pathKey(documentRecord.path) === pathKey(snapshot.canonicalPath)))); if (existing && snapshot.canonicalPath && !existing.canonicalPath) existing.canonicalPath = snapshot.canonicalPath;
     if (existing) { existing.open = true; this.activeId = existing.id; return existing; }
-    const documentRecord = { ...createDocument(), ...snapshot, savedContent: snapshot.content };
+    const documentRecord = { ...createDocument(), ...snapshot, mode: initialMode, savedContent: snapshot.content };
     this.documents.push(documentRecord);
     this.activeId = documentRecord.id;
     return documentRecord;

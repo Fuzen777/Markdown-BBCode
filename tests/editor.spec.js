@@ -2633,6 +2633,26 @@ test('Visual text Copy and Cut offer Markdown plus HTML and Copy As converts the
   await expect(field).toContainText('Alpha rest');
 });
 
+test('Plain txt opens in Source once and detected Markdown opens in Visual', async ({ page }) => {
+  const openText = async (path, content) => {
+    await page.evaluate(({ path, content }) => {
+      window.testDesktop.files[path] = { path, content, revision: '1' };
+      window.testDesktop.openPaths = [path];
+    }, { path, content });
+    await page.locator('#open').click();
+    await expect(page.locator('.document-crumb-current')).toHaveAttribute('data-tooltip', path);
+  };
+  await openText('C:\\Notes.TXT', 'Just text');
+  await expect(page.locator('#source')).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('#hybrid').click();
+  await openText('C:\\Blank.txt', '');
+  await expect(page.locator('#source')).toHaveAttribute('aria-pressed', 'true');
+  await openText('C:\\Heading.txt', '# Heading');
+  await expect(page.locator('#visual')).toHaveAttribute('aria-pressed', 'true');
+  await openText('C:\\Notes.TXT', 'Just text');
+  await expect(page.locator('#hybrid')).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('Docked sidebar shares a saved width across Outline and Lint', async ({ page }) => {
   await openViewMenu(page);
   await page.getByRole('button', { name: 'Dock', exact: true }).click();
