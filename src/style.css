@@ -310,7 +310,7 @@ select:hover { border-color: var(--accent); }
 .color-control { display: inline-flex; align-items: center; border: 1px solid var(--border); border-radius: 6px; }
 #last-color-swatch { display: inline-block; width: 20px; height: 14px; vertical-align: middle; border: 1px solid var(--muted); margin-left: 4px; }
 .visual-editor { position: relative; flex: 1; min-height: 0; overflow: auto; cursor: text; background: var(--surface); }
-.tiptap { min-height: 100%; padding: 22px 24px 22px 72px; outline: none; font: 15px/1.7 var(--font-ui); color: var(--text); overflow-wrap: anywhere; }
+.tiptap { min-height: 100%; padding: 22px 24px 22px 72px; outline: none; font: 15px/1.7 var(--prose-family,) var(--font-ui); color: var(--text); overflow-wrap: anywhere; }
 .visual-editor .tiptap:focus, .visual-editor .tiptap:focus-visible, .tiptap[contenteditable="true"]:focus, .tiptap[contenteditable="true"]:focus-visible { outline: 0; }
 .tiptap > :first-child { margin-top: 0; }
 .tiptap p { margin: 0 0 1em; }
@@ -359,7 +359,7 @@ select:hover { border-color: var(--accent); }
 .source-editor-wrap .cm-lineNumbers .cm-gutterElement { padding: 0 2px 0 8px; font: 12px/23.8px var(--font-mono); font-variant-numeric: tabular-nums; }
 .source-editor-wrap .cm-foldGutter .cm-gutterElement { width: 20px; padding: 0; }
 .source-editor-wrap .cm-activeLineGutter { background: transparent; color: var(--text); }
-.source-editor-wrap .cm-content { padding: 22px 22px 22px 0; caret-color: var(--text); }
+.source-editor-wrap .cm-content { font-family: var(--source-family,) var(--font-mono); padding: 22px 22px 22px 0; caret-color: var(--text); }
 .source-editor-wrap .cm-line { padding: 0 4px; border-radius: 4px; }
 .source-editor-wrap .cm-line.source-hanging { padding-left: calc(4px + var(--hang)); text-indent: calc(-1 * var(--hang)); }
 .source-editor-wrap .cm-activeLine { background: var(--source-active-line); }
@@ -867,8 +867,8 @@ button.table-col-handle.icon-button { width: 22px; height: 14px; padding: 0; cur
 .collapsed-blank:not(.active) > .hybrid-block-controls { display: none; }
 .hybrid-source { padding: 0 8px; }
 .hybrid-block:not(.blank-block) > .hybrid-source { padding: 4px 10px; }
-.hybrid-source .cm-editor { background: transparent; color: var(--text); font: 15px/1.7 var(--font-ui); }
-.hybrid-source .cm-content { font-family: var(--font-ui); caret-color: var(--text); padding: 0; }
+.hybrid-source .cm-editor { background: transparent; color: var(--text); font: 15px/1.7 var(--prose-family,) var(--font-ui); }
+.hybrid-source .cm-content { font-family: var(--prose-family,) var(--font-ui); caret-color: var(--text); padding: 0; }
 .hybrid-source .cm-line { padding: 0; }
 .hybrid-block.active.list-block .hybrid-source .cm-line { padding: 3px 0; }
 .hybrid-block.active.list-block .hybrid-source .cm-line.hybrid-active-item { background: var(--control); padding: 3px 7px; margin: 0 -8px; border-left: 1px solid var(--border); border-right: 1px solid var(--border); }

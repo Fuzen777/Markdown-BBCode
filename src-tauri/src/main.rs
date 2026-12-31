@@ -1635,6 +1635,79 @@ fn readStylePresets(dataDirectory: &Path) -> serde_json::Value {
         .unwrap_or_else(|| serde_json::json!({ "version": 1, "presets": [] }))
 }
 
+#[cfg(windows)]
+fn installed_font_families() -> Vec<String> {
+    use std::{collections::BTreeSet, ffi::c_void, ptr::null_mut};
+
+    // LOGFONTW is the first member of the enumeration callback's ENUMLOGFONTW.
+    #[repr(C)]
+    struct LogFont {
+        metrics: [i32; 5],
+        attributes: [u8; 8],
+        face_name: [u16; 32],
+    }
+    type FontCallback = unsafe extern "system" fn(*const LogFont, *const c_void, u32, isize) -> i32;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetDC(window: *mut c_void) -> *mut c_void;
+        fn ReleaseDC(window: *mut c_void, context: *mut c_void) -> i32;
+    }
+    #[link(name = "gdi32")]
+    extern "system" {
+        fn EnumFontFamiliesW(
+            context: *mut c_void,
+            family: *const u16,
+            callback: FontCallback,
+            data: isize,
+        ) -> i32;
+    }
+
+    unsafe extern "system" fn collect_family(
+        font: *const LogFont,
+        _: *const c_void,
+        _: u32,
+        data: isize,
+    ) -> i32 {
+        // GDI calls synchronously with the same set passed below.
+        let families = unsafe { &mut *(data as *mut BTreeSet<String>) };
+        let face = unsafe { &(*font).face_name };
+        let end = face
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(face.len());
+        let name = String::from_utf16_lossy(&face[..end]);
+        if !name.is_empty() && !name.starts_with('@') {
+            families.insert(name);
+        }
+        1
+    }
+
+    let mut families = BTreeSet::<String>::new();
+    // A null family enumerates one face per family on the screen device.
+    unsafe {
+        let context = GetDC(null_mut());
+        if !context.is_null() {
+            EnumFontFamiliesW(
+                context,
+                std::ptr::null(),
+                collect_family,
+                std::ptr::addr_of_mut!(families) as isize,
+            );
+            ReleaseDC(null_mut(), context);
+        }
+    }
+    families.into_iter().collect()
+}
+
+#[tauri::command]
+fn list_editor_fonts() -> Vec<String> {
+    #[cfg(windows)]
+    return installed_font_families();
+    #[cfg(not(windows))]
+    Vec::new()
+}
+
 #[tauri::command]
 fn load_style_presets(state: tauri::State<AppState>) -> serde_json::Value {
     readStylePresets(&state.dataDirectory)
@@ -2534,6 +2607,7 @@ fn main() {
             app_runtime_info,
             get_theme_preference,
             set_theme_preference,
+            list_editor_fonts,
             load_style_presets,
             save_style_presets,
             set_updater_busy,
@@ -2551,6 +2625,15 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn lists_distinct_screen_fonts() {
+        let fonts = list_editor_fonts();
+        assert!(!fonts.is_empty());
+        assert!(fonts.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(fonts.iter().all(|face| !face.starts_with('@')));
+    }
 
     #[test]
     fn reads_theme_preference_with_auto_fallback() {

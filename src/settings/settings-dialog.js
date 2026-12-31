@@ -258,6 +258,30 @@ export class SettingsDialog {
     };
   }
 
+  fontPicker(key, label, fallback, current) {
+    const input = element('input', { type: 'search', 'aria-label': label, placeholder: fallback, value: current || '', disabled: true });
+    const list = element('datalist', { id: key + '-families' });
+    input.setAttribute('list', list.id);
+    this.fontFamilies ??= this.host.listEditorFonts().catch(() => []);
+    this.fontFamilies.then(families => {
+      if (!input.isConnected) return;
+      const choices = [fallback, ...families];
+      for (const value of choices) list.append(element('option', { value }));
+      input.disabled = false;
+      input.onchange = () => {
+        const match = choices.find(name => name.toLowerCase() === input.value.trim().toLowerCase());
+        if (!match && input.value.trim()) {
+          input.value = current || '';
+          return;
+        }
+        current = match && match !== fallback ? match : '';
+        input.value = current;
+        this.host.setEditorFont(key, current);
+      };
+    });
+    return element('div', {}, [input, list]);
+  }
+
   renderGeneral({ refreshAssociations = true } = {}) {
     this.cleanupFileAssociations();
     const state = this.host.getState();
@@ -293,6 +317,8 @@ export class SettingsDialog {
       settingRow('Theme', segmented('Theme', [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']], state.theme, value => this.host.setTheme(value)), 'Auto follows Windows.'),
       settingRow('BBCode Dialect', segmented('BBCode Dialect', [['nexus', 'Nexus'], ['steam', 'Steam']], state.bbcodeTarget, value => this.host.setBBCodeTarget(value)), 'Used for the preview, Copy BBCode and Export.'),
       settingRow('Auto-Sync .mdbbcode To .txt', segmented('Auto-Sync .mdbbcode To .txt', [['off', 'Off'], ['on', 'On']], state.autoSyncMdbbcodeTxt ? 'on' : 'off', value => this.host.setAutoSyncMdbbcodeTxt(value === 'on')), 'Automatically create and update a same-name .txt BBCode file whenever a .mdbbcode document saves.'),
+      settingRow('Prose Font', this.fontPicker('proseFont', 'Prose Font', 'Default', state.proseFont), 'Visual and Hybrid text. Files set to Nexus keep default fonts in every mode.'),
+      settingRow('Source Font', this.fontPicker('sourceFont', 'Source Font', 'Follow Prose', state.sourceFont), 'Clear to follow your prose choice. Without a custom font, Source stays fixed-width.'),
       settingRow('Editor Width', segmented('Editor Width', [['page', 'Page'], ['custom', 'Custom'], ['full', 'Full']], state.viewportWidth, value => this.host.setViewportWidth(value)), 'Page caps content at 800 px.'),
       ...(this.customWidthStepper ? [settingRow('Custom Width', this.customWidthStepper.element)] : []),
       settingRow('Document Outline', segmented('Document Outline', [['off', 'Off'], ['floating', 'Float'], ['docked', 'Dock']], state.outlineMode, value => this.host.setOutlineMode(value))),

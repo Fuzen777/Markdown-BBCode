@@ -13,6 +13,10 @@ import { defaultSplitState, normalizeSplitState } from './split-panes-model.js';
 export { normalizeLigaturesMode, normalizePreviewTabs, normalizeLinkHoverPreviews, normalizeCodeBlockWrap, normalizeCodeBlockMaxLines };
 export function normalizeViewportWidth(value) { return value === 'full' || value === 'custom' ? value : 'page'; }
 export const CUSTOM_WIDTH_RANGE = { min: 240, max: 10000 };
+function editorFontPreferences(preferences) {
+  const family = value => typeof value === 'string' && value.length <= 128 ? value.trim() : '';
+  return { proseFont: family(preferences?.proseFont), sourceFont: family(preferences?.sourceFont) };
+}
 export function normalizeSidebarWidth(value) {
   return Number.isFinite(value) ? Math.max(210, Math.min(420, Math.round(value))) : 300;
 }
@@ -71,7 +75,7 @@ export class DocumentStore {
     this.onExternalSync = onExternalSync;
     this.documents = [];
     this.pendingImports = [];
-    this.preferences = { ...colorPreferences(), dismissedPrompts: {}, findRegexSheet: false, linkSearch: normalizeLinkSearchSettings(), linkHoverPreviews: true, codeBlockWrap: true, codeBlockMaxLines: DEFAULT_CODE_BLOCK_MAX_LINES, tabCloseButton: 'hover', previewTabs: true, fileAssociations: [], ligatures: 'aesthetic', whatsNew: normalizeWhatsNewPreferences(), updateMode: 'notify' };
+    this.preferences = { ...colorPreferences(), ...editorFontPreferences(), dismissedPrompts: {}, findRegexSheet: false, linkSearch: normalizeLinkSearchSettings(), linkHoverPreviews: true, codeBlockWrap: true, codeBlockMaxLines: DEFAULT_CODE_BLOCK_MAX_LINES, tabCloseButton: 'hover', previewTabs: true, fileAssociations: [], ligatures: 'aesthetic', whatsNew: normalizeWhatsNewPreferences(), updateMode: 'notify' };
     this.viewportWidth = 'page';
     this.railWidth = normalizeRailWidth();
     this.sidebarWidth = normalizeSidebarWidth();
@@ -98,7 +102,7 @@ export class DocumentStore {
       this.pendingImports = session.documents.filter(documentRecord => documentRecord.content).map(documentRecord => ({ id: documentRecord.id, name: documentName(documentRecord), path: documentRecord.path, content: documentRecord.content }));
       return;
     }
-    this.preferences = { ...colorPreferences(session.preferences), dismissedPrompts: normalizeDismissedPrompts(session.preferences?.dismissedPrompts), findRegexSheet: Boolean(session.preferences?.findRegexSheet), linkSearch: normalizeLinkSearchSettings(session.preferences?.linkSearch), linkHoverPreviews: normalizeLinkHoverPreviews(session.preferences?.linkHoverPreviews), codeBlockWrap: normalizeCodeBlockWrap(session.preferences?.codeBlockWrap), codeBlockMaxLines: normalizeCodeBlockMaxLines(session.preferences?.codeBlockMaxLines), tabCloseButton: normalizeTabCloseButton(session.preferences?.tabCloseButton), previewTabs: normalizePreviewTabs(session.preferences?.previewTabs), fileAssociations: normalizeFileAssociations(session.preferences?.fileAssociations), ligatures: normalizeLigaturesMode(session.preferences?.ligatures), whatsNew: normalizeWhatsNewPreferences(session.preferences?.whatsNew), updateMode: normalizeUpdateMode(session.preferences?.updateMode) };
+    this.preferences = { ...colorPreferences(session.preferences), ...editorFontPreferences(session.preferences), dismissedPrompts: normalizeDismissedPrompts(session.preferences?.dismissedPrompts), findRegexSheet: Boolean(session.preferences?.findRegexSheet), linkSearch: normalizeLinkSearchSettings(session.preferences?.linkSearch), linkHoverPreviews: normalizeLinkHoverPreviews(session.preferences?.linkHoverPreviews), codeBlockWrap: normalizeCodeBlockWrap(session.preferences?.codeBlockWrap), codeBlockMaxLines: normalizeCodeBlockMaxLines(session.preferences?.codeBlockMaxLines), tabCloseButton: normalizeTabCloseButton(session.preferences?.tabCloseButton), previewTabs: normalizePreviewTabs(session.preferences?.previewTabs), fileAssociations: normalizeFileAssociations(session.preferences?.fileAssociations), ligatures: normalizeLigaturesMode(session.preferences?.ligatures), whatsNew: normalizeWhatsNewPreferences(session.preferences?.whatsNew), updateMode: normalizeUpdateMode(session.preferences?.updateMode) };
     this.viewportWidth = normalizeViewportWidth(session.viewportWidth);
     this.railWidth = normalizeRailWidth(session.railWidth);
     this.sidebarWidth = normalizeSidebarWidth(session.sidebarWidth);

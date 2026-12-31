@@ -797,6 +797,18 @@ function activeBBCodeTarget() {
   return normalizeBBCodeTarget(store.bbcodeTarget);
 }
 
+function renderPaneFonts(side, surface) {
+  const { proseFont, sourceFont } = store.preferences;
+  const record = paneActiveDoc(side);
+  const nexus = (proseFont || sourceFont) && record && readExplicitBBCodeFormat(record.content, record.path) === 'nexus';
+  const setFamily = (property, family) => {
+    if (family && !nexus) surface.style.setProperty(property, '"' + CSS.escape(family) + '",');
+    else surface.style.removeProperty(property);
+  };
+  setFamily('--prose-family', proseFont);
+  setFamily('--source-family', sourceFont || proseFont);
+}
+
 function renderBBCodeTarget() {
   const target = activeBBCodeTarget();
   elements['target-nexus']?.setAttribute('aria-pressed', String(target === 'nexus'));
@@ -1150,6 +1162,7 @@ function render() {
     const dom = paneElements(side);
     const paneEditor = panes[side].editor || (side === activeSide ? editor : null);
     if (!paneEditor) continue;
+    renderPaneFonts(side, dom.surface);
     dom.modeVisual?.setAttribute('aria-pressed', String(paneEditor.mode === 'visual'));
     dom.modeHybrid?.setAttribute('aria-pressed', String(paneEditor.mode === 'hybrid'));
     dom.modeSource?.setAttribute('aria-pressed', String(paneEditor.sourceMode()));
@@ -2394,6 +2407,8 @@ function settingsHost() {
       isDev: Boolean(runtimeInfo?.isDev),
       fileAssociations: normalizeFileAssociations(store.preferences.fileAssociations),
       fileAssociationsStatus,
+      proseFont: store.preferences.proseFont,
+      sourceFont: store.preferences.sourceFont,
       ligatures: normalizeLigaturesMode(store.preferences.ligatures),
       collapseSiblings: Boolean(store.folderBrowser.collapseSiblings),
       linkSearch: normalizeLinkSearchSettings(store.preferences.linkSearch),
@@ -2474,6 +2489,12 @@ function settingsHost() {
     }),
     refreshFileAssociationsStatus: () => refreshFileAssociationsStatus(),
     openDefaultApps: () => runAction(() => backend.openDefaultApps()),
+    listEditorFonts: () => invoke('list_editor_fonts'),
+    setEditorFont: (key, family) => runAction(async () => {
+      store.preferences[key] = family;
+      render();
+      await persist();
+    }),
     setLigatures: mode => runAction(async () => {
       store.preferences.ligatures = normalizeLigaturesMode(mode);
       editor.setLigaturesMode(store.preferences.ligatures);

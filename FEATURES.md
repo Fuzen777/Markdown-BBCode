@@ -2,6 +2,8 @@
 
 ## Documents
 
+**Editor fonts.** In Settings → General, search installed Windows fonts for Visual and Hybrid prose. Source follows a custom prose choice unless you choose a separate font. Clear a field to reset it. Explicit Nexus documents keep default fonts. These preferences never change the saved document or export.
+
 **Text files.** Plain or empty `.txt` files open in Source. Detected Markdown opens in Visual and BBCode still follows the import flow. Returning to an open tab preserves its mode.
 
 **Right sidebar.** Outline and Lint share one saved width. Drag the left edge or use its arrow keys to resize between 210 and 420 px. Double-click to restore 300 px. The panel adapts to narrow windows.

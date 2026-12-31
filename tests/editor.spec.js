@@ -47,6 +47,7 @@ test.beforeEach(async ({ page }) => {
         if (command === 'plugin:event|unlisten') return;
         if (command === 'plugin:dialog|open') return desktop.openPaths;
         if (command === 'plugin:dialog|save') { desktop.lastSaveOptions = argumentsObject.options ?? argumentsObject; return desktop.savePath; }
+        if (command === 'list_editor_fonts') return ['Georgia', 'Courier New'];
         if (command === 'load_session') return structuredClone(desktop.session);
         if (command === 'save_session') { desktop.session = structuredClone(argumentsObject.session); return; }
         if (command === 'take_pending_paths') return desktop.pendingPaths.splice(0);
@@ -1424,6 +1425,32 @@ test('Lint tab stays unloaded until enabled, lists markdownlint problems, jumps 
   await expect.poll(() => page.evaluate(() => window.testDesktop.session?.lint?.enabled)).toBe(false);
   await expect(page.locator('#lint-status')).toBeHidden();
   await expect(page.locator('#lint-list')).toContainText('Markdown linting is off');
+});
+
+test('Editor fonts follow prose, accept a Source override and respect explicit Nexus', async ({ page }) => {
+  await setSource(page, 'Plain text');
+  const choose = async (label, family) => {
+    await page.keyboard.press('Control+,');
+    const field = page.getByLabel(label, { exact: true });
+    await field.fill(family);
+    await field.press('Tab');
+    await page.keyboard.press('Escape');
+  };
+  await choose('Prose Font', 'Georgia');
+  const source = page.locator('#markdown-source');
+  await expect(source).toHaveCSS('font-family', /Georgia/);
+  await page.locator('#visual').click();
+  await expect(page.locator('.visual-editor .tiptap').first()).toHaveCSS('font-family', /Georgia/);
+  await choose('Source Font', 'Courier New');
+  await page.locator('#source').click();
+  await expect(source).toHaveCSS('font-family', /Courier New/);
+  await expect(source).toHaveSource('Plain text');
+  await expect.poll(() => page.evaluate(() => window.testDesktop.session.preferences.sourceFont)).toBe('Courier New');
+  await setSource(page, '---\nbbcodeFormat: nexus\n---\nPlain text');
+  await page.locator('#visual').click();
+  await expect(page.locator('.visual-editor .tiptap').first()).not.toHaveCSS('font-family', /Georgia/);
+  await page.locator('#source').click();
+  await expect(source).not.toHaveCSS('font-family', /Courier New/);
 });
 
 test('Settings dialog opens from the gear and Ctrl+, without loading at startup, and General stays in sync with the header', async ({ page }) => {
