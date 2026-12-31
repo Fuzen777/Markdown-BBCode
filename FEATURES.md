@@ -2,6 +2,8 @@
 
 ## Documents
 
+**Right sidebar.** Outline and Lint share one saved width. Drag the left edge or use its arrow keys to resize between 210 and 420 px. Double-click to restore 300 px. The panel adapts to narrow windows.
+
 **Floating outline.** The larger heading marks and their hover area sit below the document controls. Move straight across to the adjoining outline to choose a heading.
 
 **Image viewer.** The gallery opens over a frosted backdrop with a smooth zoom. Loading thumbnails shimmer and fade into view. Reduced motion skips the animations.

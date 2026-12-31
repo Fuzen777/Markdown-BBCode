@@ -2633,6 +2633,31 @@ test('Visual text Copy and Cut offer Markdown plus HTML and Copy As converts the
   await expect(field).toContainText('Alpha rest');
 });
 
+test('Docked sidebar shares a saved width across Outline and Lint', async ({ page }) => {
+  await openViewMenu(page);
+  await page.getByRole('button', { name: 'Dock', exact: true }).click();
+  const panel = page.locator('#outline-docked-pane');
+  const handle = page.locator('#sidebar-resizer');
+  await expect(panel).toHaveCSS('width', '300px');
+  await handle.hover();
+  const bounds = await handle.boundingBox();
+  await page.mouse.down();
+  await page.mouse.move(bounds.x - 37, bounds.y + 20);
+  await page.mouse.up();
+  await expect(panel).toHaveCSS('width', '340px');
+  await page.locator('#right-tab-lint').click();
+  await expect(panel).toHaveCSS('width', '340px');
+  await handle.press('ArrowRight');
+  await expect.poll(() => page.evaluate(() => window.testDesktop.session?.sidebarWidth)).toBe(336);
+  await page.evaluate(() => localStorage.setItem('seedSession', JSON.stringify(window.testDesktop.session)));
+  await page.reload();
+  await expect(panel).toHaveCSS('width', '336px');
+  await handle.dblclick();
+  await expect(panel).toHaveCSS('width', '300px');
+  await page.setViewportSize({ width: 800, height: 720 });
+  await expect(handle).toBeHidden();
+});
+
 test('Activity rail scales icons and clamps drag and keyboard resizing', async ({ page }) => {
   const rail = page.locator('#activity-rail');
   const handle = page.locator('#rail-resizer');

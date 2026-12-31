@@ -3,7 +3,7 @@ import { keepLineEndings } from './line-endings.js';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
-import { DocumentStore, documentName, pathKey, outputPath, normalizeRailWidth, normalizeViewportWidth, normalizeBBCodeTarget, normalizeOutlineMode, normalizeLineNumbers, normalizeAutoSyncMdbbcodeTxt, normalizePropertiesPanel, normalizeTabCloseButton, normalizePreviewTabs, normalizeFileAssociations, normalizeLinkHoverPreviews, normalizeCodeBlockWrap, normalizeCodeBlockMaxLines, normalizeLigaturesMode, normalizeWhatsNewPreferences, normalizeUpdateMode, propertiesPanelCollapsed } from './documents.js';
+import { DocumentStore, documentName, pathKey, outputPath, normalizeRailWidth, normalizeSidebarWidth, normalizeViewportWidth, normalizeBBCodeTarget, normalizeOutlineMode, normalizeLineNumbers, normalizeAutoSyncMdbbcodeTxt, normalizePropertiesPanel, normalizeTabCloseButton, normalizePreviewTabs, normalizeFileAssociations, normalizeLinkHoverPreviews, normalizeCodeBlockWrap, normalizeCodeBlockMaxLines, normalizeLigaturesMode, normalizeWhatsNewPreferences, normalizeUpdateMode, propertiesPanelCollapsed } from './documents.js';
 import { isMarkdownPreviewTarget, extractDocExcerpt } from './doc-excerpt.js';
 import { computeTabFolderHints, resolvePreviewOpenPlan, wheelScrollDelta } from './tab-strip-model.js';
 import { clampSplitRatio, otherPaneSide, complementarySplitMode, normalizeSplitState, paneMode, setPaneMode, isSameDocumentInBothPanes, paneForDocument, addDocToPane, splitPaneWithDoc, moveTabBetweenPanes, reorderTabInPane, closeTabInPane, swapSplitPanes, closeSplit } from './split-panes-model.js';
@@ -813,28 +813,27 @@ function renderBBCodeTarget() {
   editor?.properties?.syncGlobalTarget?.();
 }
 
-function installRailResizer() {
-  const handle = elements['rail-resizer'];
+function installWidthResizer(handle, preference, property, normalize, direction) {
   const applyWidth = width => {
-    store.railWidth = normalizeRailWidth(width);
-    elements['workspace-shell'].style.setProperty('--rail-width', store.railWidth + 'px');
-    handle.setAttribute('aria-valuenow', String(store.railWidth));
+    store[preference] = normalize(width);
+    elements['workspace-shell'].style.setProperty(property, store[preference] + 'px');
+    handle.setAttribute('aria-valuenow', String(store[preference]));
   };
   const saveWidth = () => {
     window.dispatchEvent(new Event('resize'));
     void runAction(() => persist());
   };
-  applyWidth(store.railWidth);
+  applyWidth(store[preference]);
   let offset = 0;
   handle.onpointerdown = event => {
     if (event.button !== 0 || !event.isPrimary) return;
     event.preventDefault();
-    offset = event.clientX - store.railWidth;
+    offset = direction * event.clientX - store[preference];
     handle.setPointerCapture(event.pointerId);
     handle.classList.add('dragging');
   };
   handle.onpointermove = event => {
-    if (handle.hasPointerCapture(event.pointerId)) applyWidth(event.clientX - offset);
+    if (handle.hasPointerCapture(event.pointerId)) applyWidth(direction * event.clientX - offset);
   };
   handle.onlostpointercapture = () => {
     handle.classList.remove('dragging');
@@ -847,7 +846,7 @@ function installRailResizer() {
   handle.onkeydown = event => {
     if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
     event.preventDefault();
-    applyWidth(store.railWidth + (event.key === 'ArrowLeft' ? -4 : 4));
+    applyWidth(store[preference] + direction * (event.key === 'ArrowLeft' ? -4 : 4));
     saveWidth();
   };
 }
@@ -4573,7 +4572,8 @@ async function initialize() {
     document.querySelector('#title-bar .brand').append(pill);
   }
   await store.restore();
-  installRailResizer();
+  installWidthResizer(elements['rail-resizer'], 'railWidth', '--rail-width', normalizeRailWidth, 1);
+  installWidthResizer(elements['sidebar-resizer'], 'sidebarWidth', '--sidebar-width', normalizeSidebarWidth, -1);
   renderLineNumbers();
   renderCodeBlockPrefs();
   editor.setLineNumbers(normalizeLineNumbers(store.lineNumbers));

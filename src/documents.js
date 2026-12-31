@@ -13,6 +13,9 @@ import { defaultSplitState, normalizeSplitState } from './split-panes-model.js';
 export { normalizeLigaturesMode, normalizePreviewTabs, normalizeLinkHoverPreviews, normalizeCodeBlockWrap, normalizeCodeBlockMaxLines };
 export function normalizeViewportWidth(value) { return value === 'full' || value === 'custom' ? value : 'page'; }
 export const CUSTOM_WIDTH_RANGE = { min: 240, max: 10000 };
+export function normalizeSidebarWidth(value) {
+  return Number.isFinite(value) ? Math.max(210, Math.min(420, Math.round(value))) : 300;
+}
 export function normalizeRailWidth(value) {
   return Number.isFinite(value) ? Math.max(40, Math.min(72, Math.round(value))) : 48;
 }
@@ -71,6 +74,7 @@ export class DocumentStore {
     this.preferences = { ...colorPreferences(), dismissedPrompts: {}, findRegexSheet: false, linkSearch: normalizeLinkSearchSettings(), linkHoverPreviews: true, codeBlockWrap: true, codeBlockMaxLines: DEFAULT_CODE_BLOCK_MAX_LINES, tabCloseButton: 'hover', previewTabs: true, fileAssociations: [], ligatures: 'aesthetic', whatsNew: normalizeWhatsNewPreferences(), updateMode: 'notify' };
     this.viewportWidth = 'page';
     this.railWidth = normalizeRailWidth();
+    this.sidebarWidth = normalizeSidebarWidth();
     this.customWidth = normalizeCustomWidth();
     this.bbcodeTarget = 'nexus';
     this.outlineMode = 'off';
@@ -97,6 +101,7 @@ export class DocumentStore {
     this.preferences = { ...colorPreferences(session.preferences), dismissedPrompts: normalizeDismissedPrompts(session.preferences?.dismissedPrompts), findRegexSheet: Boolean(session.preferences?.findRegexSheet), linkSearch: normalizeLinkSearchSettings(session.preferences?.linkSearch), linkHoverPreviews: normalizeLinkHoverPreviews(session.preferences?.linkHoverPreviews), codeBlockWrap: normalizeCodeBlockWrap(session.preferences?.codeBlockWrap), codeBlockMaxLines: normalizeCodeBlockMaxLines(session.preferences?.codeBlockMaxLines), tabCloseButton: normalizeTabCloseButton(session.preferences?.tabCloseButton), previewTabs: normalizePreviewTabs(session.preferences?.previewTabs), fileAssociations: normalizeFileAssociations(session.preferences?.fileAssociations), ligatures: normalizeLigaturesMode(session.preferences?.ligatures), whatsNew: normalizeWhatsNewPreferences(session.preferences?.whatsNew), updateMode: normalizeUpdateMode(session.preferences?.updateMode) };
     this.viewportWidth = normalizeViewportWidth(session.viewportWidth);
     this.railWidth = normalizeRailWidth(session.railWidth);
+    this.sidebarWidth = normalizeSidebarWidth(session.sidebarWidth);
     this.customWidth = normalizeCustomWidth(session.customWidth);
     this.bbcodeTarget = normalizeBBCodeTarget(session.bbcodeTarget);
     this.outlineMode = normalizeOutlineMode(session.outlineMode);
@@ -158,6 +163,7 @@ export class DocumentStore {
       },
       viewportWidth: this.viewportWidth,
       railWidth: this.railWidth,
+      sidebarWidth: this.sidebarWidth,
       customWidth: this.customWidth,
       bbcodeTarget: this.bbcodeTarget,
       outlineMode: this.outlineMode,
