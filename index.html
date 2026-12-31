@@ -39,8 +39,10 @@
         <button id="recovered" hidden>Recovered BBCode</button>
         <button id="import">Import BBCode</button>
         <span class="rail-divider" aria-hidden="true"></span>
-        <div id="bbcode-target-switch" class="mode-switch outline-switch rail-target-switch" role="group" aria-label="BBCode Dialect">
-          <button id="target-nexus" type="button" aria-pressed="true" title="Generate Nexus Mods BBCode">Nexus</button>
+        <div id="bbcode-target-switch" class="mode-switch outline-switch rail-target-switch" role="group" aria-label="Formatting Mode">
+          <button id="target-classic" class="icon-button" type="button" aria-pressed="true" aria-label="Classic Markdown" data-tooltip="Classic Markdown">MD</button>
+          <button id="target-extended" class="icon-button" type="button" aria-pressed="false" aria-label="Extended Markdown" data-tooltip="Extended Markdown">MD+</button>
+          <button id="target-nexus" type="button" aria-pressed="false" title="Generate Nexus Mods BBCode">Nexus</button>
           <button id="target-steam" type="button" aria-pressed="false" title="Generate Steam BBCode">Steam</button>
         </div>
         <button id="preview-bbcode" title="Toggle BBCode Preview (Ctrl+Shift+P)" aria-pressed="false">Preview BBCode</button>

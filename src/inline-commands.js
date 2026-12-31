@@ -21,7 +21,9 @@ export function buildInlineCommands({ format = null, savedColors = [] } = {}) {
     ...(isFormatFeatureVisible(format, 'inlineCode')
       ? [{ label: 'Inline Code', command: 'inlineCode', icon: 'inlineCode', aliases: ['code', 'monospace', 'backtick'] }]
       : []),
-    { label: 'Spoiler', command: 'spoiler', icon: 'spoiler', aliases: ['hidden', 'mask'] },
+    ...(isFormatFeatureVisible(format, 'spoiler')
+      ? [{ label: 'Spoiler', command: 'spoiler', icon: 'spoiler', aliases: ['hidden', 'mask'] }]
+      : []),
     { label: 'Link', command: 'link', icon: 'link', aliases: ['url', 'href'] },
     ...(isFormatFeatureVisible(format, 'footnote')
       ? [{ label: 'Footnote', command: 'footnote', icon: 'footnote', aliases: ['note', 'reference', 'citation'] }]

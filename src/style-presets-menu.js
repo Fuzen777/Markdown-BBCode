@@ -4,7 +4,7 @@
 import { openPopupMenu } from './popup-menu.js';
 import { showToast } from './toasts.js';
 import { isMdbbcode, readDocumentSource } from './document-format.js';
-import { readExplicitBBCodeFormat } from './format-capabilities.js';
+import { isFormatFeatureVisible, readExplicitBBCodeFormat } from './format-capabilities.js';
 import {
   applyStylePreset, blockTypeLabel, createPreset, flavorLabel, normalizeStylePresets, presetBlock, presetBlockAt, presetBlocksIn,
   presetBlockType, presetsFor, sameStyle, styleIsEmpty, styleSummary,
@@ -93,6 +93,10 @@ export async function openStylePresetsMenu(host, request = {}) {
     return;
   }
   const store = await loadStylePresets(host.backend);
+  const filter = host.formatFilter;
+  const markdown = filter === 'classic' || filter === 'extended';
+  const visibleStyle = style => !markdown || ['color', 'font', 'underline', 'centered'].every(key =>
+    !style[key] || isFormatFeatureVisible(filter, key === 'centered' ? 'center' : key));
   const types = [...new Set(targets.map(target => target.blockType))];
   const items = [];
   for (const blockType of types) {
@@ -100,6 +104,7 @@ export async function openStylePresetsMenu(host, request = {}) {
     const ordinals = targets.filter(target => target.blockType === blockType).map(target => target.ordinal);
     const scope = targets.length > 1 ? (ordinals.length > 1 ? ` to ${ordinals.length} Selected ${label}` : ` to Selected ${label}`) : '';
     for (const preset of presetsFor(store.presets, blockType, context.flavor)) {
+      if (!visibleStyle(preset.style)) continue;
       items.push({ icon: 'format_color_text', label: `Apply ${preset.name}${scope}`, fontFamily: preset.style.font || undefined, action: () => host.runAction(() => applyPreset(host, preset, ordinals, false)) });
       items.push({ icon: 'format_color_text', label: `Apply ${preset.name} to All ${label}`, action: () => host.runAction(() => applyPreset(host, preset, ordinals, true)) });
     }
@@ -107,10 +112,10 @@ export async function openStylePresetsMenu(host, request = {}) {
   if (items.length) items.push('divider');
   // Saving and updating read the first selected block that has a style.
   const source = targets.find(target => target.style && !styleIsEmpty(target.style));
-  if (source) {
+  if (source && visibleStyle(source.style)) {
     items.push({ icon: 'save', label: 'Save Style as Preset…', action: () => host.runAction(() => saveAsPreset(host, source, context.flavor)) });
     for (const preset of presetsFor(store.presets, source.blockType, context.flavor)) {
-      if (!sameStyle(preset.style, source.style)) items.push({ icon: 'refresh', label: `Update ${preset.name} From Block`, action: () => host.runAction(() => updatePreset(host, preset, source.style)) });
+      if (visibleStyle(preset.style) && !sameStyle(preset.style, source.style)) items.push({ icon: 'refresh', label: `Update ${preset.name} From Block`, action: () => host.runAction(() => updatePreset(host, preset, source.style)) });
     }
   }
   items.push({ icon: 'settings', label: 'Manage Style Presets…', action: () => host.runAction(() => host.openSettings()) });

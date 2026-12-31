@@ -2,6 +2,8 @@
 import { isMdbbcode, readDocumentSource } from './document-format.js';
 
 const FEATURE_ALIASES = {
+  toggleBlock: 'toggle',
+  spoilerBlock: 'spoiler',
   taskList: 'task',
   centerBlock: 'center',
   rightBlock: 'right',
@@ -15,7 +17,10 @@ const FEATURE_ALIASES = {
   mathBlock: 'math',
 };
 
+const markdownHidden = ['color', 'font', 'center', 'right', 'spoiler'];
 export const HIDDEN_FEATURES_BY_FORMAT = Object.freeze({
+  classic: new Set([...markdownHidden, 'callout', 'mermaid', 'math', 'highlight', 'wikiLink', 'underline', 'toggle']),
+  extended: new Set(markdownHidden),
   steam: new Set(['heading4', 'heading5', 'heading6', 'color', 'font', 'center', 'right', 'task', 'callout', 'inlineCode', 'highlight', 'mermaid', 'math', 'footnote']),
   nexus: new Set(['task', 'callout', 'highlight', 'mermaid', 'math', 'footnote']),
 });
@@ -37,7 +42,7 @@ export function normalizeFeatureKey(feature) {
 }
 
 export function isFormatFeatureVisible(format, feature, { showAll = false } = {}) {
-  if (showAll || (format !== 'nexus' && format !== 'steam')) return true;
+  if (showAll || !Object.hasOwn(HIDDEN_FEATURES_BY_FORMAT, format)) return true;
   return !HIDDEN_FEATURES_BY_FORMAT[format].has(normalizeFeatureKey(feature));
 }
 

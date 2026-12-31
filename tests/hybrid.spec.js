@@ -243,6 +243,7 @@ test('duplicate, delete, move and undo operate on entire Markdown blocks', async
 
 test('color formatting restores the active Hybrid selection after the picker', async ({ page }) => {
   await openDocument(page, 'Before ColorMe After\n\nOther paragraph');
+  await page.locator('#format-show-all').click();
   await activateBlock(page, 1);
   await activeBlock(page).press('Control+Home');
   for (let index = 0; index < 7; index++) await activeBlock(page).press('ArrowRight');
@@ -487,6 +488,7 @@ test('Hybrid aligns divider handles, places cursor near click, toggles tasks dir
 
 test('Hybrid supports Enter list/callout continuation, Tab indent, slash filtering, incremental DOM and Turn Into/Wrap/Bubble', async ({ page }) => {
   await openDocument(page, '- Item one\n\nStay untouched\n\nFinal block');
+  await page.locator('#format-show-all').click();
 
   await activateBlock(page, 1);
   await activeBlock(page).press('Control+End');
@@ -563,6 +565,7 @@ test('Hybrid Alt+Up and Alt+Down move the active block past a divider', async ({
 
 test('Hybrid Wrap In Centered Block gives each selected block its own wrapper', async ({ page }) => {
   await openDocument(page, 'Alpha\n\nBeta\n\nGamma\n');
+  await page.locator('#format-show-all').click();
   for (const index of [0, 1]) {
     const block = page.locator('.hybrid-block:not(.blank-block)').nth(index);
     await block.hover();
@@ -575,6 +578,7 @@ test('Hybrid Wrap In Centered Block gives each selected block its own wrapper', 
 
 test('Hybrid Turn Into keeps a centered block centered inside a quote, and centers a quote inside it', async ({ page }) => {
   await openDocument(page, 'Alpha\n\n<div style="text-align: center">\n\n*Centered* [***Link***](https://example.com)\n\n</div>\n\n> Quoted\n');
+  await page.locator('#format-show-all').click();
   const turnInto = async (index, name) => {
     const block = page.locator('.hybrid-block:not(.blank-block)').nth(index);
     await block.hover();
@@ -766,6 +770,7 @@ test('Hybrid multi-block Turn Into preserves scroll position, slash filterbar wo
 
 test('Hybrid supports drag handle Escape block selection, Shift+Alt container skip, Callout submenu, and search highlights', async ({ page }) => {
   await openDocument(page, 'Mover\n\n> [!note]\n> Inside\n\nAfter');
+  await page.locator('#format-show-all').click();
 
   // Click drag handle -> Escape selects block.
   const first = page.locator('.hybrid-block:not(.blank-block)').nth(0);
@@ -821,6 +826,7 @@ Body text.
 ### Settings
 `;
   await openDocument(page, source, 'visual');
+  await page.locator('#format-show-all').click();
   await page.locator('.tiptap h3').first().hover();
   await page.getByRole('button', { name: 'Block Actions And Drag Handle', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Style Presets…', exact: true }).click();
@@ -947,9 +953,9 @@ test('Hybrid menus filter by BBCode format and headerless .mdbbcode does not for
   await expect(page.locator('.hybrid-turn-standalone').getByRole('menuitem', { name: 'Callout', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
 
-  // Turning BBCode Format Off on a .mdbbcode file hides Show All and does not offer Nexus-only presets.
+  // Turning BBCode Format Off on a .mdbbcode file restores Markdown filtering and does not offer Nexus-only presets.
   await page.getByRole('group', { name: 'BBCode Format', exact: true }).getByRole('button', { name: 'Off', exact: true }).click();
-  await expect(page.locator('#format-show-all')).toBeHidden();
+  await expect(page.locator('#format-show-all')).toHaveAttribute('aria-pressed', 'false');
   await page.locator('.hybrid-block:not(.blank-block)').first().hover();
   await page.locator('.hybrid-block:not(.blank-block)').first().getByRole('button', { name: / Actions$/ }).click();
   await page.getByRole('menuitem', { name: 'Style Presets…', exact: true }).click();
@@ -1012,6 +1018,7 @@ test('MDBB-006 & MDBB-024: Hybrid excludes links/code/HTML from spellcheck and s
 
 test('MDBB-012: Ctrl+/ opens inline command menu when text is selected in Hybrid and keeps Turn Into on collapsed carets', async ({ page }) => {
   await openDocument(page, 'Hybrid Sample Text\n\nSecond Block');
+  await page.locator('#format-show-all').click();
   await activateBlock(page, 1);
   await activeBlock(page).press('Control+Home');
   for (let i = 0; i < 6; i++) await activeBlock(page).press('Shift+ArrowRight');
@@ -1167,6 +1174,7 @@ test('Hybrid previews show Mermaid diagrams and the slash menus add one', async 
   await expect(page.locator('#hybrid-editor .cm-content')).toContainText('A[Start]');
 
   await openDocument(page, '', 'visual');
+  await page.locator('#target-extended').click();
   await page.locator('#visual-editor .tiptap').click();
   await page.keyboard.type('/mermaid');
   await page.keyboard.press('Enter');
@@ -1209,6 +1217,7 @@ test('Visual draws equations and edits them in place', async ({ page }) => {
 
 test('new equations open for typing, and Hybrid previews draw them', async ({ page }) => {
   await openDocument(page, '', 'visual');
+  await page.locator('#target-extended').click();
   await page.locator('#visual-editor .tiptap').click();
   await page.keyboard.type('/latex');
   await page.keyboard.press('Enter');

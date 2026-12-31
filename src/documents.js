@@ -80,6 +80,7 @@ export class DocumentStore {
     this.railWidth = normalizeRailWidth();
     this.sidebarWidth = normalizeSidebarWidth();
     this.customWidth = normalizeCustomWidth();
+    this.formatMode = 'classic';
     this.bbcodeTarget = 'nexus';
     this.outlineMode = 'off';
     this.lineNumbers = false;
@@ -107,6 +108,7 @@ export class DocumentStore {
     this.railWidth = normalizeRailWidth(session.railWidth);
     this.sidebarWidth = normalizeSidebarWidth(session.sidebarWidth);
     this.customWidth = normalizeCustomWidth(session.customWidth);
+    this.formatMode = ['extended', 'bbcode'].includes(session.formatMode) ? session.formatMode : 'classic';
     this.bbcodeTarget = normalizeBBCodeTarget(session.bbcodeTarget);
     this.outlineMode = normalizeOutlineMode(session.outlineMode);
     this.lineNumbers = normalizeLineNumbers(session.lineNumbers);
@@ -169,6 +171,7 @@ export class DocumentStore {
       railWidth: this.railWidth,
       sidebarWidth: this.sidebarWidth,
       customWidth: this.customWidth,
+      formatMode: this.formatMode,
       bbcodeTarget: this.bbcodeTarget,
       outlineMode: this.outlineMode,
       lineNumbers: this.lineNumbers,

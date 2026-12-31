@@ -8,6 +8,19 @@ import {
   syncToolbarDividers,
 } from '../src/format-capabilities.js';
 
+test('Markdown filters share common tools and reserve richer controls for Extended', () => {
+  for (const format of ['classic', 'extended']) {
+    for (const key of ['table', 'taskList', 'strike', 'footnote']) assert.ok(isFormatFeatureVisible(format, key));
+    for (const key of ['color', 'font', 'centerBlock', 'rightBlock', 'spoiler', 'spoilerBlock']) {
+      assert.equal(isFormatFeatureVisible(format, key), false);
+      assert.ok(isFormatFeatureVisible(format, key, { showAll: true }));
+    }
+    for (const key of ['callout:tip', 'mermaid', 'mathBlock', 'highlight', 'wikiLink', 'underline', 'toggleBlock']) {
+      assert.equal(isFormatFeatureVisible(format, key), format === 'extended');
+    }
+  }
+});
+
 test('readExplicitBBCodeFormat reads only explicit bbcodeFormat or legacy target', () => {
   assert.equal(readExplicitBBCodeFormat('# Plain\n', 'Guide.md'), null);
   assert.equal(readExplicitBBCodeFormat('# Headerless mdbbcode\n', 'Guide.mdbbcode'), null);

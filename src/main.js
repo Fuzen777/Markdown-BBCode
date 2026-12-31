@@ -669,9 +669,13 @@ function activeExplicitBBCodeFormat() {
   return store.active ? readExplicitBBCodeFormat(store.active.content, store.active.path) : null;
 }
 
+function formattingMode() {
+  return activeExplicitBBCodeFormat() || (store.formatMode === 'bbcode' ? store.bbcodeTarget : store.formatMode);
+}
+
 function syncFormatFilterState() {
   const docId = store.active?.id ?? null;
-  const explicitFormat = activeExplicitBBCodeFormat();
+  const explicitFormat = formattingMode();
   if (docId !== trackedFormatDocId || explicitFormat !== trackedExplicitFormat) {
     showAllFormatting = false;
     trackedFormatDocId = docId;
@@ -714,7 +718,7 @@ function renderFormatCapabilities(state) {
   if (showAllButton) {
     showAllButton.hidden = !explicitFormat;
     showAllButton.setAttribute('aria-pressed', String(showAllFormatting));
-    const formatLabel = explicitFormat === 'steam' ? 'Steam' : 'Nexus';
+    const formatLabel = { steam: 'Steam', nexus: 'Nexus', classic: 'Classic Markdown', extended: 'Extended Markdown' }[explicitFormat];
     showAllButton.dataset.tooltip = showAllFormatting
       ? `Filter Controls For ${formatLabel}`
       : `Show All Controls (${formatLabel} Filter Active)`;
@@ -811,8 +815,16 @@ function renderPaneFonts(side, surface) {
 
 function renderBBCodeTarget() {
   const target = activeBBCodeTarget();
-  elements['target-nexus']?.setAttribute('aria-pressed', String(target === 'nexus'));
-  elements['target-steam']?.setAttribute('aria-pressed', String(target === 'steam'));
+  const explicit = activeExplicitBBCodeFormat();
+  const mode = formattingMode();
+  for (const name of ['classic', 'extended', 'nexus', 'steam']) {
+    const button = elements['target-' + name];
+    button.setAttribute('aria-pressed', String(mode === name));
+    if (name === 'classic' || name === 'extended') {
+      button.disabled = Boolean(explicit);
+      button.dataset.tooltip = explicit ? 'Set BBCode Format to Off in Properties to use Markdown' : button.getAttribute('aria-label');
+    }
+  }
   if (elements['bbcode-preview-icon']) {
     const iconName = target === 'steam' ? 'Steam' : 'NexusMods';
     elements['bbcode-preview-icon'].replaceChildren(createIcon(iconName));
@@ -2561,6 +2573,7 @@ function stylePresetsHost() {
     backend,
     editor,
     path: () => store.active?.path || null,
+    formatFilter: syncFormatFilterState().effectiveFormat,
     choose,
     dialogInput: () => elements['dialog-input'].value.trim(),
     // One edit through the lint-fix path: a Source undo step, a patched Visual transaction, or a Hybrid body edit.
@@ -2694,6 +2707,7 @@ async function setAutoSyncMdbbcodeTxt(enabled) {
 
 async function setBBCodeTarget(target) {
   const next = normalizeBBCodeTarget(target);
+  if (!activeExplicitBBCodeFormat()) store.formatMode = 'bbcode';
   store.bbcodeTarget = next;
   if (!editor.sourceMode() && editor.documentSource?.explicitTarget) {
     editor.setTarget(next);
@@ -4426,7 +4440,6 @@ async function initialize() {
   if (elements['format-show-all']) {
     elements['format-show-all'].onmousedown = event => event.preventDefault();
     elements['format-show-all'].onclick = () => {
-      if (!activeExplicitBBCodeFormat()) return;
       showAllFormatting = !showAllFormatting;
       renderFormatting();
     };
@@ -4437,6 +4450,14 @@ async function initialize() {
   if (elements['hybrid-right']) elements['hybrid-right'].onclick = () => runAction(() => changePaneMode('right', 'hybrid'));
   if (elements['visual-right']) elements['visual-right'].onclick = () => runAction(() => changePaneMode('right', 'visual'));
   if (elements['source-right']) elements['source-right'].onclick = () => runAction(() => changePaneMode('right', 'source'));
+  for (const mode of ['classic', 'extended']) {
+    elements['target-' + mode].onclick = () => runAction(async () => {
+      if (activeExplicitBBCodeFormat()) return;
+      store.formatMode = mode;
+      render();
+      await persist();
+    });
+  }
   if (elements['target-nexus']) elements['target-nexus'].onclick = () => runAction(() => setBBCodeTarget('nexus'));
   if (elements['target-steam']) elements['target-steam'].onclick = () => runAction(() => setBBCodeTarget('steam'));
   if (elements['viewport-page']) elements['viewport-page'].onclick = () => runAction(() => setViewportWidth('page'));

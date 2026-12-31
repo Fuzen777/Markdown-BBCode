@@ -232,6 +232,7 @@ button.primary:hover, .primary:hover { background: var(--signature-fill); color:
 .rail-divider { width: 20px; height: 1px; background: var(--border); margin: 3px 0; flex-shrink: 0; }
 .rail-spacer { flex: 1 1 auto; }
 .rail-badge { position: absolute; top: 1px; right: 0; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 9999px; background: var(--signature-fill); color: var(--signature-on-fill); font-size: 9px; font-weight: 700; line-height: 14px; text-align: center; font-variant-numeric: tabular-nums; pointer-events: none; }
+#activity-rail .rail-target-switch :is(#target-classic, #target-extended) { padding: 0; font-size: calc(var(--rail-icon) * .44); font-weight: 700; }
 .rail-target-switch { flex-direction: column; flex-shrink: 0; }
 .tab-group, .folder-tree-row[data-path], .folder-switcher-pinned-row[data-pinned-path], .folder-launch-pinned[data-pinned-path] { user-select: none; touch-action: none; }
 .reorder-drag-ghost .close-tab, .reorder-dragging .close-tab,

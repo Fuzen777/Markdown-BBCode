@@ -4,6 +4,8 @@ import { expect } from './source-field.js';
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
+    // Vite serves enough modules to fill the default buffer before lazy chunks load.
+    performance.setResourceTimingBufferSize(2000);
     let callbackId = 0;
     let revisionCounter = 0;
     const callbacks = {};
@@ -410,6 +412,7 @@ test('spoilers, colors, and centered blocks render and export', async ({ page })
 });
 
 test('formatting buttons update the Markdown source', async ({ page }) => {
+  await page.locator('#format-show-all').click();
   const visual = page.getByRole('textbox', { name: 'Visual Markdown Editor' });
   await visual.fill('Selected text');
   await visual.press('Control+a');
@@ -644,6 +647,7 @@ test('explicit export reviews existing files and protects the imported original'
 
 // ==> Section 5 - Persistent Color Picker <==
 test('picker preserves visual selection and last color is independent of selected text', async ({ page }) => {
+  await page.locator('#format-show-all').click();
   await setSource(page, 'First paragraph\n\n<span style="color: #0000ff">Blue text</span>');
   await page.getByRole('button', { name: 'Visual', exact: true }).click();
   await selectText(page, '.tiptap p:first-child', true);
@@ -661,6 +665,7 @@ test('picker preserves visual selection and last color is independent of selecte
 });
 
 test('mode persists on cancel and last-applied color persists after reload', async ({ page }) => {
+  await page.locator('#format-show-all').click();
   await page.getByRole('textbox', { name: 'Visual Markdown Editor' }).fill('Color this');
   await selectText(page, '.tiptap p', true);
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
@@ -681,6 +686,7 @@ test('mode persists on cancel and last-applied color persists after reload', asy
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await expect(page.locator('#apply-color')).toHaveAttribute('data-color', '#123456');
+  await page.locator('#format-show-all').click();
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
   await page.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
   await expect(page.locator('#color-dialog').getByRole('button', { name: 'HSL', exact: true })).toHaveAttribute('aria-pressed', 'true');
@@ -688,6 +694,7 @@ test('mode persists on cancel and last-applied color persists after reload', asy
 });
 
 test('invalid input cannot apply and source selection survives the picker', async ({ page }) => {
+  await page.locator('#format-show-all').click();
   await setSource(page, 'Before Selected After');
   await page.locator('#markdown-source').evaluate(element => element.sourceField.setSelectionRange(7, 15));
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
@@ -702,6 +709,7 @@ test('invalid input cannot apply and source selection survives the picker', asyn
 });
 
 test('Font menu previews Nexus fonts and applies, reflects and removes them across modes', async ({ page }) => {
+  await page.locator('#format-show-all').click();
   await setSource(page, 'First words\n\nSecond words');
   await page.getByRole('button', { name: 'Visual', exact: true }).click();
   await selectText(page, '.tiptap p:first-child', true);
@@ -742,6 +750,7 @@ test('Font menu previews Nexus fonts and applies, reflects and removes them acro
 });
 
 test('HSL and visual sliders update the preview and picker fits light dark and narrow views', async ({ page }) => {
+  await page.locator('#format-show-all').click();
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
   await page.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
   await page.locator('#color-dialog').getByRole('button', { name: 'HSL', exact: true }).click();
@@ -1167,6 +1176,7 @@ test('table grid selector, active Header Row, hover + rails and edge RMB menus w
 });
 
 test('selection bubble toolbar and Ctrl+D duplicate work in Visual mode', async ({ page }) => {
+  await page.locator('#format-show-all').click();
   const visual = page.getByRole('textbox', { name: 'Visual Markdown Editor' });
   await visual.fill('Bubble test line');
   await selectText(page, '.tiptap p', true);
@@ -2997,7 +3007,8 @@ test('header Nexus | Steam dialect switch renders SVGs, updates preview, persist
   await page.setViewportSize({ width: 1400, height: 800 });
   const nexusButton = page.getByRole('button', { name: 'Nexus', exact: true });
   const steamButton = page.getByRole('button', { name: 'Steam', exact: true });
-  await expect(nexusButton).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#target-classic')).toHaveAttribute('aria-pressed', 'true');
+  await expect(nexusButton).toHaveAttribute('aria-pressed', 'false');
   await expect(steamButton).toHaveAttribute('aria-pressed', 'false');
   await expect(nexusButton).toHaveAttribute('data-tooltip', 'Generate Nexus Mods BBCode');
   await expect(steamButton).toHaveAttribute('data-tooltip', 'Generate Steam BBCode');
@@ -3030,6 +3041,9 @@ test('header Nexus | Steam dialect switch renders SVGs, updates preview, persist
   await expect(nexusButton).toHaveAttribute('aria-pressed', 'false');
   await expect(page.locator('#bbcode-preview-icon svg')).toBeVisible();
   await expect(page.locator('#bbcode-preview-title')).toHaveText('Steam BBCode Preview');
+  await page.locator('#target-extended').click();
+  await expect(page.locator('#target-extended')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#bbcode-preview-title')).toHaveText('Steam BBCode Preview');
   await expect(page.getByLabel('Generated BBCode', { exact: true })).toHaveValue(
     '[h1]Guide Title[/h1]\nIntro paragraph.\n[list][*]Bullet one[/list]\nClosing paragraph.',
   );
@@ -3046,7 +3060,8 @@ test('header Nexus | Steam dialect switch renders SVGs, updates preview, persist
   await page.evaluate(() => localStorage.setItem('seedSession', JSON.stringify(window.testDesktop.session)));
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
-  await expect(page.getByRole('button', { name: 'Steam', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#target-extended')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => page.evaluate(() => window.testDesktop.session.bbcodeTarget)).toBe('steam');
 
   await page.setViewportSize({ width: 720, height: 480 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -4589,6 +4604,7 @@ test('Ligatures support Aesthetic (default) and Replace (with Backspace revert) 
 });
 
 test('Align Right button toggles right alignment, switches cleanly with Center, and exports [right]', async ({ page }) => {
+  await page.locator('#format-show-all').click();
   await setSource(page, 'First paragraph\n\nSecond paragraph');
   await page.getByRole('button', { name: 'Visual', exact: true }).click();
 
@@ -4617,8 +4633,16 @@ test('format filtering hides unsupported controls for Steam and Nexus, keeps Sho
   await saveDraft(page, 'C:\\Plain.md');
   await page.getByRole('button', { name: 'Visual', exact: true }).click();
 
-  // Plain .md shows all controls and keeps Show All hidden.
-  await expect(page.locator('#format-show-all')).toBeHidden();
+  await expect(page.locator('#target-classic')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#format-toolbar [data-format="callout"]')).toBeHidden();
+  await expect(page.locator('#apply-color')).toBeHidden();
+  await page.locator('#target-extended').click();
+  await expect(page.locator('#format-toolbar [data-format="callout"]')).toBeVisible();
+  await expect(page.locator('#format-toolbar [data-format="underline"]')).toBeVisible();
+  await expect(page.locator('#format-toolbar [data-format="spoiler"]')).toBeHidden();
+  await expect(page.locator('#font-menu')).toBeHidden();
+  await expect.poll(() => page.evaluate(() => window.testDesktop.session.formatMode)).toBe('extended');
+  await page.locator('#format-show-all').click();
   await expect(page.locator('#format-toolbar [data-format="task"]')).toBeVisible();
   await expect(page.locator('#format-toolbar [data-format="callout"]')).toBeVisible();
   await expect(page.locator('#format-toolbar [data-format="center"]')).toBeVisible();
@@ -4720,7 +4744,8 @@ test('format filtering hides unsupported controls for Steam and Nexus, keeps Sho
   await expect(page.locator('#font-menu')).toBeVisible();
 
   await page.getByRole('tab', { name: 'Plain.md', exact: true }).click();
-  await expect(showAll).toBeHidden();
+  await expect(showAll).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('#target-extended')).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('tab', { name: 'SteamGuide.md', exact: true }).click();
   await expect(showAll).toBeVisible();
   await expect(showAll).toHaveAttribute('aria-pressed', 'false');
@@ -4830,6 +4855,7 @@ test('MDBB-006: Visual mode disables spellcheck on links, wikilinks, inline code
 });
 
 test('MDBB-013 & MDBB-014: toolbar, bubble bar, and dialog share 12 named swatches and user-saved colors with tooltips and removal', async ({ page }) => {
+  await page.locator('#format-show-all').click();
   await setSource(page, 'First Target\n\nSecond Target\n\nThird Target');
   await page.getByRole('button', { name: 'Visual', exact: true }).click();
 
@@ -4863,6 +4889,8 @@ test('MDBB-013 & MDBB-014: toolbar, bubble bar, and dialog share 12 named swatch
   await page.evaluate(() => localStorage.setItem('seedSession', JSON.stringify(window.testDesktop.session)));
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
+  await expect(page.locator('#format-show-all')).toHaveAttribute('aria-pressed', 'false');
+  await page.locator('#format-show-all').click();
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
   await expect(toolbarMenu.locator('.color-saved-grid .color-swatch[aria-label="Ocean"]')).toBeVisible();
   await page.keyboard.press('Escape');
@@ -4906,6 +4934,7 @@ test('MDBB-013 & MDBB-014: toolbar, bubble bar, and dialog share 12 named swatch
 });
 
 test('MDBB-012: Ctrl+/ opens searchable inline commands for Visual text selections and falls back to Turn Into otherwise', async ({ page }) => {
+  await page.locator('#format-show-all').click();
   await setSource(page, 'Apply inline formatting here\n\nSecond block\n\n```js\nconst codeText = 1;\n```');
   await page.getByRole('button', { name: 'Visual', exact: true }).click();
 
@@ -5959,6 +5988,7 @@ test('MDBB-068: Smart Bar code header, inline title, global Wrap toggle, tall bl
 });
 
 test('MDBB-069: image alignment icon pill, side-edge resize/reset, and lazy 3B lightbox gallery across Visual and Hybrid', async ({ page }) => {
+  await page.locator('#format-show-all').click();
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.route('https://img.test/**', route => {
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240"><rect width="400" height="240" fill="#4f46e5"/></svg>';
