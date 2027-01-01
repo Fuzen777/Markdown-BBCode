@@ -1,0 +1,35 @@
+---
+format: mdbbcode
+version: 1
+target: steam
+---
+
+# Guide Title
+
+Edit target.
+
+## Section
+
+Text with `inline code`, <u>underline</u> and [a link](https://example.com).
+
+- One
+  - Two
+- Three
+
+> Quoted text
+
+```
+code block
+```
+
+<details><summary>More</summary>
+
+Toggle text.
+
+</details>
+
+| A | B |
+| --- | --- |
+| 1 | 2 |
+
+Last paragraph.

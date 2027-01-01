@@ -1,0 +1,37 @@
+---
+bbcodeFormat: nexus
+---
+
+# Mod Title
+
+Edit target.
+
+<div style="text-align: center">
+
+## Centered Heading
+
+<span style="color: #e6a050">Colored **text**</span>
+
+</div>
+
+<span style="font-family: Georgia">Serif text</span>
+
+1. First
+2. Second
+   - Nested
+
+[![Linked image](https://example.com/image.png)](https://example.com/page)
+
+https://www.youtube.com/watch?v=dQw4w9WgXcQ
+
+| Setting | Value |
+| --- | ---: |
+| Speed | 10 |
+
+> Quoted text
+
+||Spoiler text||
+
+---
+
+Literal [b]brackets[/b] stay.

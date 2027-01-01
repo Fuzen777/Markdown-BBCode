@@ -1,0 +1,2 @@
+# Compared byte for byte, line endings included.
+tests/file-safety/** -text

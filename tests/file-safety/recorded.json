@@ -1,0 +1,153 @@
+{
+  "exports": {
+    "nexus.mdbbcode nexus": {
+      "bbcode": "[size=6][b]Mod Title[/b][/size]\nEdit target.\n\n[center][size=5][b]Centered Heading[/b][/size]\n[color=#e6a050]Colored [/color][b][color=#e6a050]text[/color][/b][/center]\n\n[font=Georgia]Serif text[/font][list=1][*]First\n[*]Second[list][*]Nested\n[/list]\n[/list]\n[url=https://example.com/page][img]https://example.com/image.png[/img][/url]\n\n[youtube]dQw4w9WgXcQ[/youtube]\n[table]\n[tr][th]Setting[/th][th][right]Value[/right][/th][/tr]\n[tr][td]Speed[/td][td][right]10[/right][/td][/tr]\n[/table]\n[quote]Quoted text[/quote]\n[spoiler]Spoiler text[/spoiler]\n[line]\nLiteral [b]brackets[/b] stay.",
+      "warnings": [],
+      "importedBack": {
+        "markdown": "**Mod Title**\nEdit target.\n\n<div style=\"text-align: center\">\n\n**Centered Heading**\n<span style=\"color: #e6a050\">Colored</span> **<span style=\"color: #e6a050\">text</span>**\n\n</div>\n\n<span style=\"font-family: Georgia\">Serif text</span>\n\n1. First\n2. Second\n   - Nested\n\n[![](https://example.com/image.png)](https://example.com/page)\n\n[https://www.youtube.com/watch?v=dQw4w9WgXcQ](https://www.youtube.com/watch?v=dQw4w9WgXcQ)\n\n| Setting | Value |\n| ------- | -----: |\n| Speed   | 10    |\n\n> Quoted text\n\n||Spoiler text||\n\n---\n\nLiteral **brackets** stay.",
+        "warnings": [
+          "Unsupported [size] formatting was removed; its text was retained."
+        ]
+      }
+    },
+    "nexus.mdbbcode steam": {
+      "bbcode": "[h1]Mod Title[/h1]\nEdit target.\n[h2]Centered Heading[/h2]\nColored [b]text[/b]\n\nSerif text\n[olist][*]First[*]Second[*]› Nested[/olist]\n[url=https://example.com/page]Linked image[/url]\n\nhttps://www.youtube.com/watch?v=dQw4w9WgXcQ\n[table][tr][th]Setting[/th][th]Value[/th][/tr][tr][td]Speed[/td][td]10[/td][/tr][/table]\n[quote]Quoted text[/quote]\n[spoiler]Spoiler text[/spoiler]\n[hr][/hr]\nLiteral [noparse][[/noparse]b]brackets[noparse][[/noparse]/b] stay.",
+      "warnings": [
+        "Centered alignment has no Steam BBCode tag; alignment was removed.",
+        "Text color has no Steam BBCode tag; color formatting was removed.",
+        "Fonts have no Steam BBCode tag; font formatting was removed."
+      ],
+      "importedBack": {
+        "markdown": "# Mod Title\n\nEdit target.\n\n## Centered Heading\n\nColored **text**\n\nSerif text\n\n1. First\n2. Second\n   1. Nested\n\n[Linked image](https://example.com/page)\n\n[https://www.youtube.com/watch?v=dQw4w9WgXcQ](https://www.youtube.com/watch?v=dQw4w9WgXcQ)\n\n| Setting | Value |\n| ------- | ----- |\n| Speed   | 10    |\n\n> Quoted text\n\n||Spoiler text||\n\n---\n\nLiteral \\[b\\]brackets\\[/b\\] stay.",
+        "warnings": []
+      }
+    },
+    "no-final-newline.md nexus": {
+      "bbcode": "Edit target.\n\nNo line ending at the end of this file, and trailing spaces here.   \n\nEnd",
+      "warnings": [],
+      "importedBack": {
+        "markdown": "Edit target.\n\nNo line ending at the end of this file, and trailing spaces here.   \n\nEnd",
+        "warnings": []
+      }
+    },
+    "no-final-newline.md steam": {
+      "bbcode": "Edit target.\n\nNo line ending at the end of this file, and trailing spaces here.   \n\nEnd",
+      "warnings": [],
+      "importedBack": {
+        "markdown": "Edit target.\n\nNo line ending at the end of this file, and trailing spaces here.   \n\nEnd",
+        "warnings": []
+      }
+    },
+    "raw.md nexus": {
+      "bbcode": "[size=6][b]Raw Content[/b][/size]\nEdit target.\n\n<table>\n<tr><td align=\"center\">A</td></tr>\n</table>\n\n[center]Centered [b]text[/b][/center]\n\n<custom-tag data-x='1'>kept</custom-tag>\n\nSee [url=https://example.com/ref]the reference[/url] and [img]https://example.com/ref[/img].\n\n[size=6][b]Setext Heading[/b][/size][list][*]Plus item\n[*]Loose item\n[/list][list=1][*]Parenthesis item\n[/list]\n[code]tilde fence[/code]\n[code]indented code[/code]\nPath C:\\Users\\Name--flag and literal * star, 1 < 2.\n\n\n\nThree blank lines above.",
+      "warnings": [
+        "Raw HTML is exported as plain text."
+      ],
+      "importedBack": {
+        "markdown": "**Raw Content**\nEdit target.\n\n&lt;table&gt;\n&lt;tr&gt;&lt;td align=\"center\"&gt;A&lt;/td&gt;&lt;/tr&gt;\n&lt;/table&gt;\n\n<div style=\"text-align: center\">\n\nCentered **text**\n\n</div>\n\n&lt;custom-tag data-x='1'&gt;kept&lt;/custom-tag&gt;\n\nSee [the reference](https://example.com/ref) and ![](https://example.com/ref).\n\n**Setext Heading**\n\n- Plus item\n- Loose item\n\n1. Parenthesis item\n\n```\ntilde fence\n```\n\n```\nindented code\n```\n\nPath C:\\\\Users\\\\Name--flag and literal \\* star, 1 &lt; 2.\n\n\n\nThree blank lines above.",
+        "warnings": [
+          "Unsupported [size] formatting was removed; its text was retained."
+        ]
+      }
+    },
+    "raw.md steam": {
+      "bbcode": "[h1]Raw Content[/h1]\nEdit target.\n\n<table>\n<tr><td align=\"center\">A</td></tr>\n</table>\n\nCentered [b]text[/b]\n\n<custom-tag data-x='1'>kept</custom-tag>\n\nSee [url=https://example.com/ref]the reference[/url] and [url=https://example.com/ref]alt[/url].\n[h1]Setext Heading[/h1]\n[list][*]Plus item[*]Loose item[/list]\n[olist][*]Parenthesis item[/olist]\n[code]tilde fence[/code]\n[code]indented code[/code]\nPath C:\\Users\\Name--flag and literal * star, 1 < 2.\n\n\n\nThree blank lines above.",
+      "warnings": [
+        "Raw HTML is exported as plain text.",
+        "Centered alignment has no Steam BBCode tag; alignment was removed."
+      ],
+      "importedBack": {
+        "markdown": "# Raw Content\n\nEdit target.\n\n&lt;table&gt;\n&lt;tr&gt;&lt;td align=\"center\"&gt;A&lt;/td&gt;&lt;/tr&gt;\n&lt;/table&gt;\n\nCentered **text**\n\n&lt;custom-tag data-x='1'&gt;kept&lt;/custom-tag&gt;\n\nSee [the reference](https://example.com/ref) and [alt](https://example.com/ref).\n\n# Setext Heading\n\n- Plus item\n- Loose item\n\n1. Parenthesis item\n\n```\ntilde fence\n```\n\n```\nindented code\n```\n\nPath C:\\\\Users\\\\Name--flag and literal \\* star, 1 &lt; 2.\n\n\n\nThree blank lines above.",
+        "warnings": []
+      }
+    },
+    "rich.md nexus": {
+      "bbcode": "[size=6][b]Release Notes[/b][/size]\nEdit target.\n\nSome [b]bold[/b], [i]italic[/i], [b][i]both[/i][/b], [s]struck[/s], [u]underlined[/u], marked and [font=Courier New]code || here[/font].\nA second line with a hard break\nand a [url=https://example.com/a_b--c]link[/url], a label and [url=https://example.com]https://example.com[/url].\n[quote][b]Careful[/b]\nCallout text.[list][*]Nested item\n[/list][/quote]\n[table]\n[tr][th]Left[/th][th][center]Center[/center][/th][th][right]Right[/right][/th][/tr]\n[tr][td]a | b[/td][td][center][b]b[/b][/center][/td][td][right][font=Courier New]c[/font][/right][/td][/tr]\n[tr][td]é 🐈[/td][td][/td][td][right]3[/right][/td][/tr]\n[/table][list][*][ ] Open task[list][*][x] Done task\n[/list]\n[/list][list][*]Plain item[list=1][*]First\n[*]Second\n[/list]\n[/list][list][*]Star list\n[*]Another\n[/list]\n[code]const text = \"|| <div> [b] $x$\";[/code]\nPrice is $5 and $6, math is $a^2$.\n\n$$\ne = mc^2\n$$\n\nA claim.[^1]\n\n[^1]: The source.\n\n[spoiler][size=4][b]Toggle[/b][/size]\nInside the toggle.[/spoiler]\n[line]\n[spoiler]Hidden [/spoiler][spoiler][b]text[/b][/spoiler]",
+      "warnings": [
+        "Highlights have no BBCode tag; highlighting was removed.",
+        "Wiki backlinks have no BBCode target; their display text was exported as plain text.",
+        "Callouts are exported as titled quotes; collapsible callouts use spoilers.",
+        "Task checkboxes are exported as text, not interactive controls.",
+        "Footnotes have no Nexus tag; the marker was kept as text.",
+        "Math has no Nexus tag; the expression was kept as text."
+      ],
+      "importedBack": {
+        "markdown": "**Release Notes**\nEdit target.\n\nSome **bold**, *italic*, ***both***, ~~struck~~, <u>underlined</u>, marked and <span style=\"font-family: Courier New\">code \\|\\| here</span>.\nA second line with a hard break\nand a [link](https://example.com/a_b--c), a label and [https://example.com](https://example.com).\n\n> **Careful**\n> Callout text.\n>\n> - Nested item\n\n| Left   | Center | Right                                           |\n| ------ | :------: | -----------------------------------------------: |\n| a \\| b | **b**  | <span style=\"font-family: Courier New\">c</span> |\n| é 🐈   |        | 3                                               |\n\n- \\[ \\] Open task\n  - Done task\n    - Plain item\n      1. First\n      2. Second\n    - Star list\n    - Another\n  \n    \\`const text = \"\\|\\| \n    <div> [b] $x$\";`\n    Price is $5 and $6, math is $a^2$.\n    $$\n    e = mc^2\n    $$\n  \n    A claim.\\[^1\\]\n  \n    \\[^1\\]: The source.\n    ||\n    \n    **Toggle**\n    Inside the toggle.\n    \n    ||\n    ---\n  \n    ||Hidden**text**||",
+        "warnings": [
+          "Unmatched closing tag [/list] was removed.",
+          "Unclosed [list] was closed during import.",
+          "Unclosed [x] was closed during import.",
+          "Unsupported [size] formatting was removed; its text was retained.",
+          "Unsupported [x] formatting was removed; its text was retained."
+        ]
+      }
+    },
+    "rich.md steam": {
+      "bbcode": "[h1]Release Notes[/h1]\nEdit target.\n\nSome [b]bold[/b], [i]italic[/i], [b][i]both[/i][/b], [strike]struck[/strike], [u]underlined[/u], marked and code || here.\nA second line with a hard break\nand a [url=https://example.com/a_b--c]link[/url], a label and [url=https://example.com]https://example.com[/url].\n[quote][b]Careful[/b]\nCallout text.\n[list][*]Nested item[/list][/quote]\n[table][tr][th]Left[/th][th]Center[/th][th]Right[/th][/tr][tr][td]a | b[/td][td][b]b[/b][/td][td]c[/td][/tr][tr][td]é 🐈[/td][td][/td][td]3[/td][/tr][/table]\n[list][*][ ] Open task[*]› [x] Done task[/list]\n[list][*]Plain item[*]› First[*]› Second[/list]\n[list][*]Star list[*]Another[/list]\n[code]const text = \"|| <div> [noparse][[/noparse]b] $x$\";[/code]\nPrice is $5 and $6, math is $a^2$.\n\n$$\ne = mc^2\n$$\n\nA claim.[noparse][[/noparse]^1]\n\n[noparse][[/noparse]^1]: The source.\n[spoiler][h3]Toggle[/h3]\nInside the toggle.[/spoiler]\n[hr][/hr]\n[spoiler]Hidden [b]text[/b][/spoiler]",
+      "warnings": [
+        "Highlights have no BBCode tag; highlighting was removed.",
+        "Inline code has no Steam BBCode tag; it was exported as plain text.",
+        "Wiki backlinks have no BBCode target; their display text was exported as plain text.",
+        "Callouts are exported as titled quotes; collapsible callouts use spoilers.",
+        "Task checkboxes are exported as text, not interactive controls.",
+        "Math has no Steam tag; the expression was kept as text.",
+        "Footnotes have no Steam tag; the marker was kept as text."
+      ],
+      "importedBack": {
+        "markdown": "# Release Notes\n\nEdit target.\n\nSome **bold**, *italic*, ***both***, ~~struck~~, <u>underlined</u>, marked and code \\|\\| here.\nA second line with a hard break\nand a [link](https://example.com/a_b--c), a label and [https://example.com](https://example.com).\n\n> **Careful**\n> Callout text.\n>\n> - Nested item\n\n| Left   | Center | Right |\n| ------ | ------ | ----- |\n| a \\| b | **b**  | c     |\n| é 🐈   |        | 3     |\n\n- \\[ \\] Open task\n  - Done task\n  - Plain item\n    - First\n    - Second\n  - Star list\n  - Another\n\n    \\`const text = \"\\|\\| \n  <div> [noparse][[/noparse]b] $x$\";`\n    Price is $5 and $6, math is $a^2$.\n    $$\n    e = mc^2\n    $$\n\n    A claim.\\[^1\\]\n\n    \\[^1\\]: The source.\n\n    \\|\\|\n  ### Toggle\n\n    Inside the toggle.\n\n    \\|\\|\n  ---\n\n    ||Hidden **text**||",
+        "warnings": [
+          "Unmatched closing tag [/list] was removed.",
+          "Unclosed [list] was closed during import.",
+          "Unclosed [x] was closed during import.",
+          "Unsupported [x] formatting was removed; its text was retained."
+        ]
+      }
+    },
+    "steam.mdbbcode nexus": {
+      "bbcode": "[size=6][b]Guide Title[/b][/size]\nEdit target.\n\n[size=5][b]Section[/b][/size]\nText with [font=Courier New]inline code[/font], [u]underline[/u] and [url=https://example.com]a link[/url].[list][*]One[list][*]Two\n[/list]\n[*]Three\n[/list]\n[quote]Quoted text[/quote]\n[code]code block[/code]\n[spoiler][b]More[/b]\nToggle text.[/spoiler]\n[table]\n[tr][th]A[/th][th]B[/th][/tr]\n[tr][td]1[/td][td]2[/td][/tr]\n[/table]\nLast paragraph.",
+      "warnings": [],
+      "importedBack": {
+        "markdown": "**Guide Title**\nEdit target.\n\n**Section**\nText with <span style=\"font-family: Courier New\">inline code</span>, <u>underline</u> and [a link](https://example.com).\n\n- One\n  - Two\n- Three\n\n> Quoted text\n\n```\ncode block\n```\n\n||\n\n**More**\nToggle text.\n\n||\n\n| A   | B   |\n| --- | --- |\n| 1   | 2   |\n\nLast paragraph.",
+        "warnings": [
+          "Unsupported [size] formatting was removed; its text was retained."
+        ]
+      }
+    },
+    "steam.mdbbcode steam": {
+      "bbcode": "[h1]Guide Title[/h1]\nEdit target.\n[h2]Section[/h2]\nText with inline code, [u]underline[/u] and [url=https://example.com]a link[/url].\n[list][*]One[*]› Two[*]Three[/list]\n[quote]Quoted text[/quote]\n[code]code block[/code]\n[spoiler][b]More[/b]\nToggle text.[/spoiler]\n[table][tr][th]A[/th][th]B[/th][/tr][tr][td]1[/td][td]2[/td][/tr][/table]\nLast paragraph.",
+      "warnings": [
+        "Inline code has no Steam BBCode tag; it was exported as plain text."
+      ],
+      "importedBack": {
+        "markdown": "# Guide Title\n\nEdit target.\n\n## Section\n\nText with inline code, <u>underline</u> and [a link](https://example.com).\n\n- One\n  - Two\n- Three\n\n> Quoted text\n\n```\ncode block\n```\n\n||\n\n**More**\nToggle text.\n\n||\n\n| A   | B   |\n| --- | --- |\n| 1   | 2   |\n\nLast paragraph.",
+        "warnings": []
+      }
+    },
+    "windows.md nexus": {
+      "bbcode": "[size=6][b]Windows File[/b][/size]\nEdit target.[list][*]One\n[*]Two\n[/list]\n[quote]Quote\nSecond line[/quote]\n[table]\n[tr][th]A[/th][th]B[/th][/tr]\n[tr][td]1[/td][td]2[/td][/tr]\n[/table]\n[code]code[/code]\nLast line.",
+      "warnings": [],
+      "importedBack": {
+        "markdown": "**Windows File**\nEdit target.\n\n- One\n- Two\n\n> Quote\n> Second line\n\n| A   | B   |\n| --- | --- |\n| 1   | 2   |\n\n```\ncode\n```\n\nLast line.",
+        "warnings": [
+          "Unsupported [size] formatting was removed; its text was retained."
+        ]
+      }
+    },
+    "windows.md steam": {
+      "bbcode": "[h1]Windows File[/h1]\nEdit target.\n[list][*]One[*]Two[/list]\n[quote]Quote\nSecond line[/quote]\n[table][tr][th]A[/th][th]B[/th][/tr][tr][td]1[/td][td]2[/td][/tr][/table]\n[code]code[/code]\nLast line.",
+      "warnings": [],
+      "importedBack": {
+        "markdown": "# Windows File\n\nEdit target.\n\n- One\n- Two\n\n> Quote\n> Second line\n\n| A   | B   |\n| --- | --- |\n| 1   | 2   |\n\n```\ncode\n```\n\nLast line.",
+        "warnings": []
+      }
+    }
+  },
+  "visualEdits": {
+    "nexus.mdbbcode": "---\nbbcodeFormat: nexus\n---\n\n# Mod Title\n\nEdit target. Added.\n\n<div style=\"text-align: center\">\n\n## Centered Heading\n\n<span style=\"color: #e6a050\">Colored **text**</span>\n\n</div>\n\n<span style=\"font-family: Georgia\">Serif text</span>\n\n1. First\n2. Second\n   - Nested\n\n[![Linked image](https://example.com/image.png)](https://example.com/page)\n\n[https://www.youtube.com/watch?v=dQw4w9WgXcQ](https://www.youtube.com/watch?v=dQw4w9WgXcQ)\n\n| Setting | Value |\n| ------- | -----: |\n| Speed   | 10    |\n\n> Quoted text\n\n||Spoiler text||\n\n---\n\nLiteral \\[b\\]brackets\\[/b\\] stay.\n",
+    "no-final-newline.md": "Edit target. Added.\n\nNo line ending at the end of this file, and trailing spaces here.   \n\nEnd",
+    "raw.md": "<!-- top comment -->\n# Raw Content\nEdit target. Added.\n\n<table>\n<tr><td align=\"center\">A</td></tr>\n</table>\n\n<div style=\"text-align: center\">\n\nCentered **text**\n\n</div>\n\n<custom-tag data-x='1'>kept</custom-tag>\n\n[ref]: https://example.com/ref  'Reference Title'\n\nSee [the reference][ref] and ![alt][ref].\n\n# Setext Heading\n\n- Plus item\n- Loose item\n\n1. Parenthesis item\n\n```\ntilde fence\n```\n\n```\nindented code\n```\n\nPath C:\\\\Users\\\\Name--flag and literal \\* star, 1 &lt; 2.\n\n\n\nThree blank lines above.\n",
+    "rich.md": "---\ntitle: \"Release Notes\"\ntags: [one,  two]   # spacing kept\ncustom:\n  nested: true\n---\n\n# Release Notes\n\nEdit target. Added.\n\nSome **bold**, *italic*, ***both***, ~~struck~~, <u>underlined</u>, ==marked== and `code || here`.\nA second line with a hard break  \nand a [link](https://example.com/a_b--c \"Title\"), a [[Wiki Page|label]] and [https://example.com](https://example.com).\n\n> [!warning] Careful\n> Callout text.\n> \n> - Nested item\n\n| Left   | Center | Right |\n| :------ | :------: | -----: |\n| a \\| b | **b**  | `c`   |\n| é 🐈   |        | 3     |\n\n- [ ] Open task\n  - [x] Done task\n\n- Plain item\n  1. First\n  2. Second\n\n- Star list\n- Another\n\n```js title=\"sample.js\"\nconst text = \"|| <div> [b] $x$\";\n```\n\nPrice is $5 and $6, math is $a^2$.\n\n$$\ne = mc^2\n$$\n\nA claim.[^1]\n\n[^1]: The source.\n\n<details>\n<summary><h3>Toggle</h3></summary>\n\nInside the toggle.\n\n</details>\n\n---\n\n||Hidden **text**||\n",
+    "steam.mdbbcode": "---\nformat: mdbbcode\nversion: 1\ntarget: steam\n---\n\n# Guide Title\n\nEdit target. Added.\n\n## Section\n\nText with `inline code`, <u>underline</u> and [a link](https://example.com).\n\n- One\n  - Two\n- Three\n\n> Quoted text\n\n```\ncode block\n```\n\n<details>\n<summary>More</summary>\n\nToggle text.\n\n</details>\n\n| A   | B   |\n| --- | --- |\n| 1   | 2   |\n\nLast paragraph.\n",
+    "windows.md": "# Windows File\r\n\r\nEdit target. Added.\r\n\r\n- One\r\n- Two\r\n\r\n> Quote\r\n> Second line\r\n\r\n| A   | B   |\r\n| --- | --- |\r\n| 1   | 2   |\r\n\r\n```\r\ncode\r\n```\r\n\r\nLast line.\r\n"
+  }
+}

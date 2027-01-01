@@ -3,6 +3,7 @@ import { defineConfig } from '@playwright/test';
 export default defineConfig({
   testDir: './tests',
   testMatch: '**/*.spec.js',
+  testIgnore: '**/file-safety.spec.js',
   fullyParallel: false,
   timeout: 30_000,
   globalTimeout: 260_000,
