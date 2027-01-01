@@ -6,6 +6,8 @@
     <title>Markdown BBCode</title>
   </head>
   <body>
+    <!-- React redraws the title bar around this content at startup (src/react/app-shell.tsx) -->
+    <div id="app-shell" class="react-window">
     <header id="title-bar">
       <div class="header-content">
         <div class="brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="240 240 544 544" width="22" height="22"><path d="M442 292 L394 732 M630 292 L582 732 M308 424 H736 M288 600 H716" fill="none" stroke="currentColor" stroke-width="68" stroke-linecap="round"/></svg></span><strong>Markdown BBCode</strong></div>
@@ -25,9 +27,9 @@
           <button id="split-swap" class="title-action-btn" type="button" title="Swap Split Panes">Swap Panes</button>
           <button id="split-close" class="title-action-btn" type="button" title="Close Split View">Close Split</button>
         </div>
-        <button id="update-app" class="update-pill" hidden><span id="update-label">Update Available</span></button>
       </div>
     </header>
+    </div>
     <div id="workspace-shell">
       <aside id="activity-rail" aria-label="Activity Bar">
         <button id="files-toggle" title="Folder Browser (Ctrl+Shift+E)" aria-pressed="true">Folder Browser</button>

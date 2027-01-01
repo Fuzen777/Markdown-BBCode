@@ -43,7 +43,7 @@ export default defineConfig(async () => {
     },
     worker: { format: 'es', plugins: () => [noDrawingInWorkers] },
     // Pre-bundle the worker's dependency so the first lint in dev does not trigger a dependency re-optimization reload.
-    // The same applies to `markdownlint` (applyFixes for Fix All), the lazy marker chunk's ProseMirror imports, KaTeX, Mermaid and the React windows.
+    // The same applies to `markdownlint` (applyFixes for Fix All), the lazy marker chunk's ProseMirror imports, KaTeX, Mermaid and React.
     optimizeDeps: { include: ['markdownlint/sync', 'markdownlint', '@tiptap/pm/state', '@tiptap/pm/view', 'katex', 'mermaid', 'react', 'react-dom', 'react-dom/client', 'react/jsx-runtime', 'react/jsx-dev-runtime'] },
     server: {
       // Portable WebView2 caches contain locked files and are not frontend inputs.

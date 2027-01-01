@@ -7,7 +7,6 @@ import { isMarkdownPreviewTarget, extractDocExcerpt } from './doc-excerpt.js';
 import { computeTabFolderHints, resolvePreviewOpenPlan, wheelScrollDelta } from './tab-strip-model.js';
 import { clampSplitRatio, otherPaneSide, complementarySplitMode, normalizeSplitState, paneMode, setPaneMode, isSameDocumentInBothPanes, paneForDocument, addDocToPane, splitPaneWithDoc, moveTabBetweenPanes, reorderTabInPane, closeTabInPane, swapSplitPanes, closeSplit } from './split-panes-model.js';
 import { createWhatsNewController } from './whats-new.js';
-import { createUpdaterController } from '@fuzen/ui/tauri/vanilla';
 // Settings dialog, rule browser and project config discovery are dynamically imported on demand.
 import { MarkdownEditor } from './visual-editor.js';
 import { documentToBBCodeWithWarnings, hasDocumentContent, isMdbbcode, readDocumentSource, readBBCodeLintProperty, withBBCodeLintProperty, readLintDisableProperty, withLintDisableProperty, saveAsDialogFilters } from './document-format.js';
@@ -36,11 +35,12 @@ import { shortcutKey, isTurnIntoShortcut, isSettingsShortcut, isAddPropertyShort
 import { installContextMenuGuard } from './context-menu.js';
 import { openPopupMenu } from './popup-menu.js';
 import { NEXUS_FONTS } from './fonts.js';
-import { installTitleBar, waitForNativeTheme } from './title-bar.js';
+import { keepOneRow, waitForNativeTheme } from './title-bar.js';
+import { mountAppShell } from './react/app-shell.tsx';
 import { installReorderDrag } from './reorder-drag.js';
 import { markdownToBBCode } from './markdown.js';
-import { getToastHost, showToast } from './toasts.js';
-import { createCustomWidthStepper } from './custom-width-stepper.js';
+import { notificationStore, showToast } from './toasts.js';
+import { showCustomWidth } from './custom-width-stepper.tsx';
 import { hiddenDrafts, removeDocuments, restoreDocuments } from './drafts.js';
 import { FileLinkIndex, normalizeLinkSearchSettings, linkTitleFromFile, resolveLocalLinkPath, resolveWikiLinkTarget } from './file-link-index.js';
 import { TabHistoryStore } from './tab-history.js';
@@ -122,7 +122,8 @@ let stylePresetsModule = null;
 // Applied natively before the window shows (appearance.json); only read once Settings opens.
 let themePreference = null;
 let fileAssociationsStatus = null;
-let titleBar = null;
+let appShell = null;
+let titleBarRow = null;
 let projectConfigFinder = null;
 let projectLintState = null;
 let activeBaseLintConfig = presetConfigSync('app');
@@ -178,7 +179,6 @@ function recordTabActivation(documentId) {
 }
 let startupComplete = false;
 let runtimeInfo = { version: '0.3.3', isPortable: true, executablePath: '' };
-let updaterController = null;
 let updaterSnapshot = null;
 let installingUpdate = false;
 let manualCheckDone = false;
@@ -765,30 +765,28 @@ function renderUpdater() {
       ? `Update v${targetVersion} Ready`
       : 'Check For Updates';
   }
-  const updateButton = elements['update-app'];
-  if (updateButton) {
-    updateButton.hidden = !hasActionableUpdate;
-    updateButton.disabled = installingUpdate || phase === 'downloading' || phase === 'applying';
-    const label = installingUpdate || phase === 'applying'
-      ? 'Updating…'
-      : phase === 'downloading'
-        ? 'Downloading…'
-        : phase === 'ready'
-          ? `Restart v${targetVersion}`
-          : hasActionableUpdate
-            ? `Update v${targetVersion}`
-            : 'Update Available';
-    const details = snapshot?.notes || (
-      snapshot?.copyKind === 'portable'
-        ? 'Download And Install Portable Update'
-        : 'Download And Install App Update'
-    );
-    elements['update-label'].textContent = label;
-    updateButton.setAttribute('aria-label', label);
-    updateButton.dataset.tooltip = `${label}\n${details}`;
-  }
+  const label = installingUpdate || phase === 'applying'
+    ? 'Updating…'
+    : phase === 'downloading'
+      ? 'Downloading…'
+      : phase === 'ready'
+        ? `Restart v${targetVersion}`
+        : hasActionableUpdate
+          ? `Update v${targetVersion}`
+          : 'Update Available';
+  const details = snapshot?.notes || (
+    snapshot?.copyKind === 'portable'
+      ? 'Download And Install Portable Update'
+      : 'Download And Install App Update'
+  );
+  appShell?.setUpdateButton({
+    hidden: !hasActionableUpdate,
+    disabled: installingUpdate || phase === 'downloading' || phase === 'applying',
+    label,
+    tooltip: `${label}\n${details}`,
+  });
   // `render` ends here too, so this also covers the Drafts and Recovered BBCode buttons it shows or hides.
-  titleBar?.fit();
+  titleBarRow?.fit();
 }
 
 function activeBBCodeTarget() {
@@ -876,7 +874,6 @@ function installWidthResizer(handle, preference, property, normalize, direction)
   };
 }
 
-let customWidthStepper = null;
 let customWidthSaveTimer = 0;
 
 function renderViewportWidth() {
@@ -892,10 +889,7 @@ function renderViewportWidth() {
   elements['viewport-full']?.setAttribute('aria-pressed', String(mode === 'full'));
   elements['custom-width-row'].hidden = mode !== 'custom';
   if (mode !== 'custom') return;
-  if (!customWidthStepper) {
-    customWidthStepper = createCustomWidthStepper(store.customWidth, width => runAction(() => setViewportWidth('custom', width)));
-    elements['custom-width-row'].append(customWidthStepper.element);
-  } else if (customWidthStepper.getValue() !== store.customWidth) customWidthStepper.setValue(store.customWidth);
+  showCustomWidth(elements['custom-width-row'], store.customWidth, width => runAction(() => setViewportWidth('custom', width)));
 }
 
 function renderLineNumbers() {
@@ -1168,7 +1162,7 @@ function render() {
   const recoveredCount = store.pendingImports.length;
   elements.recovered.hidden = recoveredCount === 0;
   setRailBadgeButton(elements.recovered, 'history', `Recovered BBCode (${recoveredCount})`, recoveredCount);
-  titleBar?.fit();
+  titleBarRow?.fit();
   renderDocumentPath();
   for (const side of ['left', 'right']) {
     if (side === 'right' && !store.splitPanes.enabled) continue;
@@ -2418,7 +2412,7 @@ function settingsHost() {
       settingsDialog?.sync();
       await persist();
     }),
-    setTheme: theme => { if (theme !== themePreference) titleBar.chooseTheme(theme); },
+    setTheme: theme => { if (theme !== themePreference) appShell.chooseTheme(theme); },
     setBBCodeTarget: target => runAction(() => setBBCodeTarget(target)),
     setAutoSyncMdbbcodeTxt: enabled => runAction(() => setAutoSyncMdbbcodeTxt(enabled)),
     setViewportWidth: (mode, width) => runAction(() => setViewportWidth(mode, width)),
@@ -2480,7 +2474,7 @@ async function changeTheme(theme) {
   try {
     themePreference = await backend.setThemePreference(theme);
   } finally {
-    titleBar?.setTheme(themePreference ?? 'auto');
+    appShell?.setTheme(themePreference ?? 'auto');
   }
   settingsDialog?.sync();
   await waitForNativeTheme(themePreference);
@@ -2505,6 +2499,12 @@ async function refreshFileAssociationsStatus() {
 function onDialogClosed() {
   syncUpdaterBusy();
   if (!anyDialogOpen()) void drainPendingPaths();
+}
+
+/** A part of the title bar or the notifications failed and went away. */
+function showPartError(error) {
+  globalError = `Part of the window had a problem: ${errorMessage(error)}`;
+  render();
 }
 
 /** A React window failed and closed itself. The document and its saving aren't affected. */
@@ -3209,13 +3209,13 @@ async function closeWindow() {
 }
 
 async function checkForUpdates() {
-  if (!updaterController) return;
+  if (!appShell) return;
   manualCheckDone = true;
-  await updaterController.checkNow();
+  await appShell.updater.checkNow();
 }
 
 async function applyAppUpdate() {
-  if (installingUpdate || saving.closing || !updaterController) return false;
+  if (installingUpdate || saving.closing || !appShell) return false;
   installingUpdate = true;
   globalError = '';
   renderUpdater();
@@ -3227,15 +3227,15 @@ async function applyAppUpdate() {
       return false;
     }
     if (updaterSnapshot?.phase === 'available') {
-      await updaterController.download();
-      if (updaterSnapshot?.phase === 'failed') {
-        throw new Error(updaterSnapshot.errorMessage || 'Failed to download update.');
+      const downloaded = await appShell.updater.download();
+      if (downloaded?.phase === 'failed') {
+        throw new Error(downloaded.errorMessage || 'Failed to download update.');
       }
-      if (updaterSnapshot?.phase !== 'ready') {
+      if (downloaded?.phase !== 'ready') {
         return false;
       }
     }
-    await updaterController.apply();
+    await appShell.updater.apply();
     return true;
   } finally {
     installingUpdate = false;
@@ -3246,19 +3246,19 @@ async function applyAppUpdate() {
 }
 
 async function switchToPortableSafe() {
-  if (!updaterController) return;
-  await updaterController.switchToPortable();
+  if (!appShell) return;
+  await appShell.updater.switchToPortable();
   runtimeInfo = await backend.runtimeInfo().catch(() => runtimeInfo);
   settingsDialog?.sync();
 }
 
 async function repairInstallationSafe() {
-  if (!updaterController) return;
+  if (!appShell) return;
   await flushDocumentsForShutdown();
   if (globalError || saving.hasErrors()) {
     throw new Error('Resolve open conflicts or save errors before repairing the installation.');
   }
-  await updaterController.repairInstallation();
+  await appShell.updater.repairInstallation();
 }
 
 async function moveDataLocationSafe(toLocal) {
@@ -4395,7 +4395,7 @@ async function initialize() {
     if (!draftsPanel) {
       const { DraftsPanel } = await import('./drafts-panel.js');
       draftsPanel = new DraftsPanel(elements.drafts, {
-        placeUnder: () => titleBar.visibleButton(elements.drafts),
+        placeUnder: () => elements.drafts,
         list: () => hiddenDrafts(store.documents),
         onOpen: documentId => runAction(() => openDraft(documentId)),
         onDelete: ids => runAction(() => deleteDrafts(ids)),
@@ -4413,10 +4413,10 @@ async function initialize() {
     getUpdaterSnapshot: () => updaterSnapshot,
     getRuntimeInfo: () => runtimeInfo,
     onCheckForUpdates: () => void runAction(() => checkForUpdates()),
-    onDownloadUpdate: () => void runAction(() => updaterController?.download()),
-    onCancelDownload: () => void updaterController?.cancel(),
+    onDownloadUpdate: () => void runAction(() => appShell?.updater.download()),
+    onCancelDownload: () => void appShell?.updater.cancel(),
     onApplyUpdate: () => applyAppUpdate(),
-    onChangeUpdateMode: mode => void runAction(() => updaterController?.setMode(normalizeUpdateMode(mode))),
+    onChangeUpdateMode: mode => void runAction(() => appShell?.updater.setMode(normalizeUpdateMode(mode))),
     onSwitchToPortable: () => runAction(() => switchToPortableSafe()),
     onRepairInstallation: () => runAction(() => repairInstallationSafe()),
     onMoveDataLocation: toLocal => moveDataLocationSafe(toLocal),
@@ -4434,7 +4434,12 @@ async function initialize() {
     },
     onError: showWindowError,
   });
-  updaterController = createUpdaterController({
+  const openUpdate = () => {
+    if (updaterSnapshot?.targetVersion && ['available', 'ready'].includes(updaterSnapshot.phase)) {
+      whatsNew.openUpdateOffer(updaterSnapshot);
+    }
+  };
+  const updaterOptions = {
     onReadyToast: toast => {
       const patchedToast = toast?.action
         ? {
@@ -4445,7 +4450,7 @@ async function initialize() {
             },
           }
         : toast;
-      getToastHost().show(patchedToast);
+      notificationStore.push(patchedToast);
     },
     onResultToast: (toast, result) => {
       if (
@@ -4454,29 +4459,33 @@ async function initialize() {
       ) {
         return;
       }
-      getToastHost().show(toast);
+      notificationStore.push(toast);
     },
     onOpenWhatsNew: () => whatsNew?.openHistory(),
     onPersistMode: async mode => {
       store.preferences.updateMode = normalizeUpdateMode(mode);
       await persist();
     },
-  });
-  updaterController.subscribe(snapshot => {
-    updaterSnapshot = snapshot;
-    renderUpdater();
-    settingsDialog?.sync();
-  });
-  if (elements['app-version']) elements['app-version'].onclick = () => runAction(() => checkForUpdates());
-  if (elements['update-app']) elements['update-app'].onclick = () => {
-    if (updaterSnapshot?.targetVersion && ['available', 'ready'].includes(updaterSnapshot.phase)) {
-      whatsNew.openUpdateOffer(updaterSnapshot);
-    }
+    onSnapshot: snapshot => {
+      updaterSnapshot = snapshot;
+      renderUpdater();
+      settingsDialog?.sync();
+    },
   };
-  titleBar = installTitleBar(elements['title-bar'], { onThemeChange: theme => runAction(() => changeTheme(theme)) });
+  if (elements['app-version']) elements['app-version'].onclick = () => runAction(() => checkForUpdates());
+  appShell = mountAppShell(elements['app-shell'], {
+    onThemeChange: theme => runAction(() => changeTheme(theme)),
+    onOpenUpdate: openUpdate,
+    onTitleBarChange: () => titleBarRow?.fit(),
+    updater: updaterOptions,
+    onError: showPartError,
+  });
+  elements['title-bar'] = appShell.titleBar;
+  titleBarRow = keepOneRow(appShell.titleBar.querySelector('.header-content'));
+  renderUpdater();
   void backend.getThemePreference().then(theme => {
     themePreference ??= theme;
-    titleBar.setTheme(themePreference);
+    appShell.setTheme(themePreference);
   }).catch(() => {});
   await installVisualCopyMenu();
   await listen('request-close', () => runAction(closeWindow));

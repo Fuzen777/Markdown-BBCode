@@ -396,7 +396,7 @@ dialog p { line-height: 1.6; white-space: pre-wrap; max-height: 50vh; overflow: 
 /* ==> Section 5 - In-App Color Picker <== */
 #format-toolbar #choose-color { border-left: 1px solid var(--border); border-radius: 0 5px 5px 0; }
 /* The Text Color window (color-window.tsx): Fuzen-Kit's picker, held in the middle of the window over its backdrop. */
-.react-window { display: contents; }
+.react-window, .number-field { display: contents; }
 .color-window.fui-color-picker { left: 50% !important; top: 50% !important; translate: -50% -50%; width: 300px; max-height: calc(100vh - 24px); overflow: auto; border-radius: 8px; }
 .color-window .fui-cp-sv { flex-shrink: 0; height: clamp(72px, 18vh, 136px); border-radius: 7px 7px 0 0; }
 .color-window .fui-cp-sv-bg { border-radius: 7px 7px 0 0; }

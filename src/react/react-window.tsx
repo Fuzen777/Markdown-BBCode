@@ -1,21 +1,8 @@
 // ==> Section 1 - React Windows In A Plain JavaScript App <==
-// Only imported by the lazily loaded windows, so React costs nothing at startup.
-import { Component, type KeyboardEvent, type ReactNode } from 'react';
+import type { KeyboardEvent, ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { flushSync } from 'react-dom';
-
-interface WindowBoundaryProps {
-  onError: (error: unknown) => void;
-  children: ReactNode;
-}
-
-/** A window that fails closes by itself. The editors and saving don't depend on React, so they carry on. */
-class WindowBoundary extends Component<WindowBoundaryProps, { failed: boolean }> {
-  state = { failed: false };
-  static getDerivedStateFromError() { return { failed: true }; }
-  componentDidCatch(error: unknown) { this.props.onError(error); }
-  render() { return this.state.failed ? null : this.props.children; }
-}
+import { Boundary } from './boundary.tsx';
 
 /** Draws one window in its `host` element. A failed window gets a fresh start the next time it is drawn. */
 export class ReactWindow {
@@ -32,7 +19,7 @@ export class ReactWindow {
     this.root ??= createRoot(this.host);
     const root = this.root;
     flushSync(() => root.render(
-      <WindowBoundary onError={error => { this.reset(); this.onError(error); }}>{content}</WindowBoundary>,
+      <Boundary onError={error => { this.reset(); this.onError(error); }}>{content}</Boundary>,
     ));
   }
 

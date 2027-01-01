@@ -1,6 +1,7 @@
 // ==> Section 1 - Settings Rows <==
 import type { ReactNode } from 'react';
-import { NumberStepper, SegmentedControl, ToggleSwitch } from '@fuzen/ui/react';
+import { SegmentedControl, ToggleSwitch } from '@fuzen/ui/react';
+import { NumberField } from '../react/number-field.tsx';
 
 export function SettingRow({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
@@ -44,7 +45,7 @@ export function NumberRow({ label, hint, unit, value, range, step, onChange }: {
 }) {
   return (
     <SettingRow label={label} hint={hint}>
-      <NumberStepper ariaLabel={label} unit={unit} value={value} min={range.min} max={range.max} step={step} enableMultipliers onChange={onChange} />
+      <NumberField ariaLabel={label} unit={unit} value={value} min={range.min} max={range.max} step={step} enableMultipliers onChange={onChange} />
     </SettingRow>
   );
 }

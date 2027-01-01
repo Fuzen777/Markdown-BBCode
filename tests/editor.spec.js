@@ -1467,7 +1467,7 @@ test('Editor fonts follow prose, accept a Source override and respect explicit N
 });
 
 test('Settings dialog opens from the gear and Ctrl+, without loading at startup, and General stays in sync with the header', async ({ page }) => {
-  const settingsRequested = () => page.evaluate(() => performance.getEntriesByType('resource').some(entry => /settings-dialog|markdownlint-config-schema|lint-project-config|react|color-window|whats-new-window/.test(entry.name)));
+  const settingsRequested = () => page.evaluate(() => performance.getEntriesByType('resource').some(entry => /settings-dialog|markdownlint-config-schema|lint-project-config|color-window|whats-new-window/.test(entry.name)));
   expect(await settingsRequested()).toBe(false);
   const dialog = page.locator('#settings-dialog');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -2820,6 +2820,10 @@ test('View menu offers a Custom Width stepper that stays in sync with Settings',
 
   await page.keyboard.press('Control+,');
   const settingsField = page.locator('#settings-dialog').getByRole('spinbutton', { name: 'Custom Width' });
+  await expect(settingsField).toHaveValue('640');
+  // Escape drops what was typed there too, without closing Settings.
+  await settingsField.fill('999');
+  await settingsField.press('Escape');
   await expect(settingsField).toHaveValue('640');
   const increase = page.locator('#settings-dialog .settings-row', { hasText: 'Custom Width' }).locator('.fui-stepper-btn--inc');
   await increase.hover();

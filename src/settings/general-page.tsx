@@ -1,9 +1,10 @@
 // ==> Section 1 - General Page <==
 import { useEffect, useMemo, useState } from 'react';
-import { FileAssociationsPicker, NumberStepper, Select } from '@fuzen/ui/react';
+import { FileAssociationsPicker, Select } from '@fuzen/ui/react';
 import { CODE_BLOCK_MAX_LINES_RANGE } from '../code-block-meta.js';
 import { CUSTOM_WIDTH_RANGE, FILE_ASSOCIATION_IDS } from '../documents.js';
 import { LINK_DEPTH_RANGE, LINK_UP_RANGE } from '../file-link-index.js';
+import { NumberField } from '../react/number-field.tsx';
 import { ChoiceRow, NumberRow, SectionTitle, SettingRow, SwitchRow } from './settings-rows.tsx';
 import type { SettingsHost, SettingsState } from './settings-host.ts';
 
@@ -56,7 +57,7 @@ export function GeneralPage({ state, host }: { state: SettingsState; host: Setti
       <ChoiceRow label="Editor Width" hint="Page caps content at 800 px." choices={[['page', 'Page'], ['custom', 'Custom'], ['full', 'Full']]} value={state.viewportWidth} onChange={mode => host.setViewportWidth(mode)} />
       {state.viewportWidth === 'custom' && (
         <SettingRow label="Custom Width">
-          <NumberStepper ariaLabel="Custom Width" unit="px" value={state.customWidth} {...CUSTOM_WIDTH_RANGE} step={10} enableMultipliers onChange={width => host.setViewportWidth('custom', width)} />
+          <NumberField ariaLabel="Custom Width" unit="px" value={state.customWidth} {...CUSTOM_WIDTH_RANGE} step={10} enableMultipliers onChange={width => host.setViewportWidth('custom', width)} />
         </SettingRow>
       )}
       <ChoiceRow label="Document Outline" choices={[['off', 'Off'], ['floating', 'Float'], ['docked', 'Dock']]} value={state.outlineMode} onChange={host.setOutlineMode} />

@@ -68,7 +68,6 @@ export function initializeIcons() {
     setButtonIcon(button, name, undefined, modeTooltips[id] || button.title || button.textContent.trim());
   }
   for (const button of document.querySelectorAll('[data-format]')) setButtonIcon(button, formats[button.dataset.format], undefined, button.title || button.textContent.trim());
-  document.getElementById('update-app').prepend(createIcon('download'));
   const color = document.getElementById('apply-color');
   const swatch = document.getElementById('last-color-swatch');
   setButtonIcon(color, 'format_color_text', 'Apply Last Color');

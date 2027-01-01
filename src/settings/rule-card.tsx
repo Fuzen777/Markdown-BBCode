@@ -1,8 +1,9 @@
 // ==> Section 1 - One Lint Rule And Its Options <==
 import { useState } from 'react';
-import { Button, Input, NumberStepper, Select } from '@fuzen/ui/react';
+import { Button, Input, Select } from '@fuzen/ui/react';
 import { FILE_TYPE_RULE_NOTES } from '../lint/lint-config.js';
 import { AppIcon } from '../react/app-icon.tsx';
+import { NumberField } from '../react/number-field.tsx';
 import { optionInputValue, parseOptionInput, resolveRuleState, withOption } from './lint-rule-catalog.js';
 
 export interface RuleOption {
@@ -67,7 +68,7 @@ function OptionField({ rule, state, option, onChange }: { rule: LintRule; state:
       return <Select size="sm" ariaLabel={label} disabled={disabled} options={options} value={String(value)} onChange={next => save(parseOptionInput(option, option.choices.find(choice => String(choice) === next)))} />;
     }
     if (option.editor === 'number' && typeof value === 'number') {
-      return <NumberStepper size="sm" ariaLabel={label} disabled={disabled} value={value} min={option.min} step={option.step ?? 1} onChange={next => save(parseOptionInput(option, next))} />;
+      return <NumberField size="sm" ariaLabel={label} disabled={disabled} value={value} min={option.min} step={option.step ?? 1} onChange={next => save(parseOptionInput(option, next))} />;
     }
     return <TextOption label={label} option={option} disabled={disabled} value={String(value)} onChange={save} />;
   };

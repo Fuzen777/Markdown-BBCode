@@ -1,35 +1,13 @@
-// ==> Section 1 - Custom Title Bar <==
-// The app header is the window's title bar (decorations are off in main.rs), drawn by @fuzen/ui: its empty space drags
-// the window, a double-click there toggles maximize, and Close goes through the usual CloseRequested → `request-close`
-// flush and unsaved-changes guard. Fuzen-Kit owns the theme button and its reveal.
-import { mountThemeButton, mountTitleBar, runThemeTransition } from '@fuzen/ui/tauri/vanilla';
-
+// The header is the window's title bar (decorations are off in main.rs). React draws it with Fuzen-Kit's window and theme buttons
+// (react/app-shell.tsx): its empty space drags the window, a double-click there toggles maximize, and Close goes through the usual
+// CloseRequested → `request-close` flush and unsaved-changes guard. This file fits its content on one row.
 const DARK_SCHEME_QUERY = '(prefers-color-scheme: dark)';
 
-// `setTheme` shows a theme picked elsewhere, such as in Settings; `fit` and `visibleButton` are Section 2's.
-export function installTitleBar(bar, { onThemeChange }) {
-  const content = bar.querySelector('.header-content');
-  mountTitleBar(bar, { height: 'auto' });
-  const themeButton = mountThemeButton(content, { theme: 'auto', onChange: onThemeChange });
-  return {
-    setTheme: themeButton.setTheme,
-    // Settings uses the same origin as the title button, which already animates its own clicks.
-    chooseTheme(theme) {
-      runThemeTransition(themeButton.element, () => onThemeChange(theme), {
-        toDark: theme === 'auto' ? undefined : theme === 'dark',
-        targetKey: theme,
-      });
-    },
-    ...keepOneRow(content),
-  };
-}
-
-// ==> Section 2 - Slim Tabs-In-Title-Bar Crowding <==
+// ==> Section 1 - Slim Tabs-In-Title-Bar Crowding <==
 // Steps applied in order only when `#tabs` (or `#tabs-right`) overflows or the row runs out of room.
-function keepOneRow(content) {
+export function keepOneRow(content) {
   const tabs = content.querySelector('#tabs');
   const tabsRight = content.querySelector('#tabs-right');
-  const updateButton = content.querySelector('#update-app');
   const steps = ['tabs-stacked-hints', 'update-as-icon', 'hide-name'];
   let fitted = null;
 
@@ -41,6 +19,7 @@ function keepOneRow(content) {
   );
 
   function fit() {
+    const updateButton = content.querySelector('#update-app');
     const tabCount = tabs ? tabs.children.length : 0;
     const rightTabCount = isSplit() && tabsRight ? tabsRight.children.length : 0;
     const hintCount = (tabs ? tabs.querySelectorAll('.tab-folder-hint').length : 0)
@@ -62,7 +41,6 @@ function keepOneRow(content) {
   fit();
   return {
     fit: () => { fitted = null; fit(); },
-    visibleButton: button => button,
   };
 }
 
