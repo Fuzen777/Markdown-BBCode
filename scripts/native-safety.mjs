@@ -3,7 +3,7 @@
 import { chromium, expect } from '@playwright/test';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 
@@ -50,7 +50,10 @@ async function withApp(path, check) {
 
 const original = 'First line.\r\nSecond line.\r\n';
 // The app restores its tabs, and one left in conflict by an earlier run would stop the window from closing.
-await rm(join(process.env.APPDATA, 'com.fuzen777.markdown-bbcode-native-test.dev', 'session.json'), { force: true });
+const dataFolder = join(process.env.APPDATA, 'com.fuzen777.markdown-bbcode-native-test.dev');
+const copiesFolder = join(dataFolder, 'opened-copies');
+await rm(join(dataFolder, 'session.json'), { force: true });
+await rm(copiesFolder, { recursive: true, force: true });
 try {
   const typed = join(folder, 'Typed.md');
   await writeFile(typed, original);
@@ -61,6 +64,11 @@ try {
   });
   expect(await readFile(typed, 'utf8')).toBe(`New ${original}`);
   console.log('✓ Closing right after typing keeps the edit and the Windows line endings');
+
+  const [copyFolder] = (await readdir(copiesFolder)).filter(name => name.startsWith('Typed.md'));
+  const [copy] = await readdir(join(copiesFolder, copyFolder));
+  expect(await readFile(join(copiesFolder, copyFolder, copy), 'utf8')).toBe(original);
+  console.log('✓ Dev kept the file as it was when opened');
 
   const changed = join(folder, 'Changed.md');
   await writeFile(changed, original);

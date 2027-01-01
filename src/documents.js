@@ -131,6 +131,7 @@ export class DocumentStore {
     for (const documentRecord of this.documents.filter(documentRecord => documentRecord.path)) {
       try {
         const snapshot = await this.backend.readFile(documentRecord.path);
+        if (this.backend.keepOpenedCopy) await this.keepOpenedCopy(documentRecord.path);
         if (documentRecord.content === documentRecord.savedContent || snapshot.content === documentRecord.content) Object.assign(documentRecord, snapshot, { savedContent: snapshot.content });
         else if (snapshot.revision !== documentRecord.revision) {
           const base = documentRecord.savedContent;
@@ -195,6 +196,10 @@ export class DocumentStore {
     this.sessionQueue = this.sessionQueue.catch(() => {}).then(() => this.backend.saveSession(snapshot));
     return this.sessionQueue;
   }
+  /** Only Dev has this. A copy that can't be made never stops a file from opening. */
+  async keepOpenedCopy(path) {
+    await this.backend.keepOpenedCopy(path).catch(() => {});
+  }
   add(content = '') {
     const documentRecord = createDocument(content);
     documentRecord.name = `Untitled ${this.documents.filter(documentRecord => !documentRecord.path).length + 1}`;
@@ -209,6 +214,7 @@ export class DocumentStore {
       throw new Error('Open a Markdown or text document, or use Import BBCode for an existing BBCode file.');
     }
     snapshot ??= await this.backend.readFile(path);
+    if (this.backend.keepOpenedCopy) await this.keepOpenedCopy(snapshot.path);
     const existing = this.documents.find(documentRecord => (documentRecord.path && pathKey(documentRecord.path) === pathKey(snapshot.path)) || (snapshot.canonicalPath && (pathKey(documentRecord.canonicalPath) === pathKey(snapshot.canonicalPath) || pathKey(documentRecord.path) === pathKey(snapshot.canonicalPath)))); if (existing && snapshot.canonicalPath && !existing.canonicalPath) existing.canonicalPath = snapshot.canonicalPath;
     if (existing) { existing.open = true; this.activeId = existing.id; return existing; }
     const documentRecord = { ...createDocument(), ...snapshot, mode: initialMode, savedContent: snapshot.content };

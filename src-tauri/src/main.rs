@@ -296,6 +296,48 @@ fn read_file(path: String) -> Result<FileSnapshot, StorageError> {
     readSnapshot(Path::new(&path))
 }
 
+const OPENED_COPIES_KEPT: usize = 20;
+
+/// Dev only, while the interface moves to React: keeps the file as it is on disk, before this run can write to it.
+/// One folder per file, without a copy when nothing changed since the last one.
+fn keepOpenedCopy(copiesFolder: &Path, path: &Path) -> std::io::Result<()> {
+    let bytes = fs::read(path)?;
+    let fileName = path.file_name().unwrap_or_default().to_string_lossy();
+    let pathKey = revision(normalizeDisplayPath(path).to_lowercase().as_bytes());
+    let fileFolder = copiesFolder.join(format!("{fileName} {}", &pathKey[..8]));
+    fs::create_dir_all(&fileFolder)?;
+    let mut copies: Vec<PathBuf> = fs::read_dir(&fileFolder)?
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .collect();
+    // Names start with the time, so they sort from oldest to newest.
+    copies.sort();
+    if copies
+        .last()
+        .is_some_and(|latest| fs::read(latest).is_ok_and(|kept| kept == bytes))
+    {
+        return Ok(());
+    }
+    let time = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    fs::write(fileFolder.join(format!("{time} {fileName}")), &bytes)?;
+    let excess = (copies.len() + 1).saturating_sub(OPENED_COPIES_KEPT);
+    for oldest in copies.iter().take(excess) {
+        fs::remove_file(oldest)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn keep_opened_copy(state: tauri::State<AppState>, path: String) -> Result<(), StorageError> {
+    if !IS_DEV_BUILD {
+        return Ok(());
+    }
+    keepOpenedCopy(&state.dataDirectory.join("opened-copies"), Path::new(&path))
+        .map_err(StorageError::io)
+}
+
 #[tauri::command]
 fn save_file(
     state: tauri::State<AppState>,
@@ -2588,6 +2630,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             read_file,
+            keep_opened_copy,
             save_file,
             load_session,
             save_session,
@@ -2627,6 +2670,41 @@ mod tests {
     use super::*;
 
     #[cfg(windows)]
+    #[test]
+    fn keeps_a_copy_of_each_opened_file_only_when_it_changed() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("Page.md");
+        let copiesFolder = root.path().join("opened-copies");
+        let copies = || {
+            let fileFolder = fs::read_dir(&copiesFolder)
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap();
+            let mut paths: Vec<PathBuf> = fs::read_dir(fileFolder.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .collect();
+            paths.sort();
+            paths
+        };
+        fs::write(&file, b"First\r\n").unwrap();
+        keepOpenedCopy(&copiesFolder, &file).unwrap();
+        keepOpenedCopy(&copiesFolder, &file).unwrap();
+        assert_eq!(copies().len(), 1);
+        assert_eq!(fs::read(&copies()[0]).unwrap(), b"First\r\n");
+        for version in 0..OPENED_COPIES_KEPT + 3 {
+            std::thread::sleep(std::time::Duration::from_millis(3));
+            fs::write(&file, format!("Version {version}")).unwrap();
+            keepOpenedCopy(&copiesFolder, &file).unwrap();
+        }
+        assert_eq!(copies().len(), OPENED_COPIES_KEPT);
+        assert_eq!(
+            fs::read_to_string(copies().last().unwrap()).unwrap(),
+            format!("Version {}", OPENED_COPIES_KEPT + 2)
+        );
+    }
+
     #[test]
     fn lists_distinct_screen_fonts() {
         let fonts = list_editor_fonts();

@@ -1,5 +1,4 @@
 // ==> Section 1 - Application Services <==
-import { keepLineEndings } from './line-endings.js';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
@@ -12,7 +11,8 @@ import { createUpdaterController } from '@fuzen/ui/tauri/vanilla';
 // Settings dialog, rule browser and project config discovery are dynamically imported on demand.
 import { MarkdownEditor } from './visual-editor.js';
 import { documentToBBCodeWithWarnings, hasDocumentContent, isMdbbcode, readDocumentSource, readBBCodeLintProperty, withBBCodeLintProperty, readLintDisableProperty, withLintDisableProperty, saveAsDialogFilters } from './document-format.js';
-import { syncDocumentOutputs, resolveSyncTargets } from './sync-output.js';
+import { DocumentSaving } from './document-saving.js';
+import { resolveSyncTargets } from './sync-output.js';
 import { readExplicitBBCodeFormat, isFormatFeatureVisible, syncToolbarDividers } from './format-capabilities.js';
 import { importBBCode } from './bbcode-import.js';
 import { ColorPicker } from './color-picker.js';
@@ -80,6 +80,20 @@ const backend = {
   openDefaultApps: () => invoke('open_default_apps'),
 };
 const store = new DocumentStore(backend, render, handleExternalSync);
+// When and how files are saved is decided there; these hooks only show it.
+const saving = new DocumentSaving({
+  store,
+  backend,
+  hooks: {
+    onChange: render,
+    onRecoveryError: error => { globalError = `Recovery could not be saved: ${errorMessage(error)}`; render(); },
+    onSaved: clearLinkExcerptCache,
+    onOutputsCreated: showCreatedOutputs,
+    onOutputsSynced: documentRecord => { if (store.activeId === documentRecord.id) editor?.syncPropertiesOutput?.(); },
+    onBlocked: showDocument,
+    onClosingChange: closing => editor.readOnly(closing),
+  },
+});
 let editor;
 let ensurePaneEditor = null;
 const panes = {
@@ -131,11 +145,8 @@ let scrollSyncSource = null;
 let scrollSyncTimer;
 let baselineValue = '';
 let loadingDocument = false;
-let recoveryTimer;
-let autosaveTimer;
 let globalError = '';
 let safetyNotice = '';
-let closingWindow = false;
 let actionQueue = Promise.resolve();
 let showAllFormatting = false;
 let trackedFormatDocId = null;
@@ -150,7 +161,6 @@ let statsUpdateQueued = false;
 const closedTabs = [];
 const tabActivationHistory = [];
 const tabHistoryStore = new TabHistoryStore();
-const syncQueues = new Map();
 const MAX_EXCERPT_CACHE = 64;
 const linkExcerptCache = new Map();
 let loadedHistoryDocId = null;
@@ -176,11 +186,12 @@ let whatsNew = null;
 
 function isUpdaterBusy() {
   return Boolean(
-    closingWindow
+    saving.closing
     || installingUpdate
     || globalError
     || anyDialogOpen()
-    || store.documents.some(documentRecord => Boolean(documentRecord.error) || (documentRecord.path && documentRecord.content !== documentRecord.savedContent)),
+    || saving.hasErrors()
+    || saving.hasUnsavedFiles(),
   );
 }
 
@@ -199,10 +210,7 @@ function runAction(action) {
   return actionQueue;
 }
 
-async function persist() {
-  try { await store.persist(); }
-  catch (error) { globalError = `Recovery could not be saved: ${errorMessage(error)}`; render(); throw error; }
-}
+function persist() { return saving.persist(); }
 
 function anyDialogOpen() {
   return Boolean(
@@ -1285,7 +1293,7 @@ function capturePane(side = activePaneSide(), { typing = false, siblingDebounce 
   lastEditTimestamp = Date.now();
   if (typing && paneEditor.mode === 'visual' && paneEditor.isLargeDocument()) {
     markActiveTabDirty(side);
-    scheduleSave();
+    saving.scheduleSave();
     clearTimeout(paneState.deferredCaptureTimer);
     paneState.deferredCaptureTimer = setTimeout(() => {
       paneState.deferredCaptureTimer = null;
@@ -1300,83 +1308,29 @@ function capturePane(side = activePaneSide(), { typing = false, siblingDebounce 
   paneEditor.flushPendingVisualWork?.();
   const currentValue = paneEditor.val();
   if (currentValue === paneState.baselineValue) return;
-  doc.content = paneEditor.sourceMode() ? keepLineEndings(doc.content, currentValue) : currentValue;
-  if (doc.preview) doc.preview = false;
+  saving.recordEdit(doc, currentValue, { fromSource: paneEditor.sourceMode() });
   paneState.baselineValue = currentValue;
   if (side === activePaneSide()) baselineValue = currentValue;
   queueEditingBlockUpdate();
   scheduleSiblingSync(side, doc.id, (typing || siblingDebounce) ? 150 : 0);
   render();
   findReplace?.syncOnEdit();
-  scheduleSave();
+  saving.scheduleSave();
 }
 
 function capture({ typing = false } = {}) {
   capturePane(activePaneSide(), { typing });
 }
 
-function syncDocument(documentRecord) {
-  if (!documentRecord) return Promise.resolve(null);
-  const previous = syncQueues.get(documentRecord.id) || Promise.resolve();
-  const next = previous.catch(() => {}).then(async () => {
-    const result = await syncDocumentOutputs({
-      backend,
-      documentRecord,
-      documents: store.documents,
-      defaultBBCodeTarget: normalizeBBCodeTarget(store.bbcodeTarget),
-      autoSyncMdbbcodeTxt: normalizeAutoSyncMdbbcodeTxt(store.autoSyncMdbbcodeTxt),
-    });
-    if (!result.targets.length) {
-      documentRecord.outputSync = null;
-    } else {
-      documentRecord.outputSync = {
-        syncedCount: result.synced.length,
-        unchangedCount: result.unchanged.length,
-        totalCount: result.targets.length,
-        errors: result.errors.map(item => item.message),
-        warnings: result.warnings,
-        timestamp: Date.now(),
-      };
-    }
-    const created = result.synced.filter(item => item.status === 'created');
-    if (created.length) {
-      fileLinkIndex?.invalidate();
-      const rootPath = store.folderBrowser.rootPath;
-      if (folderBrowser && rootPath && created.some(item => {
-        const parent = parentDirectory(item.path);
-        return parent && isPathInsideRoot(parent, rootPath);
-      })) {
-        void folderBrowser.refresh().catch(() => {});
-      }
-    }
-    render();
-    if (store.activeId === documentRecord.id) editor?.syncPropertiesOutput?.();
-    return result;
-  });
-  syncQueues.set(documentRecord.id, next);
-  return next;
-}
-
-async function flushAndSync(documentRecord, { forceSync = false } = {}) {
-  const wasDirty = documentRecord.content !== documentRecord.savedContent;
-  await store.flush(documentRecord);
-  if (wasDirty) clearLinkExcerptCache();
-  if (documentRecord.path && !documentRecord.error && (wasDirty || forceSync)) {
-    await syncDocument(documentRecord);
+function showCreatedOutputs(created) {
+  fileLinkIndex?.invalidate();
+  const rootPath = store.folderBrowser.rootPath;
+  if (folderBrowser && rootPath && created.some(item => {
+    const parent = parentDirectory(item.path);
+    return parent && isPathInsideRoot(parent, rootPath);
+  })) {
+    void folderBrowser.refresh().catch(() => {});
   }
-}
-
-function scheduleSave() {
-  clearTimeout(recoveryTimer);
-  clearTimeout(autosaveTimer);
-  let totalChars = 0;
-  for (const docRecord of store.documents) totalChars += docRecord.content?.length ?? 0;
-  const recoveryDelay = totalChars > 100_000 ? 1000 : 250;
-  recoveryTimer = setTimeout(() => { void persist().catch(() => {}); }, recoveryDelay);
-  autosaveTimer = setTimeout(() => {
-    void Promise.allSettled(store.documents.filter(documentRecord => documentRecord.path && !documentRecord.error).map(documentRecord => flushAndSync(documentRecord, { forceSync: false })))
-      .then(() => persist()).catch(() => {});
-  }, 750);
 }
 
 function moveFindBarToPane(side) {
@@ -1909,7 +1863,7 @@ async function cleanDepartedBlocks(session) {
         baselineValue = field.value;
         store.active.content = raw;
         render();
-        scheduleSave();
+        saving.scheduleSave();
       }
     } else {
       const prefix = editor.documentSource.prefix.length;
@@ -2690,7 +2644,7 @@ async function setAutoSyncMdbbcodeTxt(enabled) {
   await persist();
   const active = store.active;
   if (next && active?.path && !active.error && isMdbbcode(active.path)) {
-    await flushAndSync(active, { forceSync: true });
+    await saving.flushAndSync(active, { forceSync: true });
   } else if (active) {
     if (!next) {
       const remaining = resolveSyncTargets({
@@ -2726,7 +2680,7 @@ async function setBBCodeTarget(target) {
         source: active.content,
         autoSyncMdbbcodeTxt: normalizeAutoSyncMdbbcodeTxt(store.autoSyncMdbbcodeTxt),
       });
-      if (targets.some(item => item.format === 'bbcode')) await syncDocument(active);
+      if (targets.some(item => item.format === 'bbcode')) await saving.syncOutputs(active);
     }
   }
 }
@@ -2789,14 +2743,10 @@ async function saveDocument(documentRecord = store.active, saveAs = false) {
     const targetPath = /\.(mdbbcode|md|markdown|txt)$/i.test(selectedPath) ? selectedPath : `${selectedPath}.md`;
     if (pathKey(documentRecord.path) === pathKey(targetPath)) return saveDocument(documentRecord, false);
     const previousContent = documentRecord.content;
-    try { await store.saveAs(documentRecord, targetPath); }
-    catch (error) {
-      if (error.kind !== 'conflict') throw error;
-      const snapshot = await backend.readFile(targetPath);
-      const choice = await choose('Replace Existing File?', 'The selected file already exists. Replace its contents with this document?', [['replace', 'Replace File'], ['cancel', 'Cancel']]);
-      if (choice !== 'replace') return false;
-      await store.saveAs(documentRecord, targetPath, snapshot.revision);
-    }
+    const isSaved = await saving.saveAs(documentRecord, targetPath, async () => (
+      await choose('Replace Existing File?', 'The selected file already exists. Replace its contents with this document?', [['replace', 'Replace File'], ['cancel', 'Cancel']])
+    ) === 'replace');
+    if (!isSaved) return false;
     if (store.activeId === documentRecord.id) {
       if (documentRecord.content !== previousContent) showDocument();
       else {
@@ -2804,7 +2754,7 @@ async function saveDocument(documentRecord = store.active, saveAs = false) {
         if (isMdbbcode(documentRecord.path) && !editor.sourceMode()) editor.showProperties();
       }
     }
-    await syncDocument(documentRecord);
+    await saving.syncOutputs(documentRecord);
     if (folderBrowser) {
       const parent = parentDirectory(documentRecord.path);
       if (parent && store.folderBrowser.rootPath && parent.toLowerCase() === store.folderBrowser.rootPath.toLowerCase()) {
@@ -2817,11 +2767,11 @@ async function saveDocument(documentRecord = store.active, saveAs = false) {
       return (await resolveConflict(documentRecord)) === 'resolved';
     }
     documentRecord.error = null;
-    await flushAndSync(documentRecord, { forceSync: true });
+    await saving.flushAndSync(documentRecord, { forceSync: true });
   }
   await persist();
   render();
-  scheduleSave();
+  saving.scheduleSave();
   globalError = '';
   render();
   return true;
@@ -2833,8 +2783,7 @@ function removeClosedTab(documentRecord) {
   if (!documentRecord.path && hasDocumentContent(documentRecord.content)) documentRecord.open = false;
   else {
     store.documents = store.documents.filter(otherDocument => otherDocument.id !== documentRecord.id);
-    store.saveQueues.delete(documentRecord.id);
-    syncQueues.delete(documentRecord.id);
+    saving.forget(documentRecord.id);
     tabHistoryStore.delete(documentRecord.id);
     if (loadedHistoryDocId === documentRecord.id) loadedHistoryDocId = null;
   }
@@ -2905,7 +2854,7 @@ async function deleteDrafts(ids) {
   const { documents, removed } = removeDocuments(store.documents, ids);
   if (!removed.length) return;
   store.documents = documents;
-  for (const { record } of removed) { store.saveQueues.delete(record.id); syncQueues.delete(record.id); }
+  for (const { record } of removed) saving.forget(record.id);
   const placeholder = removed.some(({ record }) => record.id === store.activeId) ? activateFallbackTab() : null;
   await persist();
   render();
@@ -2925,7 +2874,7 @@ async function restoreDrafts(removed, placeholder) {
   // Drop the empty tab that replaced a discarded last tab, unless it has been used since.
   if (placeholder && !placeholder.path && !hasDocumentContent(placeholder.content)) {
     store.documents = store.documents.filter(otherDocument => otherDocument.id !== placeholder.id);
-    store.saveQueues.delete(placeholder.id);
+    saving.forget(placeholder.id);
   }
   const reopened = removed.find(({ record }) => record.open)?.record;
   if (reopened) await activate(reopened.id);
@@ -2947,24 +2896,26 @@ async function openDraft(documentId) {
   await activate(draft.id);
 }
 
+/** Undo brings back the text that the version on disk, or a merge with it, replaced. */
+function showReplacedContent(documentRecord, replacedContent) {
+  const historyEntry = tabHistoryStore.get(documentRecord.id);
+  if (historyEntry && replacedContent !== documentRecord.content) {
+    historyEntry.stack.record({ content: replacedContent, selectionStart: 0, selectionEnd: 0, scrollTop: 0 }, documentRecord.content, { force: true });
+    historyEntry.hybrid = null;
+  }
+  if (store.activeId === documentRecord.id) {
+    loadedHistoryDocId = null;
+    showDocument();
+  }
+}
+
 async function resolveConflict(documentRecord = store.active) {
   capture();
   if (!documentRecord) return 'cancel';
-  let snapshot;
-  let diskMissing = false;
-  try {
-    snapshot = await backend.readFile(documentRecord.path);
-  } catch (error) {
-    if (error?.kind !== 'missing') throw error;
-    diskMissing = true;
-    snapshot = { revision: null, content: null };
-  }
+  const { snapshot, isMissing: diskMissing } = await saving.readDisk(documentRecord);
 
   if (!diskMissing && snapshot.content === documentRecord.content) {
-    documentRecord.revision = snapshot.revision;
-    documentRecord.savedContent = snapshot.content;
-    documentRecord.error = null;
-    documentRecord.lastSync = null;
+    saving.useDiskVersion(documentRecord, snapshot);
     await persist();
     globalError = '';
     render();
@@ -2997,60 +2948,11 @@ async function resolveConflict(documentRecord = store.active) {
   if (resolution.action === 'copy') return (await saveDocument(documentRecord, true)) ? 'resolved' : 'cancel';
 
   if (resolution.action === 'reload') {
-    const prevContent = documentRecord.content;
-    Object.assign(documentRecord, snapshot, { savedContent: snapshot.content, error: null, lastSync: null });
-    const historyEntry = tabHistoryStore.get(documentRecord.id);
-    if (historyEntry && prevContent !== documentRecord.content) {
-      historyEntry.stack.record({ content: prevContent, selectionStart: 0, selectionEnd: 0, scrollTop: 0 }, documentRecord.content, { force: true });
-      historyEntry.hybrid = null;
-    }
-    if (store.activeId === documentRecord.id) {
-      loadedHistoryDocId = null;
-      showDocument();
-    }
+    showReplacedContent(documentRecord, saving.useDiskVersion(documentRecord, snapshot));
   } else if (resolution.action === 'merge') {
-    const prevContent = documentRecord.content;
-    const prevRevision = documentRecord.revision;
-    const prevSavedContent = documentRecord.savedContent;
-    documentRecord.content = resolution.content;
-    documentRecord.revision = snapshot.revision;
-    documentRecord.savedContent = snapshot.content;
-    documentRecord.error = null;
-    documentRecord.lastSync = null;
-    try {
-      await flushAndSync(documentRecord, { forceSync: false });
-    } catch (flushError) {
-      documentRecord.content = prevContent;
-      documentRecord.revision = prevRevision;
-      documentRecord.savedContent = prevSavedContent;
-      if (!documentRecord.error) documentRecord.error = flushError;
-      throw flushError;
-    }
-    const historyEntry = tabHistoryStore.get(documentRecord.id);
-    if (historyEntry && prevContent !== documentRecord.content) {
-      historyEntry.stack.record({ content: prevContent, selectionStart: 0, selectionEnd: 0, scrollTop: 0 }, documentRecord.content, { force: true });
-      historyEntry.hybrid = null;
-    }
-    if (store.activeId === documentRecord.id) {
-      loadedHistoryDocId = null;
-      showDocument();
-    }
+    showReplacedContent(documentRecord, await saving.replaceDiskVersion(documentRecord, snapshot, resolution.content));
   } else {
-    const prevRevision = documentRecord.revision;
-    const prevSavedContent = documentRecord.savedContent;
-    documentRecord.revision = snapshot.revision;
-    documentRecord.error = null;
-    documentRecord.lastSync = null;
-    // Force a comparison/write even when only the disk version changed.
-    documentRecord.savedContent = snapshot.content;
-    try {
-      await flushAndSync(documentRecord, { forceSync: false });
-    } catch (flushError) {
-      documentRecord.revision = prevRevision;
-      documentRecord.savedContent = prevSavedContent;
-      if (!documentRecord.error) documentRecord.error = flushError;
-      throw flushError;
-    }
+    await saving.replaceDiskVersion(documentRecord, snapshot);
     if (folderBrowser && diskMissing && resolution.action === 'overwrite') {
       const parent = parentDirectory(documentRecord.path);
       if (parent && store.folderBrowser.rootPath && parent.toLowerCase() === store.folderBrowser.rootPath.toLowerCase()) {
@@ -3083,10 +2985,9 @@ async function openSyncDiff() {
     editor.readOnly(false);
   }
   if (action === 'revert') {
-    documentRecord.content = sync.local;
-    documentRecord.lastSync = null;
+    saving.revertMerge(documentRecord);
     showDocument();
-    scheduleSave();
+    saving.scheduleSave();
     render();
   }
 }
@@ -3178,13 +3079,13 @@ async function openPaths(paths, { forceImport = false, knownKind = null, explici
   } else if (openedDir) render();
   if (stateChanged) {
     await persist();
-    scheduleSave();
+    saving.scheduleSave();
   }
   if (failures.length) throw new Error(failures.join('\n'));
 }
 
 async function drainPendingPaths() {
-  if (!startupComplete || closingWindow || anyDialogOpen()) return;
+  if (!startupComplete || saving.closing || anyDialogOpen()) return;
   if (drainingPendingPaths) {
     drainPendingPathsAgain = true;
     return;
@@ -3197,7 +3098,7 @@ async function drainPendingPaths() {
       if (Array.isArray(paths) && paths.length) {
         await runAction(() => openPaths(paths));
       }
-    } while (drainPendingPathsAgain && !closingWindow && !anyDialogOpen());
+    } while (drainPendingPathsAgain && !saving.closing && !anyDialogOpen());
   } catch (error) {
     globalError = errorMessage(error);
     render();
@@ -3227,8 +3128,7 @@ async function closeTab(documentRecord, { pane = null } = {}) {
   }
   if (documentRecord.id === store.activeId) await finishEditingBlock();
   capture();
-  const missingClean = documentRecord.error?.kind === 'missing' && documentRecord.content === documentRecord.savedContent;
-  if (!missingClean) {
+  if (!saving.isSafeToClose(documentRecord)) {
     if (documentRecord.error) {
       if (documentRecord.error.kind === 'conflict' || documentRecord.error.kind === 'missing') {
         const outcome = await resolveConflict(documentRecord);
@@ -3236,12 +3136,12 @@ async function closeTab(documentRecord, { pane = null } = {}) {
       } else throw documentRecord.error;
     }
     try {
-      await flushAndSync(documentRecord, { forceSync: false });
+      await saving.flushAndSync(documentRecord, { forceSync: false });
     } catch (error) {
       if (error?.kind !== 'conflict' && error?.kind !== 'missing') throw error;
       const outcome = await resolveConflict(documentRecord);
       if (outcome !== 'resolved') return;
-      await flushAndSync(documentRecord, { forceSync: false });
+      await saving.flushAndSync(documentRecord, { forceSync: false });
     }
   }
   const earlierClose = closedTabs.findIndex(entry => entry.id === documentRecord.id || (entry.path && pathKey(entry.path) === pathKey(documentRecord.path)));
@@ -3293,38 +3193,12 @@ async function reopenClosedTab() {
 async function flushDocumentsForShutdown() {
   await finishEditingBlock();
   capture();
-  clearTimeout(recoveryTimer);
-  clearTimeout(autosaveTimer);
-  await persist();
-  for (const documentRecord of store.documents) {
-    if (documentRecord.error?.kind === 'missing' && documentRecord.content === documentRecord.savedContent) continue;
-    if (documentRecord.error) {
-      store.activeId = documentRecord.id;
-      documentRecord.open = true;
-      showDocument();
-      throw documentRecord.error;
-    }
-    try {
-      await flushAndSync(documentRecord, { forceSync: false });
-    } catch (error) {
-      store.activeId = documentRecord.id;
-      documentRecord.open = true;
-      showDocument();
-      throw error;
-    }
-  }
-  await persist();
+  await saving.flushAll();
 }
 
 async function closeWindow() {
   if (!startupComplete) { await invoke('finish_close'); return; }
-  if (closingWindow) return;
-  closingWindow = true;
-  editor.readOnly(true);
-  try {
-    await flushDocumentsForShutdown();
-    await invoke('finish_close');
-  } finally { closingWindow = false; editor.readOnly(false); }
+  await saving.close(flushDocumentsForShutdown, () => invoke('finish_close'));
 }
 
 async function checkForUpdates() {
@@ -3334,7 +3208,7 @@ async function checkForUpdates() {
 }
 
 async function applyAppUpdate() {
-  if (installingUpdate || closingWindow || !updaterController) return false;
+  if (installingUpdate || saving.closing || !updaterController) return false;
   installingUpdate = true;
   globalError = '';
   renderUpdater();
@@ -3342,7 +3216,7 @@ async function applyAppUpdate() {
   editor.readOnly(true);
   try {
     await flushDocumentsForShutdown();
-    if (globalError || store.documents.some(documentRecord => documentRecord.error)) {
+    if (globalError || saving.hasErrors()) {
       return false;
     }
     if (updaterSnapshot?.phase === 'available') {
@@ -3374,7 +3248,7 @@ async function switchToPortableSafe() {
 async function repairInstallationSafe() {
   if (!updaterController) return;
   await flushDocumentsForShutdown();
-  if (globalError || store.documents.some(documentRecord => documentRecord.error)) {
+  if (globalError || saving.hasErrors()) {
     throw new Error('Resolve open conflicts or save errors before repairing the installation.');
   }
   await updaterController.repairInstallation();
@@ -3382,7 +3256,7 @@ async function repairInstallationSafe() {
 
 async function moveDataLocationSafe(toLocal) {
   await flushDocumentsForShutdown();
-  if (globalError || store.documents.some(documentRecord => documentRecord.error)) {
+  if (globalError || saving.hasErrors()) {
     throw new Error('Resolve open conflicts or save errors before moving your data folder.');
   }
   lastUpdaterBusy = false;
@@ -3856,15 +3730,15 @@ async function initialize() {
         onSyncOutputEdited: () => runAction(async () => {
           capturePane(side);
           const doc = paneActiveDoc(side);
-          if (doc?.path && !doc.error) await flushAndSync(doc, { forceSync: true });
+          if (doc?.path && !doc.error) await saving.flushAndSync(doc, { forceSync: true });
           else paneEditor.syncPropertiesOutput?.();
         }),
         onSyncNow: () => runAction(async () => {
           capturePane(side);
           const doc = paneActiveDoc(side);
           if (!doc) return;
-          if (doc.path) await flushAndSync(doc, { forceSync: true });
-          else await syncDocument(doc);
+          if (doc.path) await saving.flushAndSync(doc, { forceSync: true });
+          else await saving.syncOutputs(doc);
         }),
         getFormatFilter: () => syncFormatFilterState().effectiveFormat,
         isLintEnabled: () => Boolean(store.lint.enabled),
@@ -4002,7 +3876,7 @@ async function initialize() {
         if (record.content === record.savedContent) {
           removeClosedTab(record);
         } else {
-          record.error = { kind: 'missing', message: 'The file no longer exists on disk.' };
+          saving.markMissing(record);
         }
       }
       for (let idx = closedTabs.length - 1; idx >= 0; idx--) {
@@ -4609,6 +4483,8 @@ async function initialize() {
   }
   runtimeInfo = await backend.runtimeInfo().catch(() => runtimeInfo);
   if (runtimeInfo.isDev) {
+    // While the interface moves to React, Dev keeps each file as it was when opened.
+    backend.keepOpenedCopy = path => invoke('keep_opened_copy', { path });
     const pill = document.createElement('span');
     pill.className = 'fui-dev-pill';
     pill.textContent = 'Dev';
@@ -4631,15 +4507,15 @@ async function initialize() {
   startupComplete = true;
   try { await openPaths(await invoke('take_pending_paths')); }
   catch (error) { globalError = errorMessage(error); render(); }
-  scheduleSave();
+  saving.scheduleSave();
   const runExternalCheck = () => {
-    if (closingWindow || anyDialogOpen() || !store.active || !store.active.path) return;
+    if (saving.closing || anyDialogOpen() || !store.active || !store.active.path) return;
     if ((store.active.content?.length ?? 0) > 100_000 && Date.now() - lastEditTimestamp < 2000) return;
     capture();
     void store.checkExternal(store.active);
   };
   const handleWindowActivated = () => {
-    if (!startupComplete || closingWindow) return;
+    if (!startupComplete || saving.closing) return;
     if (settingsDialog?.isOpen()) void refreshFileAssociationsStatus();
     if (anyDialogOpen()) return;
     void drainPendingPaths();
