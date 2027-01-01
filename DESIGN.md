@@ -63,7 +63,7 @@ Copy BBCode converts the current document on demand using the last Nexus or Stea
 
 ### Markdown Formatting Modes
 
-The activity rail has one four-way switch. Classic (MD) is the default. Extended (MD+) exposes additional tools. Nexus and Steam select BBCode tools and the export dialect. Markdown choices only change which tools appear. Persist the choice globally, independently of the last BBCode destination. Files with an explicit BBCode format take precedence until the user clears that property. Keep shortcuts and existing document content available in all modes.
+The activity rail has one four-way switch. Classic uses the plain Markdown logo and is the default. Extended adds an amber sparkle in the upper-right corner without shifting the logo. Nexus and Steam select BBCode tools and the export dialect. Markdown choices only change which tools appear. Persist the choice globally, independently of the last BBCode destination. Files with an explicit BBCode format take precedence until the user clears that property. Keep shortcuts and existing document content available in all modes.
 
 | Controls | Classic | Extended | Reader Compatibility |
 | --- | --- | --- | --- |

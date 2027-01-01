@@ -44,6 +44,7 @@ export function initializeIcons() {
     new: 'add', 'new-right': 'add', open: 'folder_open', import: 'file_open', save: 'save', 'save-as': 'save_as',
     export: 'file_export', copy: 'content_copy', 'choose-color': 'arrow_drop_down',
     'files-toggle': 'dock_to_left', 'shortcuts-help': 'help', 'settings-open': 'settings',
+    'target-classic': 'markdown_mode', 'target-extended': 'markdown_mode',
     'target-nexus': 'NexusMods', 'target-steam': 'Steam',
     'split-swap': 'swap_horiz', 'split-close': 'close', 'split-right-btn': 'split_right',
     'split-sync-scroll-left': 'link', 'split-sync-scroll-right': 'link',

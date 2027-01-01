@@ -2,7 +2,7 @@
 
 ## Documents
 
-**Markdown tools.** In the sidebar, MD selects Classic and MD+ selects Extended. Classic includes tables, tasks, strikethrough and footnotes. Extended adds callouts, diagrams, math, highlights, wiki links, underline and toggles. Both hide colors, fonts, alignment and spoilers. Show All temporarily reveals controls. Explicit BBCode files use their own format until you set it to Off. Markdown choices leave BBCode output and the document untouched.
+**Markdown tools.** In the sidebar, the Markdown logo selects Classic. The same logo with an amber sparkle in the upper-right corner selects Extended. Classic includes tables, tasks, strikethrough and footnotes. Extended adds callouts, diagrams, math, highlights, wiki links, underline and toggles. Both hide colors, fonts, alignment and spoilers. Show All temporarily reveals controls. Explicit BBCode files use their own format until you set it to Off. Markdown choices leave BBCode output and the document untouched.
 
 **Editor fonts.** In Settings → General, search installed Windows fonts for Visual and Hybrid prose. Source follows a custom prose choice unless you choose a separate font. Clear a field to reset it. Explicit Nexus documents keep default fonts. These preferences never change the saved document or export.
 

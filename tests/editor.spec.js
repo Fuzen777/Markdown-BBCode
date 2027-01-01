@@ -2733,9 +2733,12 @@ test('Activity rail scales icons and clamps drag and keyboard resizing', async (
   await expect(rail).toHaveCSS('width', '48px');
 });
 
-test('Nexus and Steam keep their padding and click targets at every rail size', async ({ page }) => {
+test('Markdown, Nexus and Steam keep their padding and click targets at every rail size', async ({ page }) => {
   const handle = page.locator('#rail-resizer');
-  const buttons = [page.locator('#target-nexus'), page.locator('#target-steam')];
+  const buttons = ['classic', 'extended', 'nexus', 'steam'].map(mode => page.locator('#target-' + mode));
+  await expect(buttons[0].locator('.markdown-sparkle')).toBeHidden();
+  await expect(buttons[1].locator('.markdown-sparkle')).toBeVisible();
+  await expect(buttons[1].locator('.markdown-sparkle path')).toHaveCSS('fill', 'rgb(180, 83, 9)');
   for (const width of [48, 40, 72]) {
     await handle.hover();
     await page.mouse.down();
@@ -2752,7 +2755,10 @@ test('Nexus and Steam keep their padding and click targets at every rail size', 
       expect(icon.y - box.y).toBeCloseTo(6, 0);
       icons.push(icon);
     }
-    expect(icons[1].y - icons[0].y - icons[0].height).toBe(15);
+    expect(icons[1].x).toBe(icons[0].x);
+    for (let index = 1; index < icons.length; index++) {
+      expect(icons[index].y - icons[index - 1].y - icons[index - 1].height).toBe(15);
+    }
   }
   for (const button of [...buttons].reverse()) {
     await button.click();
