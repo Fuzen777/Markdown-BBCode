@@ -48,6 +48,15 @@ jobs:
           if ($env:INPUT_TAG -and $env:INPUT_TAG -ne "v$version") {
             throw "Tag $env:INPUT_TAG does not match package.json version $version."
           }
+          # A beta (1.2.0-beta.1) is always a pre-release. GitHub never calls one the latest release, so copies on Stable don't see it.
+          if ($version -notmatch '^\d+\.\d+\.\d+(-beta\.[1-9]\d*)?$') {
+            throw "$version is neither a stable version (1.2.0) nor a beta (1.2.0-beta.1)."
+          }
+          $isBeta = $version.Contains('-beta.')
+          if ($isBeta -and $env:INPUT_TAG -and (Get-Content .release.json -Raw | ConvertFrom-Json).betaChannel -ne $true) {
+            throw "This app has no beta channel: .release.json doesn't set betaChannel to true."
+          }
+          "beta=$($isBeta.ToString().ToLower())" >> $env:GITHUB_OUTPUT
           "version=$version" >> $env:GITHUB_OUTPUT
 
       - name: Install dependencies
@@ -167,6 +176,7 @@ jobs:
           $tag = $env:INPUT_TAG
           $assets = Get-ChildItem release-assets | ForEach-Object { $_.FullName }
 
+          $preRelease = @(if ('${{ steps.version.outputs.beta }}' -eq 'true') { '--prerelease' })
           $exists = $false
           try {
             gh release view $tag *> $null
@@ -175,7 +185,7 @@ jobs:
 
           if ($exists) {
             gh release upload $tag @assets --clobber
-            gh release edit $tag --notes-file $env:NOTES_FILE
+            gh release edit $tag @preRelease --notes-file $env:NOTES_FILE
           } else {
-            gh release create $tag @assets --verify-tag --title "Markdown BBCode $version" --notes-file $env:NOTES_FILE
+            gh release create $tag @assets @preRelease --verify-tag --title "Markdown BBCode $version" --notes-file $env:NOTES_FILE
           }
