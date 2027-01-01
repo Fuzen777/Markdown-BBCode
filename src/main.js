@@ -40,7 +40,6 @@ import { mountAppShell } from './react/app-shell.tsx';
 import { installReorderDrag } from './reorder-drag.js';
 import { markdownToBBCode } from './markdown.js';
 import { notificationStore, showToast } from './toasts.js';
-import { showCustomWidth } from './custom-width-stepper.tsx';
 import { hiddenDrafts, removeDocuments, restoreDocuments } from './drafts.js';
 import { FileLinkIndex, normalizeLinkSearchSettings, linkTitleFromFile, resolveLocalLinkPath, resolveWikiLinkTarget } from './file-link-index.js';
 import { TabHistoryStore } from './tab-history.js';
@@ -889,7 +888,10 @@ function renderViewportWidth() {
   elements['viewport-full']?.setAttribute('aria-pressed', String(mode === 'full'));
   elements['custom-width-row'].hidden = mode !== 'custom';
   if (mode !== 'custom') return;
-  showCustomWidth(elements['custom-width-row'], store.customWidth, width => runAction(() => setViewportWidth('custom', width)));
+  // Loaded only for a custom width, which most windows don't have.
+  void import('./custom-width-stepper.tsx').then(({ showCustomWidth }) => {
+    showCustomWidth(elements['custom-width-row'], store.customWidth, width => runAction(() => setViewportWidth('custom', width)));
+  });
 }
 
 function renderLineNumbers() {

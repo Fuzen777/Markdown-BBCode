@@ -1,10 +1,9 @@
 // ==> Section 1 - The React Part Of The Main Window <==
 // Title bar, theme button, updates and notifications. Drawn once at startup, so keep what it imports small.
 // The app name, tabs and split buttons stay plain JavaScript: their elements move into the React title bar as they are.
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ComponentProps } from 'react';
+import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
-import { ToastProvider } from '@fuzen/ui/react';
 import { ThemeButton, TitleBar, getUpdaterState, runThemeTransition, useFuzenUpdater, type ThemeChoice } from '@fuzen/ui/tauri/react';
 import { notificationStore } from '../toasts.js';
 import { AppIcon } from './app-icon.tsx';
@@ -87,18 +86,26 @@ function UpdaterBridge({ options, onReady }: { options: AppShellOptions['updater
   return null;
 }
 
-// ==> Section 4 - What main.js Calls <==
+// ==> Section 4 - Notifications <==
+const Notifications = lazy(() => import('./notifications.tsx'));
+
+function NotificationsOnDemand() {
+  const [needed, setNeeded] = useState(false);
+  useEffect(() => notificationStore.subscribe(() => setNeeded(true)), []);
+  return needed && <Suspense><Notifications /></Suspense>;
+}
+
+// ==> Section 5 - What main.js Calls <==
 export function mountAppShell(host: HTMLElement, options: AppShellOptions) {
   const store = new ShellStore();
   const plainParts = [...host.querySelector('.header-content')!.children];
   let updater: Updater | null = null;
   const receiveUpdater = (next: Updater) => { updater = next; };
-  const toastOptions: Omit<ComponentProps<typeof ToastProvider>, 'children'> = { store: notificationStore, bottomOffset: 48, density: 'compact', showCountdown: true, keepHistory: false };
 
   flushSync(() => createRoot(host).render(
     <>
       <ShellTitleBar store={store} plainParts={plainParts} options={options} />
-      <Boundary onError={options.onError}><ToastProvider {...toastOptions}>{null}</ToastProvider></Boundary>
+      <Boundary onError={options.onError}><NotificationsOnDemand /></Boundary>
       <Boundary onError={options.onError}><UpdaterBridge options={options.updater} onReady={receiveUpdater} /></Boundary>
     </>,
   ));
