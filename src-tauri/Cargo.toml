@@ -3,6 +3,7 @@ name = "markdown-bbcode"
 version = "0.4.6"
 description = "Markdown editor with optional Nexus BBCode export"
 edition = "2021"
+license = "MIT"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

@@ -49,7 +49,8 @@ async function withApp(path, check) {
 }
 
 const original = 'First line.\r\nSecond line.\r\n';
-// The app restores its tabs, so a file left in conflict would stop the next check from closing. Each check gets its own file, in this order.
+// The app restores its tabs, and one left in conflict by an earlier run would stop the window from closing.
+await rm(join(process.env.APPDATA, 'com.fuzen777.markdown-bbcode-native-test.dev', 'session.json'), { force: true });
 try {
   const typed = join(folder, 'Typed.md');
   await writeFile(typed, original);
