@@ -253,7 +253,9 @@
     </div>
     <footer><span id="save-status" role="status">Starting…</span><span id="document-stats"></span><button id="lint-status" class="footer-lint" type="button" hidden>Lint…</button><button id="app-version" class="footer-version" type="button" title="Check For Updates">v0.3.3</button><span>Autosave · Local Markdown</span></footer>
     <dialog id="choice-dialog" aria-labelledby="dialog-title"><h2 id="dialog-title"></h2><p id="dialog-message"></p><input id="dialog-input" aria-label="Value" hidden><label id="dialog-dismiss" class="dialog-dismiss" hidden><input id="dialog-dismiss-input" type="checkbox">Don't Show This Again</label><div id="dialog-actions"></div></dialog>
-    <dialog id="settings-dialog" aria-labelledby="settings-title"></dialog>
+    <!-- React windows, drawn here the first time they open -->
+    <div id="settings-dialog" class="react-window"></div>
+    <div id="color-dialog" class="react-window"></div>
     <dialog id="shortcuts-dialog" aria-labelledby="shortcuts-title"></dialog>
     <dialog id="command-palette" aria-label="Command Palette"></dialog>
     <dialog id="diff-dialog" aria-labelledby="diff-dialog-title">
@@ -289,15 +291,6 @@
         </div>
         <p id="image-error" role="alert"></p>
         <div class="color-actions"><button id="image-cancel" type="button">Cancel</button><button type="submit" id="image-submit" class="primary">Insert Image</button></div>
-      </form>
-    </dialog>
-    <dialog id="color-dialog" aria-labelledby="color-title">
-      <form id="color-form" novalidate>
-        <h2 id="color-title">Text Color</h2>
-        <div id="color-picker-host" class="mdbb-color-picker-host"></div>
-        <div class="mdbb-color-dialog-meta"><output id="color-preview-value"></output></div>
-        <p id="color-error" role="alert"></p>
-        <div class="color-actions"><button id="color-cancel" type="button">Cancel</button><button type="submit" class="primary">Apply Color</button></div>
       </form>
     </dialog>
     <script type="module" src="/src/main.js"></script>

@@ -4,7 +4,7 @@ import { openPopupMenu } from './popup-menu.js';
 
 /**
  * Renders the 12 built-in named swatches and an optional user-saved colors row
- * into `container`. Reused by the Bubble Bar, top toolbar Color menu, and `#color-dialog`.
+ * into `container`. Reused by the Bubble Bar, top toolbar Color menu, and the Text Color window (color-window.tsx).
  */
 export function renderColorSwatches(container, {
   savedColors = [],
@@ -73,7 +73,7 @@ export function renderColorSwatches(container, {
         event.clientX,
         event.clientY,
         [{ label: 'Remove Saved Color', danger: true, action: () => onRemoveSaved(hex) }],
-        { container: container.closest('dialog[open]') || document.body },
+        { container: container.closest('dialog[open]') || (container.closest('.color-window') ? document.getElementById('color-dialog') : document.body) },
       );
     };
 

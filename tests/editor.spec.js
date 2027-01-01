@@ -223,6 +223,11 @@ async function openViewMenu(page) {
   }
   return popover;
 }
+/** Picks from one of the dropdowns in Settings. */
+async function chooseOption(page, label, option) {
+  await page.locator('#settings-dialog').getByRole('combobox', { name: label, exact: true }).click();
+  await page.getByRole('option', { name: option, exact: true }).click();
+}
 async function setSource(page, content) {
   await page.getByRole('button', { name: 'Source', exact: true }).click();
   await page.getByRole('textbox', { name: 'Markdown Source' }).fill(content);
@@ -661,7 +666,7 @@ test('picker preserves visual selection and last color is independent of selecte
   await expect(page.locator('#apply-color')).toHaveAttribute('data-color', '#ff0000');
   await page.getByRole('button', { name: 'Apply Last Color', exact: true }).click();
   await expect(page.locator('.tiptap p:last-child span')).toHaveCSS('color', 'rgb(255, 0, 0)');
-  await expect(page.locator('#color-dialog')).not.toBeVisible();
+  await expect(page.locator('.color-window')).not.toBeVisible();
 });
 
 test('mode persists on cancel and last-applied color persists after reload', async ({ page }) => {
@@ -670,16 +675,16 @@ test('mode persists on cancel and last-applied color persists after reload', asy
   await selectText(page, '.tiptap p', true);
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
   await page.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
-  await page.locator('#color-dialog').getByRole('button', { name: 'RGB', exact: true }).click();
-  await page.locator('#color-dialog .fui-cp-channels').getByLabel('Red', { exact: true }).fill('18');
-  await page.locator('#color-dialog .fui-cp-channels').getByLabel('Green', { exact: true }).fill('52');
-  await page.locator('#color-dialog .fui-cp-channels').getByLabel('Blue', { exact: true }).fill('86');
+  await page.locator('.color-window').getByRole('button', { name: 'RGB', exact: true }).click();
+  await page.locator('.color-window .fui-cp-channels').getByLabel('Red', { exact: true }).fill('18');
+  await page.locator('.color-window .fui-cp-channels').getByLabel('Green', { exact: true }).fill('52');
+  await page.locator('.color-window .fui-cp-channels').getByLabel('Blue', { exact: true }).fill('86');
   await page.getByRole('button', { name: 'Apply Color', exact: true }).click();
   await expect(page.locator('#apply-color')).toHaveAttribute('data-color', '#123456');
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
   await page.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
-  await page.locator('#color-dialog').getByRole('button', { name: 'HSL', exact: true }).click();
-  await page.locator('#color-dialog .fui-cp-channels').getByLabel('Hue', { exact: true }).fill('120');
+  await page.locator('.color-window').getByRole('button', { name: 'HSL', exact: true }).click();
+  await page.locator('.color-window .fui-cp-channels').getByLabel('Hue', { exact: true }).fill('120');
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.testDesktop.session.preferences)).toMatchObject({ colorMode: 'hsl', lastColor: '#123456', dismissedPrompts: {} });
   await page.evaluate(() => localStorage.setItem('seedSession', JSON.stringify(window.testDesktop.session)));
@@ -689,7 +694,7 @@ test('mode persists on cancel and last-applied color persists after reload', asy
   await page.locator('#format-show-all').click();
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
   await page.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
-  await expect(page.locator('#color-dialog').getByRole('button', { name: 'HSL', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.color-window').getByRole('button', { name: 'HSL', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('#color-preview-value')).toHaveText('#123456');
 });
 
@@ -702,7 +707,7 @@ test('invalid input cannot apply and source selection survives the picker', asyn
   await page.getByLabel('Hex Color', { exact: true }).fill('not hex');
   await page.getByRole('button', { name: 'Apply Color', exact: true }).click();
   await expect(page.locator('#color-error')).toContainText('hexadecimal');
-  await expect(page.locator('#color-dialog')).toBeVisible();
+  await expect(page.locator('.color-window')).toBeVisible();
   await page.getByLabel('Hex Color', { exact: true }).fill('00ff00');
   await page.getByRole('button', { name: 'Apply Color', exact: true }).click();
   await expect(page.locator('#markdown-source')).toHaveSource('Before <span style="color: #00ff00">Selected</span> After');
@@ -753,12 +758,12 @@ test('HSL and visual sliders update the preview and picker fits light dark and n
   await page.locator('#format-show-all').click();
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
   await page.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
-  await page.locator('#color-dialog').getByRole('button', { name: 'HSL', exact: true }).click();
-  await page.locator('#color-dialog .fui-cp-channels').getByLabel('Hue', { exact: true }).fill('120');
-  await page.locator('#color-dialog .fui-cp-channels').getByLabel('Saturation', { exact: true }).fill('100');
-  await page.locator('#color-dialog .fui-cp-channels').getByLabel('Lightness', { exact: true }).fill('50');
+  await page.locator('.color-window').getByRole('button', { name: 'HSL', exact: true }).click();
+  await page.locator('.color-window .fui-cp-channels').getByLabel('Hue', { exact: true }).fill('120');
+  await page.locator('.color-window .fui-cp-channels').getByLabel('Saturation', { exact: true }).fill('100');
+  await page.locator('.color-window .fui-cp-channels').getByLabel('Lightness', { exact: true }).fill('50');
   await expect(page.locator('#color-preview-value')).toHaveText('#00ff00');
-  const hueSlider = page.locator('#color-dialog').getByRole('slider', { name: 'Hue', exact: true });
+  const hueSlider = page.locator('.color-window').getByRole('slider', { name: 'Hue', exact: true });
   await hueSlider.focus();
   await page.keyboard.press('End');
   await expect(page.locator('#color-preview-value')).toHaveText('#ff0000');
@@ -769,7 +774,7 @@ test('HSL and visual sliders update the preview and picker fits light dark and n
   await expect(page.getByRole('button', { name: 'Apply Color', exact: true })).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.keyboard.press('Escape');
-  await expect(page.locator('#color-dialog')).not.toBeVisible();
+  await expect(page.locator('.color-window')).not.toBeVisible();
   await expect(page.locator('#apply-color')).toHaveAttribute('data-color', '#e6a050');
 });
 
@@ -1441,9 +1446,7 @@ test('Editor fonts follow prose, accept a Source override and respect explicit N
   await setSource(page, 'Plain text');
   const choose = async (label, family) => {
     await page.keyboard.press('Control+,');
-    const field = page.getByLabel(label, { exact: true });
-    await field.fill(family);
-    await field.press('Tab');
+    await chooseOption(page, label, family);
     await page.keyboard.press('Escape');
   };
   await choose('Prose Font', 'Georgia');
@@ -1464,19 +1467,19 @@ test('Editor fonts follow prose, accept a Source override and respect explicit N
 });
 
 test('Settings dialog opens from the gear and Ctrl+, without loading at startup, and General stays in sync with the header', async ({ page }) => {
-  const settingsRequested = () => page.evaluate(() => performance.getEntriesByType('resource').some(entry => /settings-dialog|markdownlint-config-schema|lint-project-config/.test(entry.name)));
+  const settingsRequested = () => page.evaluate(() => performance.getEntriesByType('resource').some(entry => /settings-dialog|markdownlint-config-schema|lint-project-config|react|color-window|whats-new-window/.test(entry.name)));
   expect(await settingsRequested()).toBe(false);
   const dialog = page.locator('#settings-dialog');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole('tab', { name: 'General' })).toHaveAttribute('aria-selected', 'true');
-  await dialog.getByRole('group', { name: 'BBCode Dialect' }).getByRole('button', { name: 'Steam' }).click();
-  await dialog.getByRole('group', { name: 'Editor Width' }).getByRole('button', { name: 'Full' }).click();
-  await dialog.getByRole('group', { name: 'Document Outline' }).getByRole('button', { name: 'Dock' }).click();
+  await dialog.getByRole('radiogroup', { name: 'BBCode Dialect' }).getByRole('radio', { name: 'Steam' }).click();
+  await dialog.getByRole('radiogroup', { name: 'Editor Width' }).getByRole('radio', { name: 'Full' }).click();
+  await dialog.getByRole('radiogroup', { name: 'Document Outline' }).getByRole('radio', { name: 'Dock' }).click();
   await expect(page.locator('#target-steam')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('#viewport-full')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('#outline-docked')).toHaveAttribute('aria-pressed', 'true');
-  await expect(dialog.getByRole('group', { name: 'Editor Width' }).getByRole('button', { name: 'Full' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(dialog.getByRole('radiogroup', { name: 'Editor Width' }).getByRole('radio', { name: 'Full' })).toHaveAttribute('aria-checked', 'true');
   await expect.poll(() => page.evaluate(() => [window.testDesktop.session?.bbcodeTarget, window.testDesktop.session?.viewportWidth, window.testDesktop.session?.outlineMode].join())).toBe('steam,full,docked');
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
@@ -1488,9 +1491,9 @@ test('Settings dialog opens from the gear and Ctrl+, without loading at startup,
   await page.getByRole('textbox', { name: 'Visual Markdown Editor' }).click();
   await page.keyboard.press('Control+,');
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole('group', { name: 'BBCode Dialect' }).getByRole('button', { name: 'Nexus' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(dialog.getByRole('group', { name: 'Editor Width' }).getByRole('button', { name: 'Page' })).toHaveAttribute('aria-pressed', 'true');
-  await dialog.getByRole('button', { name: 'Close Settings' }).click();
+  await expect(dialog.getByRole('radiogroup', { name: 'BBCode Dialect' }).getByRole('radio', { name: 'Nexus' })).toHaveAttribute('aria-checked', 'true');
+  await expect(dialog.getByRole('radiogroup', { name: 'Editor Width' }).getByRole('radio', { name: 'Page' })).toHaveAttribute('aria-checked', 'true');
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(dialog).toBeHidden();
 });
 
@@ -1516,13 +1519,13 @@ test('Fuzen-Kit owns one reversible theme reveal and skips it with reduced motio
   expect(await page.evaluate(() => window.testDesktop.reveals)).toBe(1);
 
   await page.keyboard.press('Control+,');
-  const theme = page.getByRole('group', { name: 'Theme', exact: true });
-  await theme.getByRole('button', { name: 'Dark' }).click();
+  const theme = page.getByRole('radiogroup', { name: 'Theme', exact: true });
+  await theme.getByRole('radio', { name: 'Dark' }).click();
   await expect(rim).toHaveCount(1);
   await expect(button).toHaveAttribute('data-theme-choice', 'dark');
   await expect(rim).toHaveCount(0);
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await theme.getByRole('button', { name: 'Auto' }).click();
+  await theme.getByRole('radio', { name: 'Auto' }).click();
   await expect(button).toHaveAttribute('data-theme-choice', 'auto');
   expect(await page.evaluate(() => window.testDesktop.reveals)).toBe(2);
 });
@@ -1532,14 +1535,14 @@ test('Settings Theme choice reads and saves the native preference', async ({ pag
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   const dialog = page.locator('#settings-dialog');
-  const theme = dialog.getByRole('group', { name: 'Theme' });
+  const theme = dialog.getByRole('radiogroup', { name: 'Theme' });
   await page.keyboard.press('Control+,');
-  await expect(theme.getByRole('button', { name: 'Dark' })).toHaveAttribute('aria-pressed', 'true');
-  await theme.getByRole('button', { name: 'Light' }).click();
-  await expect(theme.getByRole('button', { name: 'Light' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(theme.getByRole('radio', { name: 'Dark' })).toHaveAttribute('aria-checked', 'true');
+  await theme.getByRole('radio', { name: 'Light' }).click();
+  await expect(theme.getByRole('radio', { name: 'Light' })).toHaveAttribute('aria-checked', 'true');
   expect(await page.evaluate(() => window.testDesktop.theme)).toBe('light');
-  await theme.getByRole('button', { name: 'Auto' }).click();
-  await expect(theme.getByRole('button', { name: 'Auto' })).toHaveAttribute('aria-pressed', 'true');
+  await theme.getByRole('radio', { name: 'Auto' }).click();
+  await expect(theme.getByRole('radio', { name: 'Auto' })).toHaveAttribute('aria-checked', 'true');
   expect(await page.evaluate(() => window.testDesktop.theme)).toBe('auto');
   expect(await page.evaluate(() => window.testDesktop.session?.theme)).toBeUndefined();
 });
@@ -1594,10 +1597,10 @@ test('title bar maximizes, minimizes and closes through the close guard, and its
   await expect(themeButton).toHaveAttribute('data-theme-choice', 'auto');
   await expect.poll(() => page.evaluate(() => window.testDesktop.theme)).toBe('auto');
   await page.keyboard.press('Control+,');
-  await expect(page.locator('#settings-dialog').getByRole('group', { name: 'Theme' }).getByRole('button', { name: 'Auto' })).toHaveAttribute('aria-pressed', 'true');
-  await page.locator('#settings-dialog').getByRole('group', { name: 'Theme' }).getByRole('button', { name: 'Dark' }).click();
+  await expect(page.locator('#settings-dialog').getByRole('radiogroup', { name: 'Theme' }).getByRole('radio', { name: 'Auto' })).toHaveAttribute('aria-checked', 'true');
+  await page.locator('#settings-dialog').getByRole('radiogroup', { name: 'Theme' }).getByRole('radio', { name: 'Dark' }).click();
   await expect(themeButton).toHaveAttribute('data-theme-choice', 'dark');
-  await page.getByRole('button', { name: 'Close Settings' }).click();
+  await page.locator('#settings-dialog').getByRole('button', { name: 'Close', exact: true }).click();
 
   // Close goes through the app's close path: the unsaved draft is kept for recovery, then the window closes.
   await setSource(page, 'Unsaved work');
@@ -1676,24 +1679,24 @@ test('Linting settings toggle rules, set Error severity, clamp timing, open docs
   const dialog = page.locator('#settings-dialog');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await dialog.getByRole('tab', { name: 'Linting' }).click();
-  await expect(dialog.getByRole('checkbox', { name: 'Enable Markdown Linting' })).toBeChecked();
+  await expect(dialog.getByRole('switch', { name: 'Enable Markdown Linting' })).toBeChecked();
   await dialog.getByRole('searchbox', { name: 'Search Rules' }).fill('no-missing-space-atx');
   await expect(dialog.locator('.rule-card')).toHaveCount(1);
   await dialog.getByRole('checkbox', { name: 'Enable MD018' }).uncheck();
   await expect(page.locator('#lint-list .lint-code')).toHaveText(['MD032', 'MD004']);
 
   await dialog.getByRole('searchbox', { name: 'Search Rules' }).fill('MD004');
-  await dialog.getByRole('combobox', { name: 'MD004 Severity' }).selectOption('error');
+  await chooseOption(page, 'MD004 Severity', 'Error');
   await expect(page.locator('#lint-tab-count')).toHaveClass(/has-errors/);
   await expect(page.locator('#lint-summary')).toHaveText('1 Error · 2 Warnings');
   await dialog.getByRole('button', { name: 'Open MD004 Documentation' }).click();
   await expect.poll(() => page.evaluate(() => window.testDesktop.openedUrls.at(-1))).toMatch(/md004\.md$/);
 
   await dialog.getByRole('searchbox', { name: 'Search Rules' }).fill('');
-  await dialog.getByRole('combobox', { name: 'Category' }).selectOption('Headings');
+  await chooseOption(page, 'Category', 'Headings');
   await expect(dialog.locator('.rule-card[data-rule="MD004"]')).toHaveCount(0);
   await expect(dialog.locator('.rule-card[data-rule="MD001"]')).toHaveCount(1);
-  await dialog.getByRole('combobox', { name: 'Category' }).selectOption('');
+  await chooseOption(page, 'Category', 'All Categories');
   await dialog.getByRole('checkbox', { name: 'Only Modified' }).check();
   await expect(dialog.locator('.rule-card')).toHaveCount(2);
   await expect(dialog.locator('.settings-rule-count')).toHaveText('2 Rules');
@@ -1718,7 +1721,7 @@ test('Linting settings toggle rules, set Error severity, clamp timing, open docs
   await dialog.getByRole('button', { name: 'Reset MD018' }).click();
   await expect(dialog.getByRole('checkbox', { name: 'Enable MD018' })).toBeChecked();
   await expect(page.locator('#lint-list .lint-code')).toHaveText(['MD018', 'MD032', 'MD004']);
-  await dialog.getByRole('combobox', { name: 'Preset' }).selectOption('markdownlint');
+  await chooseOption(page, 'Preset', 'markdownlint Default');
   await expect.poll(() => page.evaluate(() => window.testDesktop.session?.lint?.preset)).toBe('markdownlint');
 });
 
@@ -1765,7 +1768,7 @@ test('nearest project .markdownlint.jsonc with extends uses project as base and 
 
   // Turning Use Project Config off falls back to the app preset and unlocks Preset selector.
   await dialog.getByRole('searchbox', { name: 'Search Rules' }).fill('');
-  await dialog.getByRole('checkbox', { name: /Use Project Config/ }).uncheck();
+  await dialog.getByRole('switch', { name: /Use Project Config/ }).uncheck();
   await expect(dialog.getByRole('combobox', { name: 'Preset' })).toBeEnabled();
   await expect(page.locator('#lint-list .lint-code')).toHaveText(['MD018', 'MD032', 'MD004']);
 });
@@ -1823,11 +1826,11 @@ test('inline markers mark Hybrid blocks, underline the active block with a Fix t
   await page.keyboard.press('Control+,');
   const dialog = page.locator('#settings-dialog');
   await dialog.getByRole('tab', { name: 'Linting' }).click();
-  await dialog.getByRole('checkbox', { name: /Show Inline Markers/ }).uncheck();
+  await dialog.getByRole('switch', { name: /Show Inline Markers/ }).uncheck();
   await expect.poll(() => page.evaluate(() => window.testDesktop.session?.lint?.markers)).toBe(false);
   await expect(page.locator('.tiptap .lint-block')).toHaveCount(0);
   await expect(page.locator('.outline-problem-tick')).toHaveCount(0);
-  await dialog.getByRole('checkbox', { name: /Show Inline Markers/ }).check();
+  await dialog.getByRole('switch', { name: /Show Inline Markers/ }).check();
   await expect(page.locator('.tiptap li.lint-block')).not.toHaveCount(0);
 });
 
@@ -1852,7 +1855,7 @@ test('MD009 setting keeps warnings deferred and leaves spaces intact when disabl
   await page.keyboard.press('Control+,');
   const dialog = page.locator('#settings-dialog');
   await dialog.getByRole('tab', { name: 'Linting' }).click();
-  const setting = dialog.getByRole('checkbox', { name: /Fix Trailing Spaces/ });
+  const setting = dialog.getByRole('switch', { name: /Fix Trailing Spaces/ });
   await expect(setting).toBeChecked();
   await setting.uncheck();
   await page.keyboard.press('Escape');
@@ -1956,7 +1959,7 @@ test('BBCode export warnings appear as their own Lint group, follow the dialect,
   await expect(list.locator('.lint-section-heading')).toHaveCount(0);
   await page.keyboard.press('Control+,');
   await dialog.getByRole('tab', { name: 'Linting' }).click();
-  await dialog.getByRole('combobox', { name: 'BBCode Export Warnings' }).selectOption('all');
+  await chooseOption(page, 'BBCode Export Warnings', 'All Markdown Files');
   await page.keyboard.press('Escape');
   await expect(list.locator('.lint-section-heading')).toHaveText('BBCode (Nexus)');
   await expect(list.locator('.lint-code')).toHaveText(['BB-NEXUS-TASK']);
@@ -1970,7 +1973,7 @@ test('BBCode export warnings appear as their own Lint group, follow the dialect,
 
   await page.keyboard.press('Control+,');
   await dialog.getByRole('tab', { name: 'Linting' }).click();
-  await dialog.getByRole('combobox', { name: 'BBCode Export Warnings' }).selectOption('off');
+  await chooseOption(page, 'BBCode Export Warnings', 'Off');
   await expect.poll(() => page.evaluate(() => window.testDesktop.session?.lint?.bbcodeScope)).toBe('off');
   await expect(list.locator('.lint-section-heading')).toHaveCount(0);
   await expect(list).toContainText('No problems in this document.');
@@ -2283,7 +2286,7 @@ test('the Visual fix fallback offers Don\'t Show This Again and Settings > Promp
   await page.keyboard.press('Control+,');
   const dialog = page.locator('#settings-dialog');
   await dialog.getByRole('tab', { name: 'Prompts' }).click();
-  const show = dialog.getByRole('checkbox', { name: 'Show Fix in Visual Mode' });
+  const show = dialog.getByRole('switch', { name: 'Show Fix in Visual Mode' });
   await expect(show).not.toBeChecked();
   await expect(dialog).toContainText('Skipped: answers Fix Anyway automatically.');
   await show.check();
@@ -2435,9 +2438,9 @@ test('Windows virtual-key shortcuts respect split Ctrl layouts like BEPO azerty-
   await expect(page.locator('.tiptap p')).toHaveCount(2);
 
   await dispatchCtrl('.tiptap', ',', 71, false, 'KeyG');
-  await expect(page.locator('#settings-dialog')).not.toHaveAttribute('open', '');
+  await expect(page.locator('#settings-dialog')).toBeHidden();
   await dispatchCtrl('.tiptap', 'q', 188, false, 'KeyM');
-  await expect(page.locator('#settings-dialog')).toHaveAttribute('open', '');
+  await expect(page.locator('#settings-dialog')).toBeVisible();
   await page.keyboard.press('Escape');
 
   await dispatchCtrl('.tiptap', 'w', 186, false, 'BracketRight');
@@ -2511,7 +2514,7 @@ test('Windows virtual-key shortcuts respect split Ctrl layouts like BEPO azerty-
   await dispatchCtrl('.hybrid-source .cm-content', 'W', 186, true, 'BracketRight');
   await expect(page.getByRole('tablist', { name: 'Documents' }).getByRole('tab')).toHaveCount(1);
   await dispatchCtrl('.hybrid-source .cm-content', 'q', 188, false, 'KeyM');
-  await expect(page.locator('#settings-dialog')).toHaveAttribute('open', '');
+  await expect(page.locator('#settings-dialog')).toBeVisible();
   await page.keyboard.press('Escape');
 
   await dispatchCtrl('.hybrid-source .cm-content', 'w', 186, false, 'BracketRight');
@@ -2615,7 +2618,7 @@ test('What\'s New opens from Settings About, Command Palette, and post-update st
   await expect(page.getByText('Keep Data Beside App')).toBeVisible();
   await expect(page.locator('#settings-dialog').getByRole('button', { name: 'Open Folder', exact: true })).toBeVisible();
   await page.getByRole('button', { name: "What's New", exact: true }).click();
-  const modal = page.locator('.fui-modal');
+  const modal = page.locator('#whats-new-window .fui-modal');
   await expect(modal).toBeVisible();
   await expect(modal).toContainText('Markdown BBCode Changelog');
   await page.keyboard.press('Escape');
@@ -2768,7 +2771,7 @@ test('Markdown, Nexus and Steam keep their padding and click targets at every ra
 
 test('Custom editor width applies to both panes and switching back restores Page', async ({ page }) => {
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('group', { name: 'Editor Width' }).getByRole('button', { name: 'Custom' }).click();
+  await page.getByRole('radiogroup', { name: 'Editor Width' }).getByRole('radio', { name: 'Custom' }).click();
   const field = page.getByRole('spinbutton', { name: 'Custom Width' });
   await expect(field).toHaveValue('1000');
   await field.fill('640');
@@ -2818,7 +2821,7 @@ test('View menu offers a Custom Width stepper that stays in sync with Settings',
   await page.keyboard.press('Control+,');
   const settingsField = page.locator('#settings-dialog').getByRole('spinbutton', { name: 'Custom Width' });
   await expect(settingsField).toHaveValue('640');
-  const increase = page.locator('#settings-dialog .fui-stepper-btn--inc');
+  const increase = page.locator('#settings-dialog .settings-row', { hasText: 'Custom Width' }).locator('.fui-stepper-btn--inc');
   await increase.hover();
   await page.mouse.down();
   await expect.poll(async () => Number(await settingsField.inputValue())).toBeGreaterThan(670);
@@ -3685,7 +3688,7 @@ test('the Properties panel collapses, remembers its state and follows the settin
   await page.getByRole('button', { name: 'Visual', exact: true }).click();
   await page.locator('.tiptap').click();
   await page.keyboard.press('Control+,');
-  await page.locator('#settings-dialog').getByRole('button', { name: 'Expanded', exact: true }).click();
+  await page.locator('#settings-dialog').getByRole('radio', { name: 'Expanded', exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.testDesktop.session?.propertiesPanel?.behavior)).toBe('expanded');
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
@@ -4233,7 +4236,7 @@ test('closing active tab activates MRU tab and Settings Tab Close Button toggles
 
   // Settings -> General -> Tab Close Button = Off removes close buttons cleanly while middle-click/Ctrl+W still work.
   await page.keyboard.press('Control+,');
-  await page.locator('#settings-dialog').getByRole('group', { name: 'Tab Close Button' }).getByRole('button', { name: 'Off', exact: true }).click();
+  await page.locator('#settings-dialog').getByRole('radiogroup', { name: 'Tab Close Button' }).getByRole('radio', { name: 'Off', exact: true }).click();
   await page.keyboard.press('Escape');
   await expect(page.locator('#tabs')).toHaveAttribute('data-tab-close', 'off');
   await expect(page.locator('#tabs .close-tab')).toHaveCount(0);
@@ -4480,7 +4483,7 @@ test('tab hover close button overlays without changing tab width vs Off mode', a
   expect(hoveredWidth).toBe(idleWidth);
 
   await page.keyboard.press('Control+,');
-  await page.locator('#settings-dialog').getByRole('group', { name: 'Tab Close Button' }).getByRole('button', { name: 'Off', exact: true }).click();
+  await page.locator('#settings-dialog').getByRole('radiogroup', { name: 'Tab Close Button' }).getByRole('radio', { name: 'Off', exact: true }).click();
   await page.keyboard.press('Escape');
   const offWidth = await tabGroup.evaluate(el => el.offsetWidth);
   expect(Math.abs(idleWidth - offWidth)).toBeLessThanOrEqual(1);
@@ -4588,7 +4591,7 @@ test('Ligatures support Aesthetic (default) and Replace (with Backspace revert) 
 
   // Switch to Replace in Settings > General, type <->, confirm ASCII -> unicode and Backspace reverts.
   await page.keyboard.press('Control+,');
-  await page.locator('#settings-dialog').getByRole('group', { name: 'Ligatures' }).getByRole('button', { name: 'Replace', exact: true }).click();
+  await page.locator('#settings-dialog').getByRole('radiogroup', { name: 'Ligatures' }).getByRole('radio', { name: 'Replace', exact: true }).click();
   await page.keyboard.press('Escape');
 
   await setSource(page, '');
@@ -4877,11 +4880,11 @@ test('MDBB-013 & MDBB-014: toolbar, bubble bar, and dialog share 12 named swatch
   await expect(toolbarMenu).toBeHidden();
   await expect(page.locator('.tiptap p:nth-child(1) span')).toHaveCSS('color', 'rgb(220, 76, 76)');
 
-  // 2. Save a custom color in #color-dialog -> appears in dialog, toolbar dropdown, and Bubble Bar, and persists across reload.
+  // 2. Save a custom color in the Text Color window -> appears there, toolbar dropdown, and Bubble Bar, and persists across reload.
   await selectText(page, '.tiptap p:nth-child(2)', true);
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
   await toolbarMenu.getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
-  const dialog = page.locator('#color-dialog');
+  const dialog = page.locator('.color-window');
   await expect(dialog).toBeVisible();
   await page.getByLabel('Hex Color', { exact: true }).fill('#2a6f97');
   await page.getByLabel('Swatch Name', { exact: true }).fill('Ocean');
@@ -4910,7 +4913,7 @@ test('MDBB-013 & MDBB-014: toolbar, bubble bar, and dialog share 12 named swatch
   await bubbleSaved.click();
   await expect(page.locator('.tiptap p:nth-child(3) span')).toHaveCSS('color', 'rgb(42, 111, 151)');
 
-  // 3. Enforce 12-swatch limit inside #color-dialog, then remove via right-click menu and hover remove button.
+  // 3. Enforce 12-swatch limit there, then remove via right-click menu and hover remove button.
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
   await toolbarMenu.getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
   for (let i = 1; i <= 11; i++) {
@@ -4924,9 +4927,9 @@ test('MDBB-013 & MDBB-014: toolbar, bubble bar, and dialog share 12 named swatch
   await page.getByRole('button', { name: 'Save Swatch', exact: true }).click();
   await expect(page.locator('#color-error')).toContainText('Maximum 12');
 
-  // Right-click Remove Saved Color renders in dialog top layer and removes swatch cleanly.
+  // Right-click Remove Saved Color shows over the window and removes swatch cleanly.
   await dialog.locator('.color-saved-grid .color-swatch[aria-label="Ocean"]').click({ button: 'right' });
-  const removeItem = dialog.locator('.popup-menu').getByRole('menuitem', { name: 'Remove Saved Color', exact: true });
+  const removeItem = page.locator('.popup-menu').getByRole('menuitem', { name: 'Remove Saved Color', exact: true });
   await expect(removeItem).toBeVisible();
   await removeItem.click();
   await expect(dialog.locator('.color-saved-grid .color-swatch[aria-label="Ocean"]')).toHaveCount(0);
@@ -5477,8 +5480,7 @@ test('MDBB-044: Toggle Line Numbers works across Source, Hybrid, and Visual mode
   // Settings > General reflects the toggle cleanly.
   await page.keyboard.press('Control+,');
   const settingsDialog = page.locator('#settings-dialog');
-  const lineNumbersGroup = settingsDialog.getByRole('group', { name: 'Line Numbers' });
-  await expect(lineNumbersGroup.getByRole('button', { name: 'On' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(settingsDialog.getByRole('switch', { name: 'Line Numbers' })).toBeChecked();
   await page.keyboard.press('Escape');
 
   // Hybrid mode: inactive previews show front-matter-offset block start lines; active block uses CM6 offset lineNumbers().
@@ -5582,9 +5584,9 @@ test('MDBB-042: Settings Auto-Sync .mdbbcode To .txt defaults off, persists, and
 
   await page.keyboard.press('Control+,');
   const settingsDialog = page.locator('#settings-dialog');
-  const autoSyncGroup = settingsDialog.getByRole('group', { name: 'Auto-Sync .mdbbcode To .txt' });
-  await expect(autoSyncGroup.getByRole('button', { name: 'Off' })).toHaveAttribute('aria-pressed', 'true');
-  await autoSyncGroup.getByRole('button', { name: 'On' }).click();
+  const autoSync = settingsDialog.getByRole('switch', { name: 'Auto-Sync .mdbbcode To .txt' });
+  await expect(autoSync).not.toBeChecked();
+  await autoSync.click();
   await expect.poll(() => page.evaluate(() => window.testDesktop.session?.autoSyncMdbbcodeTxt)).toBe(true);
   await page.keyboard.press('Escape');
   await expect.poll(() => page.evaluate(() => window.testDesktop.files['C:\\Mod\\default.txt']?.content)).toBe('[size=6][b]Auto[/b][/size]');
@@ -6078,4 +6080,51 @@ test('MDBB-069: image alignment icon pill, side-edge resize/reset, and lazy 3B l
   await hybridPill.getByRole('button', { name: 'Align Right', exact: true }).click();
   await page.getByRole('button', { name: 'Source', exact: true }).click();
   await expect(page.getByRole('textbox', { name: 'Markdown Source' })).toHaveSource(/<div style="text-align: right">[\s\S]*!\[Second Shot\]\(https:\/\/img\.test\/two\.svg\)/);
+});
+
+// ==> React Windows <==
+test('a React window keeps typing out of the document, and Escape closes an open dropdown before the window', async ({ page }) => {
+  await setSource(page, 'Untouched');
+  await page.keyboard.press('Control+,');
+  const dialog = page.locator('#settings-dialog');
+  await dialog.getByRole('combobox', { name: 'Prose Font', exact: true }).click();
+  const fonts = page.locator('.fui-select-option');
+  await page.keyboard.type('Geor');
+  await expect(fonts).toHaveText(['Georgia']);
+  await page.keyboard.press('Escape');
+  await expect(fonts).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(page.locator('#markdown-source')).toHaveSource('Untouched');
+
+  await page.locator('#format-show-all').click();
+  await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
+  await page.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
+  await expect(page.getByLabel('Hex Color', { exact: true })).toBeFocused();
+  await page.keyboard.type('123');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.color-window')).toBeHidden();
+  await expect(page.locator('#markdown-source')).toHaveSource('Untouched');
+});
+
+test('a React window that fails closes by itself, and the document still saves', async ({ page }) => {
+  await setSource(page, 'Before');
+  await saveDraft(page, 'C:\\Safe.md');
+  // The General page can't draw this answer, which stands for any bug in it.
+  await page.evaluate(() => {
+    const original = window.__TAURI_INTERNALS__.invoke;
+    window.__TAURI_INTERNALS__.invoke = (command, options) => command === 'get_file_associations_status' ? Promise.resolve({}) : original(command, options);
+  });
+  await page.keyboard.press('Control+,');
+  await expect(page.locator('#notice-text')).toBeVisible();
+  await expect(page.locator('#settings-dialog')).toBeHidden();
+  await expect(page.locator('#notice-text')).toContainText('That window had a problem and closed');
+  await page.locator('#markdown-source').fill('After');
+  await expect.poll(() => page.evaluate(() => window.testDesktop.files['C:\\Safe.md'].content)).toBe('After');
+  // The other windows still open.
+  await page.locator('#format-show-all').click();
+  await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
+  await page.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
+  await expect(page.locator('.color-window')).toBeVisible();
 });

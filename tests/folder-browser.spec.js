@@ -708,7 +708,7 @@ test('@ and [[ workspace file linking, Settings depth/up controls, colorful icon
   // Visual lint gutter clearance check + screenshot capture.
   await page.keyboard.press('Control+,');
   await page.locator('#settings-tab-linting').click();
-  await page.locator('#settings-lint-enabled').check();
+  await page.getByRole('switch', { name: 'Enable Markdown Linting' }).check();
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Source', exact: true }).click();
   await page.locator('#markdown-source').fill('# H1\n\n#BadHeading\n\n-   Extra bullet space  \n');
@@ -1114,10 +1114,10 @@ test('MDBB-002: Collapse Siblings toggle collapses siblings at every nesting lev
   await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await expect(page.getByRole('button', { name: 'Collapse Sibling Folders', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  const group = page.getByRole('group', { name: 'Collapse Sibling Folders', exact: true });
-  await expect(group.getByRole('button', { name: 'On', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await group.getByRole('button', { name: 'Off', exact: true }).click();
-  await page.getByRole('button', { name: 'Close Settings', exact: true }).click();
+  const collapse = page.getByRole('switch', { name: 'Collapse Sibling Folders', exact: true });
+  await expect(collapse).toBeChecked();
+  await collapse.click();
+  await page.locator('#settings-dialog').getByRole('button', { name: 'Close', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Collapse Sibling Folders', exact: true })).toHaveAttribute('aria-pressed', 'false');
 });
 
@@ -1363,7 +1363,7 @@ test('local Markdown and wiki links show unified hover excerpt cards across Visu
   // Settings > General > Link Hover Previews = Off suppresses excerpt while keeping action bar.
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const dialog = page.locator('#settings-dialog');
-  await dialog.getByRole('group', { name: 'Link Hover Previews' }).getByRole('button', { name: 'Off' }).click();
+  await dialog.getByRole('switch', { name: 'Link Hover Previews' }).click();
   await expect.poll(() => page.evaluate(() => window.fsMock.session?.preferences?.linkHoverPreviews)).toBe(false);
   await page.keyboard.press('Escape');
   await page.locator('.hybrid-preview a', { hasText: 'Install' }).hover();

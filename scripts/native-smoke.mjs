@@ -113,7 +113,7 @@ try {
   await page.getByRole('button', { name: 'Apply Color', exact: true }).click();
   await page.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
   await page.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
-  await page.locator('#color-dialog').getByRole('button', { name: 'RGB', exact: true }).click();
+  await page.locator('.color-window').getByRole('button', { name: 'RGB', exact: true }).click();
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await page.screenshot({ path: 'test-results/native-window.png' });
   await page.evaluate(() => window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event: 'request-close', payload: null }));
@@ -145,8 +145,8 @@ try {
   await expect(restartedPage.locator('#apply-color')).toHaveAttribute('data-color', '#123456');
   await restartedPage.getByRole('button', { name: 'Choose Text Color', exact: true }).click();
   await restartedPage.locator('#toolbar-color-menu').getByRole('menuitem', { name: 'Choose Color…', exact: true }).click();
-  await expect(restartedPage.locator('#color-dialog').getByRole('button', { name: 'RGB', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await expect(restartedPage.locator('#color-dialog .fui-cp-channels').getByLabel('Red', { exact: true })).toHaveValue('18');
+  await expect(restartedPage.locator('.color-window').getByRole('button', { name: 'RGB', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(restartedPage.locator('.color-window .fui-cp-channels').getByLabel('Red', { exact: true })).toHaveValue('18');
   await restartedPage.getByRole('button', { name: 'Cancel', exact: true }).click();
   await restartedPage.evaluate(() => window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event: 'request-close', payload: null }));
   await restartedExit;

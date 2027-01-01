@@ -1,4 +1,5 @@
 // ==> Section 1 - Block Units, Aliases And Conversion <==
+import { isDialogOpen } from './open-dialogs.js';
 import { setButtonIcon, setMenuItemLabel } from './icons.js';
 import { blockHighlightPluginKey, liftListItemInTr, parseMarkdown, serializeMarkdown } from './markdown.js';
 import { installBlockClipboard } from './block-clipboard.js';
@@ -360,7 +361,7 @@ export class BlockControls {
     this.multiBar = this.createMultiBar();
     this.removeClipboard = installBlockClipboard({
       active: target => this.selectedIndices.size && this.editor.isEditable && this.menu.hidden &&
-        !document.querySelector('dialog[open]') && !this.isExternalInputTarget(target),
+        !isDialogOpen() && !this.isExternalInputTarget(target),
       serialize: () => this.clipboardSelection(),
       cut: () => this.deleteSelected(),
       paste: text => {
@@ -1046,7 +1047,7 @@ export class BlockControls {
       && this.editor.isEditable
       && this.menu.hidden
       && !this.selectedIndices.size
-      && !document.querySelector('dialog[open]')
+      && !isDialogOpen()
     ) {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -1515,7 +1516,7 @@ export class BlockControls {
       isTurnIntoShortcut(event)
       && !event.defaultPrevented
       && this.editor.isEditable
-      && !document.querySelector('dialog[open]')
+      && !isDialogOpen()
       && !this.isExternalInputTarget(event.target)
       && (this.editor.view.dom.contains(event.target) || this.menu.contains(event.target) || this.selectedIndices.size)
     ) {
@@ -1528,7 +1529,7 @@ export class BlockControls {
       this.selectedIndices.size
       && this.menu.hidden
       && this.editor.isEditable
-      && !document.querySelector('dialog[open]')
+      && !isDialogOpen()
       && !this.isExternalInputTarget(event.target)
     ) {
       if (event.key === 'Escape') {
@@ -1577,7 +1578,7 @@ export class BlockControls {
         return;
       }
     }
-    if (!this.menu.hidden && event.key === 'Escape' && !document.querySelector('dialog[open]')) {
+    if (!this.menu.hidden && event.key === 'Escape' && !isDialogOpen()) {
       event.preventDefault(); event.stopPropagation();
       if (this.calloutSubmenu) {
         this.closeCalloutSubmenu();

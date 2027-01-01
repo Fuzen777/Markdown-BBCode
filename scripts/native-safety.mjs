@@ -57,7 +57,15 @@ await rm(copiesFolder, { recursive: true, force: true });
 try {
   const typed = join(folder, 'Typed.md');
   await writeFile(typed, original);
-  await withApp(typed, async ({ type, requestClose, closed }) => {
+  await withApp(typed, async ({ page, type, requestClose, closed }) => {
+    // The React windows load from the app's own files, under its content security policy.
+    await page.keyboard.press('Control+,');
+    for (const name of ['Style Presets', 'Linting', 'Prompts', 'About']) await page.getByRole('tab', { name, exact: true }).click();
+    await page.getByRole('button', { name: "What's New", exact: true }).click();
+    await expect(page.locator('#whats-new-window')).toContainText('Changelog');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#whats-new-window')).toBeHidden();
+    console.log("✓ Settings and What's New open");
     await type('New ');
     await requestClose();
     expect(await closed(5000)).toBe(true);

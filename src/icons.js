@@ -13,12 +13,16 @@ export function setButtonIcon(button, name, label, tooltip = label) {
   button.removeAttribute('title');
 }
 
+/** The icon's SVG, without the title that would show as a native tooltip. */
+export function iconMarkup(name) {
+  return symbols[`./assets/icons/${name}.svg`].replace(/<title>.*?<\/title>/s, '');
+}
+
 export function createIcon(name) {
   const symbol = document.createElement('span');
   symbol.className = 'material-icon';
   symbol.setAttribute('aria-hidden', 'true');
-  symbol.innerHTML = symbols[`./assets/icons/${name}.svg`];
-  symbol.querySelector('title')?.remove();
+  symbol.innerHTML = iconMarkup(name);
   return symbol;
 }
 

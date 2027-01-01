@@ -905,7 +905,7 @@ ${styled.replace('Door Modes', 'Settings')}
   const row = page.locator('.settings-preset-row');
   await expect(row.locator('.settings-preset-name')).toHaveValue('Enshrouded H3');
   await expect(row.locator('.settings-hint')).toHaveText('Bold · #e6a050 · Comic Sans MS');
-  await row.getByRole('button', { name: 'Steam', exact: true }).click();
+  await row.getByRole('radio', { name: 'Steam', exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.hybridDesktop.stylePresets.presets[0].flavor)).toBe('steam');
   await page.keyboard.press('Escape');
   await page.locator('.hybrid-block:not(.blank-block)').nth(2).hover();

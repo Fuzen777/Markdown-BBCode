@@ -1,15 +1,13 @@
-// ==> Section 1 - Shared What's New, Changelog, Updater & Data Location (@fuzen/ui/vanilla) <==
-import changelogMarkdown from '../CHANGELOG.md?raw';
-import icons from 'virtual:fuzen-changelog-icons';
-import { parseChangelog, releasesBetween } from '@fuzen/ui/core';
-import { createDataLocationRow, createWhatsNewAboutCard, mountWhatsNewModal } from '@fuzen/ui/vanilla';
+// ==> Section 1 - What's New, Update Offers And The About Page <==
+// Decides when What's New opens and what it shows. The window and the changelog (whats-new-window.tsx) load the first time they are needed.
 import { showToast } from './toasts.js';
 
 const APP_NAME = 'Markdown BBCode';
 const REPO_URL = 'https://github.com/Fuzen777/Markdown-BBCode';
 const APP_ICON_SVG = '<svg viewBox="240 240 544 544" width="24" height="24" aria-hidden="true"><path d="M442 292 L394 732 M630 292 L582 732 M308 424 H736 M288 600 H716" fill="none" stroke="currentColor" stroke-width="68" stroke-linecap="round"/></svg>';
 
-const allReleases = parseChangelog(changelogMarkdown);
+let windowModule = null;
+const loadWindow = () => (windowModule ??= import('./whats-new-window.tsx'));
 
 function dataLocationStateFromRuntime(info) {
   if (!info?.dataFolder) return null;
@@ -40,9 +38,11 @@ export function createWhatsNewController({
   onOpenExternal,
   onBeforeOpen = () => {},
   onAfterClose = () => {},
+  onError = () => {},
 }) {
   const appName = () => (getRuntimeInfo()?.isDev ? `${APP_NAME} Dev` : APP_NAME);
-  let activeModal = null;
+  let view = null;
+  let opened = false;
   let deferredFocusHandler = null;
 
   const clearDeferredFocus = () => {
@@ -52,39 +52,33 @@ export function createWhatsNewController({
   };
 
   const close = () => {
-    if (!activeModal) return;
-    activeModal.destroy();
-    activeModal = null;
+    if (!opened) return;
+    opened = false;
+    view?.hide();
     onAfterClose();
   };
 
-  const openModal = options => {
-    if (activeModal) {
-      activeModal.destroy();
-      activeModal = null;
-    }
+  const openModal = async options => {
+    opened = true;
     onBeforeOpen();
-    activeModal = mountWhatsNewModal(document.body, {
+    const { WhatsNewWindow } = await loadWindow();
+    view ??= new WhatsNewWindow(error => { close(); onError(error); });
+    // Closed again while it was loading.
+    if (!opened) return;
+    view.show({
       appName: appName(),
       appIcon: APP_ICON_SVG,
       repoUrl: REPO_URL,
       currentVersion: getVersion(),
-      icons,
       onOpenExternal,
       onClose: close,
       ...options,
     });
-    const focusTarget = activeModal.element?.querySelector?.('.fui-btn-icon[aria-label="Close"], .fui-btn-primary, button') || activeModal.element;
-    if (focusTarget) {
-      if (!focusTarget.matches?.('button, a, input, select, textarea, [tabindex]')) focusTarget.tabIndex = -1;
-      focusTarget.focus({ preventScroll: true });
-    }
-    return activeModal;
   };
 
   const openPostUpdate = (releases, previousVersion) => {
     clearDeferredFocus();
-    openModal({
+    return openModal({
       mode: 'post-update',
       releases,
       previousVersion,
@@ -92,20 +86,19 @@ export function createWhatsNewController({
     });
   };
 
-  const openHistory = () => {
-    openModal({
-      mode: 'history',
-      releases: allReleases,
-    });
+  const openHistory = async () => {
+    const { allReleases } = await loadWindow();
+    await openModal({ mode: 'history', releases: allReleases });
   };
 
-  const openUpdateOffer = snapshot => {
+  const openUpdateOffer = async snapshot => {
     const activeSnapshot = snapshot || getUpdaterSnapshot();
     const targetVersion = activeSnapshot?.targetVersion;
     if (!targetVersion || !['available', 'downloading', 'ready', 'failed'].includes(activeSnapshot.phase)) {
       return;
     }
     const notesText = String(activeSnapshot.notes || '').trim();
+    const { parseChangelog } = await loadWindow();
     const parsedNotes = notesText ? parseChangelog(notesText) : [];
     const offerReleases = parsedNotes.length
       ? parsedNotes
@@ -121,7 +114,8 @@ export function createWhatsNewController({
     const sourceLabel = activeSnapshot.sourceLabel || (
       activeSnapshot.copyKind === 'portable' ? 'Portable Release' : 'GitHub Release'
     );
-    const modal = openModal({
+    const showPhase = (phase, details = {}) => view?.update({ offer: { phase, targetVersion, sourceLabel, ...details } });
+    await openModal({
       mode: 'offer',
       releases: offerReleases,
       offer: {
@@ -130,36 +124,16 @@ export function createWhatsNewController({
         sourceLabel,
       },
       onInstallUpdate: async () => {
-        modal.update({
-          offer: {
-            phase: 'downloading',
-            targetVersion,
-            sourceLabel,
-          },
-        });
+        showPhase('downloading');
         try {
           const result = await onApplyUpdate();
           if (result === false) {
-            modal.update({
-              offer: {
-                phase: 'failed',
-                targetVersion,
-                sourceLabel,
-                errorMessage: 'Resolve open conflicts or save errors before installing this update.',
-              },
-            });
+            showPhase('failed', { errorMessage: 'Resolve open conflicts or save errors before installing this update.' });
             return;
           }
           close();
         } catch (error) {
-          modal.update({
-            offer: {
-              phase: 'failed',
-              targetVersion,
-              sourceLabel,
-              errorMessage: error?.message || 'Couldn’t install the update. Try again.',
-            },
-          });
+          showPhase('failed', { errorMessage: error?.message || 'Couldn’t install the update. Try again.' });
         }
       },
     });
@@ -174,6 +148,7 @@ export function createWhatsNewController({
       return;
     }
     if (lastSeen === currentVersion) return;
+    const { allReleases, releasesBetween } = await loadWindow();
     const unseen = releasesBetween(allReleases, lastSeen, currentVersion);
     await updatePrefs({ lastSeenVersion: currentVersion });
     if (!unseen.length) return;
@@ -202,56 +177,27 @@ export function createWhatsNewController({
     }
   };
 
-  const mountAboutSection = container => {
-    const aboutCardSlot = document.createElement('div');
-    container.appendChild(aboutCardSlot);
-
-    let dataLocationHandle = null;
-    const initialLocation = dataLocationStateFromRuntime(getRuntimeInfo());
-    if (getRuntimeInfo()?.isDev) {
-      const hint = document.createElement('p');
-      hint.className = 'settings-hint';
-      hint.textContent = `Every copy of Markdown BBCode Dev on this PC keeps its data in ${getRuntimeInfo().dataFolder}.`;
-      container.appendChild(hint);
-    } else if (initialLocation) {
-      dataLocationHandle = createDataLocationRow({
-        state: initialLocation,
-        onOpenFolder: () => void onOpenDataFolder(),
-        onMoveData: async toLocal => {
-          dataLocationHandle?.update({ busy: true, error: null });
-          try {
-            await onMoveDataLocation(toLocal);
-          } catch (error) {
-            dataLocationHandle?.update({
-              busy: false,
-              error: error?.message || String(error),
-            });
-          }
-        },
-      });
-      container.appendChild(dataLocationHandle.element);
-    }
-
-    const updateUpdater = () => {
-      const prefs = getPrefs();
-      const currentVersion = getVersion();
-      const snapshot = getUpdaterSnapshot();
-      const card = createWhatsNewAboutCard({
+  /** What the About page of Settings shows, and what its buttons do. */
+  const aboutPage = () => {
+    const prefs = getPrefs();
+    const version = getVersion();
+    const info = getRuntimeInfo();
+    const snapshot = getUpdaterSnapshot();
+    return {
+      card: {
         appName: appName(),
         appIcon: APP_ICON_SVG,
-        version: currentVersion,
-        hasUnseen: Boolean(prefs?.lastSeenVersion && prefs.lastSeenVersion !== currentVersion),
+        version,
+        hasUnseen: Boolean(prefs?.lastSeenVersion && prefs.lastSeenVersion !== version),
         autoOpen: prefs?.showAfterUpdate !== false,
-        onOpenWhatsNew: () => openHistory(),
-        onToggleAutoOpen: next => {
-          void updatePrefs({ showAfterUpdate: next });
-        },
-        updater: snapshot && !getRuntimeInfo()?.isDev
+        onOpenWhatsNew: () => void openHistory(),
+        onToggleAutoOpen: next => updatePrefs({ showAfterUpdate: next }),
+        updater: snapshot && !info?.isDev
           ? {
               snapshot,
               idleActivityDetail: 'unsaved conflicts or open dialogs',
               onCheckNow: () => void onCheckForUpdates(),
-              onViewUpdate: () => openUpdateOffer(getUpdaterSnapshot()),
+              onViewUpdate: () => void openUpdateOffer(getUpdaterSnapshot()),
               onDownloadAndInstall: () => void onDownloadUpdate(),
               onCancelDownload: () => void onCancelDownload(),
               onRestartToUpdate: () => void onApplyUpdate(),
@@ -262,27 +208,11 @@ export function createWhatsNewController({
               onChangeMode: mode => void onChangeUpdateMode(mode),
             }
           : undefined,
-      });
-      aboutCardSlot.replaceChildren(card);
-    };
-
-    const updateDataLocation = () => {
-      const nextState = dataLocationStateFromRuntime(getRuntimeInfo());
-      if (dataLocationHandle && nextState) {
-        dataLocationHandle.update({ state: nextState });
-      }
-    };
-
-    updateUpdater();
-
-    return {
-      updateUpdater,
-      updateDataLocation,
-      destroy() {
-        dataLocationHandle?.destroy();
-        dataLocationHandle = null;
-        aboutCardSlot.remove();
       },
+      devDataFolder: info?.isDev ? info.dataFolder : null,
+      dataLocation: info?.isDev ? null : dataLocationStateFromRuntime(info),
+      onMoveDataLocation,
+      onOpenDataFolder: () => void onOpenDataFolder(),
     };
   };
 
@@ -291,8 +221,8 @@ export function createWhatsNewController({
     openPostUpdate,
     openHistory,
     openUpdateOffer,
-    mountAboutSection,
-    isOpen: () => Boolean(activeModal),
+    aboutPage,
+    isOpen: () => opened,
     close,
   };
 }

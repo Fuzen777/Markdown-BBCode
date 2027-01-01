@@ -150,6 +150,7 @@ export function mergeLintConfig(presetConfig, rules = {}) {
 // Effective base config before file-type (.mdbbcode) and per-file YAML overrides:
 // when a read-only project .markdownlint.json(c) is active (and enabled), portable app
 // rule overrides layer on top of it; otherwise the chosen preset is the base.
+/** @param {any} [options] */
 export function resolveBaseLintConfig({ presetConfig, projectConfig = null, useProjectConfig = true, rules = {} } = {}) {
   const base = useProjectConfig && projectConfig ? projectConfig : presetConfig;
   return mergeLintConfig(base, rules);

@@ -1,4 +1,5 @@
 // ==> Section 1 - Hybrid Markdown Editing And Live Preview <==
+import { isDialogOpen } from './open-dialogs.js';
 import { firstLineCenter } from './first-line.js';
 import { EditorState, Compartment, StateEffect, StateField } from '@codemirror/state';
 import { EditorView, keymap, drawSelection, Decoration, lineNumbers } from '@codemirror/view';
@@ -391,7 +392,7 @@ export class HybridEditor {
       if (
         event.key === 'Escape'
         && !this.dragState?.active
-        && !document.querySelector('dialog[open]')
+        && !isDialogOpen()
         && !this.host.querySelector('.hybrid-action-menu, .hybrid-insert-menu, .hybrid-turn-menu')
         && document.activeElement instanceof Element
         && document.activeElement.closest('.hybrid-block-controls > button.block-handle')
@@ -411,7 +412,7 @@ export class HybridEditor {
         isTurnIntoShortcut(event)
         && !event.defaultPrevented
         && !this.readonly
-        && !document.querySelector('dialog[open]')
+        && !isDialogOpen()
         && !this.isExternalInputTarget(event.target)
         && (this.host.contains(event.target) || this.selectedIndices.size)
       ) {
@@ -423,7 +424,7 @@ export class HybridEditor {
       if (
         this.selectedIndices.size
         && !this.code?.hasFocus
-        && !document.querySelector('dialog[open]')
+        && !isDialogOpen()
         && !this.isExternalInputTarget(event.target)
         && !this.host.querySelector('.hybrid-action-menu, .hybrid-insert-menu, .hybrid-turn-menu')
       ) {
@@ -504,7 +505,7 @@ export class HybridEditor {
     this.host.addEventListener('load', this.boundMediaLoad, true);
     this.removeClipboard = installBlockClipboard({
       active: target => this.selectedIndices.size && !this.code?.hasFocus && !this.readonly &&
-        !document.querySelector('dialog[open]') && !this.isExternalInputTarget(target),
+        !isDialogOpen() && !this.isExternalInputTarget(target),
       markdown: () => this.selectedClipboardText(),
       cut: () => this.deleteSelected(),
       paste: text => this.pasteOverSelection(text),

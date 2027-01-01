@@ -16,6 +16,7 @@ import { resolveSyncTargets } from './sync-output.js';
 import { readExplicitBBCodeFormat, isFormatFeatureVisible, syncToolbarDividers } from './format-capabilities.js';
 import { importBBCode } from './bbcode-import.js';
 import { ColorPicker } from './color-picker.js';
+import { isDialogOpen } from './open-dialogs.js';
 import { renderColorSwatches } from './color-swatches.js';
 import { upsertSavedColor, removeSavedColor } from './colors.js';
 import { FindReplaceController } from './find-replace.js';
@@ -213,16 +214,8 @@ function runAction(action) {
 function persist() { return saving.persist(); }
 
 function anyDialogOpen() {
-  return Boolean(
-    elements['choice-dialog']?.open
-    || elements['color-dialog']?.open
-    || elements['image-dialog']?.open
-    || elements['diff-dialog']?.open
-    || elements['settings-dialog']?.open
-    || elements['command-palette']?.open
-    || elements['shortcuts-dialog']?.open
-    || document.querySelector('.fui-backdrop')
-  );
+  // The React windows count from when they start loading.
+  return isDialogOpen() || Boolean(settingsDialog?.isOpen() || colorPicker?.isOpen() || whatsNew?.isOpen());
 }
 
 function activePaneSide() {
@@ -1674,8 +1667,7 @@ async function setViewportWidth(mode, customWidth = store.customWidth) {
   store.customWidth = customWidth;
   store.viewportWidth = next;
   renderViewportWidth();
-  // Redrawing Settings for a new width would replace the stepper while its button is held.
-  if (modeChanged) settingsDialog?.sync();
+  settingsDialog?.sync();
   requestAnimationFrame(() => {
     editor?.refreshLineNumbers?.();
     window.dispatchEvent(new Event('resize'));
@@ -2085,6 +2077,7 @@ async function setLintEnabled(enabled) {
   const next = Boolean(enabled);
   if (store.lint.enabled === next) return;
   store.lint = { ...store.lint, enabled: next };
+  settingsDialog?.sync();
   applyLintEnabled();
   await persist();
 }
@@ -2194,6 +2187,8 @@ async function refreshLintConfig({ recheck = false } = {}) {
 
 async function updateLintSettings(patch) {
   store.lint = normalizeLintSettings({ ...store.lint, ...patch });
+  // At once, so that a number keeps up while its button is held.
+  settingsDialog?.sync();
   applyBBCodeWarningsEnabled();
   await refreshLintConfig();
   updateLint();
@@ -2450,7 +2445,7 @@ function settingsHost() {
         globalError = errorMessage(error);
         render();
       }
-      settingsDialog?.syncFileAssociations?.();
+      settingsDialog?.sync();
       await persist();
     }),
     refreshFileAssociationsStatus: () => refreshFileAssociationsStatus(),
@@ -2459,6 +2454,7 @@ function settingsHost() {
     setEditorFont: (key, family) => runAction(async () => {
       store.preferences[key] = family;
       render();
+      settingsDialog?.sync();
       await persist();
     }),
     setLigatures: mode => runAction(async () => {
@@ -2473,7 +2469,7 @@ function settingsHost() {
     loadPresetConfig: preset => loadPresetConfig(preset),
     loadStylePresets: async () => (await stylePresets()).loadStylePresets(backend),
     saveStylePresets: async presets => (await stylePresets()).saveStylePresets(backend, presets),
-    mountAboutSection: container => whatsNew?.mountAboutSection(container),
+    getAbout: () => whatsNew.aboutPage(),
     openUrl: url => runAction(() => invoke('open_external_url', { url })),
   };
 }
@@ -2502,18 +2498,29 @@ async function setCollapseSiblings(enabled) {
 async function refreshFileAssociationsStatus() {
   try {
     fileAssociationsStatus = await backend.getFileAssociationsStatus(normalizeFileAssociations(store.preferences.fileAssociations));
-    settingsDialog?.syncFileAssociations?.();
+    settingsDialog?.sync();
   } catch { /* ignore status read failures in non-Windows or mock environments */ }
+}
+
+function onDialogClosed() {
+  syncUpdaterBusy();
+  if (!anyDialogOpen()) void drainPendingPaths();
+}
+
+/** A React window failed and closed itself. The document and its saving aren't affected. */
+function showWindowError(error) {
+  globalError = `That window had a problem and closed: ${errorMessage(error)}`;
+  render();
 }
 
 async function openSettings(page) {
   if (themePreference === null) themePreference = await backend.getThemePreference().catch(() => 'auto');
   if (!settingsDialog) {
-    const { SettingsDialog } = await import('./settings/settings-dialog.js');
-    settingsDialog ??= new SettingsDialog(elements['settings-dialog'], settingsHost());
+    const { SettingsDialog } = await import('./settings/settings-dialog.tsx');
+    settingsDialog ??= new SettingsDialog(elements['settings-dialog'], settingsHost(), { onClosed: onDialogClosed, onError: showWindowError });
   }
   capture();
-  await settingsDialog.open(page);
+  settingsDialog.open(page);
 }
 
 // ==> Style Presets - loaded on first use so they add nothing to startup <==
@@ -2602,7 +2609,7 @@ async function openCommandPalette() {
         else if (item.action === 'export') { await exportBBCode(); editor.focus(); }
         else if (item.action === 'shortcuts') await openShortcutsHelp();
         else if (item.action === 'whats-new') {
-          if (settingsDialog?.isOpen()) elements['settings-dialog'].close();
+          settingsDialog?.close();
           whatsNew?.openHistory();
         }
         else if (item.action === 'style-presets') await openStylePresets();
@@ -4190,14 +4197,13 @@ async function initialize() {
     button.onclick = () => { tablePicker.close(); return runAction(() => formatDocument(button.dataset.tableAction)); };
   }
   elements.heading.onchange = () => runAction(() => formatDocument('heading', elements.heading.value));
-  colorPicker = new ColorPicker(
-    elements,
-    mode => { store.preferences.colorMode = mode; void persist().catch(() => {}); },
-    {
-      onSaveColor: (color, name) => saveColorSwatch(color, name),
-      onRemoveSavedColor: color => removeColorSwatch(color),
-    },
-  );
+  colorPicker = new ColorPicker(elements['color-dialog'], {
+    onModeChange: mode => { store.preferences.colorMode = mode; void persist().catch(() => {}); },
+    onSaveColor: (color, name) => saveColorSwatch(color, name),
+    onRemoveSavedColor: color => removeColorSwatch(color),
+    onClosed: onDialogClosed,
+    onError: showWindowError,
+  });
   for (const id of ['apply-color', 'choose-color']) elements[id].onmousedown = event => event.preventDefault();
   elements['apply-color'].onclick = () => runAction(() => applyColor(store.preferences.lastColor));
   const toolbarColorMenu = elements['toolbar-color-menu'];
@@ -4417,7 +4423,7 @@ async function initialize() {
     onOpenDataFolder: () => void runAction(() => backend.openDataFolder()),
     onOpenExternal: url => void runAction(() => invoke('open_external_url', { url })),
     onBeforeOpen: () => {
-      if (elements['settings-dialog']?.open) elements['settings-dialog'].close();
+      settingsDialog?.close();
       capture();
       syncUpdaterBusy();
     },
@@ -4426,6 +4432,7 @@ async function initialize() {
       syncUpdaterBusy();
       editor.focus();
     },
+    onError: showWindowError,
   });
   updaterController = createUpdaterController({
     onReadyToast: toast => {
@@ -4476,10 +4483,7 @@ async function initialize() {
   await listen('file-drag', event => { elements['editor-host'].classList.toggle('file-drop-active', Boolean(event.payload)); });
   await listen('open-files', () => { void drainPendingPaths(); });
   for (const dialog of document.querySelectorAll('dialog')) {
-    dialog.addEventListener('close', () => {
-      syncUpdaterBusy();
-      if (!anyDialogOpen()) void drainPendingPaths();
-    });
+    dialog.addEventListener('close', onDialogClosed);
   }
   runtimeInfo = await backend.runtimeInfo().catch(() => runtimeInfo);
   if (runtimeInfo.isDev) {
