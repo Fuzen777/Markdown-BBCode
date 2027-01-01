@@ -1,6 +1,7 @@
 // ==> Section 1 - Hybrid Markdown Editing And Live Preview <==
 import { isDialogOpen } from './open-dialogs.js';
 import { firstLineCenter } from './first-line.js';
+import { MarqueeDrag } from './marquee-drag.js';
 import { EditorState, Compartment, StateEffect, StateField } from '@codemirror/state';
 import { EditorView, keymap, drawSelection, Decoration, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, selectAll, cursorLineDown, cursorLineUp } from '@codemirror/commands';
@@ -325,7 +326,6 @@ export class HybridEditor {
     this.selectedIndices = new Set();
     this.selectionAnchor = null;
     this.selectionCursor = null;
-    this.marqueeState = null;
     this.suppressNextClick = false;
     this.bubbleListeners = new Set();
 
@@ -356,9 +356,12 @@ export class HybridEditor {
     this.ghost = document.createElement('div');
     this.ghost.className = 'block-drag-ghost';
     this.ghost.hidden = true;
-    this.marquee = document.createElement('div');
-    this.marquee.className = 'block-marquee';
-    this.marquee.hidden = true;
+    this.marquee = new MarqueeDrag({
+      scroller: this.scroller,
+      blocks: () => this.host.children,
+      onStart: () => this.closeMenus(),
+      onSelect: (top, bottom) => this.marqueeSelect(top, bottom),
+    });
     this.multiBar = this.createMultiBar();
     this.slashMenu = document.createElement('div');
     this.slashMenu.className = 'block-dropdown-menu hybrid-slash-menu';
@@ -369,7 +372,7 @@ export class HybridEditor {
     this.linkPopover = this.createLinkPopover();
     this.imageOverlay = this.createImageOverlay();
 
-    document.body.append(this.indicator, this.ghost, this.marquee, this.multiBar, this.slashMenu, this.linkPopover, this.imageOverlay);
+    document.body.append(this.indicator, this.ghost, this.marquee.element, this.multiBar, this.slashMenu, this.linkPopover, this.imageOverlay);
 
     this.boundDragEscape = event => {
       if (event.key === 'Escape' && !this.linkPopover.hidden) {
@@ -467,8 +470,8 @@ export class HybridEditor {
     };
     this.boundScroll = () => { this.positionMultiBar(); this.hideLinkPopover(); this.hideImagePopover(); this.notifyBubble(); };
     this.boundHostPointerDown = event => this.hostPointerDown(event);
-    this.boundWindowPointerMove = event => { this.marqueeMove(event); this.previewPointerMove(event); };
-    this.boundWindowPointerUp = event => this.marqueeEnd(event);
+    this.boundWindowPointerMove = event => { this.marquee.move(event); this.previewPointerMove(event); };
+    this.boundWindowPointerUp = () => this.marqueeEnd();
     this.boundOutsideMenu = event => {
       if (!this.wrapMenu?.hidden && !this.wrapMenu.contains(event.target) && event.target !== this.wrapButton) {
         this.wrapMenu.hidden = true;
@@ -3487,60 +3490,38 @@ export class HybridEditor {
       if (!event.shiftKey && !event.ctrlKey && !event.metaKey) this.clearMultiSelection();
       return;
     }
-    this.marqueeState = {
-      startX: event.clientX,
-      startY: event.clientY,
+    this.marquee.begin(event, {
       belowLastBlock,
-      active: false,
       baseSelected: new Set((event.ctrlKey || event.metaKey) ? this.selectedIndices : []),
-    };
+    });
   }
 
-  marqueeMove(event) {
-    if (!this.marqueeState) return;
-    if (!this.marqueeState.active) {
-      if (Math.hypot(event.clientX - this.marqueeState.startX, event.clientY - this.marqueeState.startY) < 6) return;
-      this.marqueeState.active = true;
-      this.closeMenus();
-    }
-    const left = Math.min(this.marqueeState.startX, event.clientX);
-    const top = Math.min(this.marqueeState.startY, event.clientY);
-    const right = Math.max(this.marqueeState.startX, event.clientX);
-    const bottom = Math.max(this.marqueeState.startY, event.clientY);
-    Object.assign(this.marquee.style, {
-      left: `${Math.round(left)}px`,
-      top: `${Math.round(top)}px`,
-      width: `${Math.round(right - left)}px`,
-      height: `${Math.round(bottom - top)}px`,
-    });
-    this.marquee.hidden = false;
-
-    const rawHits = [];
+  marqueeSelect(top, bottom) {
+    const rawHits = new Set();
     this.units.forEach((unit, index) => {
       const rect = this.unitOwnRect(unit);
-      if (rect && rect.height && rect.bottom >= top && rect.top <= bottom) rawHits.push(index);
+      if (rect && rect.height && rect.bottom >= top && rect.top <= bottom) rawHits.add(index);
     });
-    const hasContent = rawHits.some(index => this.units[index]?.type !== 'space');
-    const next = new Set(this.marqueeState.baseSelected);
-    for (const index of rawHits) {
-      const unit = this.units[index];
-      if (hasContent && unit?.type === 'space') continue;
-      const coveredByAncestor = [...next].some(otherIdx => {
-        const other = this.units[otherIdx];
-        return other && unit.start >= other.start && unit.start < other.end;
-      });
-      if (!coveredByAncestor) next.add(index);
-    }
+    const hasContent = [...rawHits].some(index => this.units[index]?.type !== 'space');
+    const next = new Set(this.marquee.state.baseSelected);
+    // Units are in document order, so the furthest end reached by a selected one tells whether an ancestor already covers the next.
+    let coveredUntil = -1;
+    this.units.forEach((unit, index) => {
+      if (!next.has(index)) {
+        if (!rawHits.has(index) || unit.start < coveredUntil || (hasContent && unit.type === 'space')) return;
+        next.add(index);
+      }
+      coveredUntil = Math.max(coveredUntil, unit.end);
+    });
     this.selectedIndices = next;
     if (this.code?.hasFocus) this.code.contentDOM.blur();
     this.syncSelectionUI();
   }
 
   marqueeEnd() {
-    if (!this.marqueeState) return;
-    const { active, belowLastBlock } = this.marqueeState;
-    this.marqueeState = null;
-    this.marquee.hidden = true;
+    const drag = this.marquee.end();
+    if (!drag) return;
+    const { active, belowLastBlock } = drag;
     if (active) {
       this.suppressNextClick = true;
       const sorted = this.selectedUnitIndicesSorted();
@@ -4552,7 +4533,7 @@ export class HybridEditor {
     document.removeEventListener('keydown', this.boundDragEscape, true);
     this.indicator.remove();
     this.ghost.remove();
-    this.marquee.remove();
+    this.marquee.destroy();
     this.multiBar.remove();
     this.slashMenu.remove();
     this.linkPopover.remove();

@@ -454,6 +454,33 @@ test('Hybrid Shift+Click and marquee select multiple blocks for batch Move, Dupl
   expect(await savedSource(page)).toBe('Alpha\n\nBeta\n\nAlpha\n\nBeta');
 });
 
+test('Hybrid marquee keeps blocks that scroll out of view and follows scrolling', async ({ page }) => {
+  // More than 60 blocks, so the ones off screen are drawn while scrolling.
+  await openDocument(page, Array.from({ length: 80 }, (_, index) => `Paragraph ${index + 1}`).join('\n\n'));
+  const selected = () => page.locator('.hybrid-block.multi-selected').evaluateAll(items => items.map(item => Number(item.textContent.match(/Paragraph (\d+)/)?.[1])).filter(Boolean));
+  const expectRange = async () => {
+    const numbers = await selected();
+    expect(numbers).toEqual(Array.from({ length: numbers.length }, (_, index) => index + 1));
+    return numbers.length;
+  };
+  const box = await page.locator('#hybrid-editor').boundingBox();
+  const firstBox = await page.locator('.hybrid-block:not(.blank-block)').first().boundingBox();
+  await page.mouse.move(box.x + 3, firstBox.y - 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 4, box.y + 250, { steps: 4 });
+  const beforeScroll = await expectRange();
+  expect(beforeScroll).toBeGreaterThan(2);
+
+  await page.mouse.wheel(0, 900);
+  await expect.poll(async () => (await selected()).length).toBeGreaterThan(beforeScroll + 8);
+  await page.mouse.move(box.x + 4, box.y + 253);
+  const scrolled = await expectRange();
+  await page.mouse.wheel(0, -900);
+  await expect.poll(async () => (await selected()).length).toBeLessThan(scrolled);
+  expect(await expectRange()).toBeLessThanOrEqual(beforeScroll + 1);
+  await page.mouse.up();
+});
+
 test('Hybrid aligns divider handles, places cursor near click, toggles tasks directly and opens links', async ({ page }) => {
   await openDocument(page, 'Above line\n\n---\n\nAlpha beta **gamma** delta\n\n- [ ] Task one\n- [ ] Task two\n\nSee [Nexus](https://nexusmods.com) link');
 

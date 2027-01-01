@@ -9,6 +9,7 @@ import { canJoin } from '@tiptap/pm/transform';
 import { closeHistory, isHistoryTransaction, redo, redoDepth, undo, undoDepth } from '@tiptap/pm/history';
 import { shortcutKey, isTurnIntoShortcut } from './shortcuts.js';
 import { firstLineCenter } from './first-line.js';
+import { MarqueeDrag } from './marquee-drag.js';
 import { calloutExpandPluginKey, STANDARD_CALLOUT_TYPES } from './callout.js';
 import { NEW_DIAGRAM_SOURCE } from './mermaid.js';
 import { insertMathBlock } from './math.js';
@@ -285,7 +286,6 @@ export class BlockControls {
     this.selectionAnchor = null;
     this.selectionCursor = null;
     this.dragState = null;
-    this.marqueeState = null;
     this.suppressNextClick = false;
     this.menuOpenedFromHandle = false;
     this.menuSlash = false;
@@ -354,9 +354,13 @@ export class BlockControls {
     this.ghost.className = 'block-drag-ghost';
     this.ghost.hidden = true;
 
-    this.marquee = document.createElement('div');
-    this.marquee.className = 'block-marquee';
-    this.marquee.hidden = true;
+    this.marquee = new MarqueeDrag({
+      scroller: this.host,
+      blocks: () => this.editor.view.dom.children,
+      onStart: () => this.marqueeStart(),
+      onSelect: (top, bottom) => this.marqueeSelect(top, bottom),
+      edgeScroll: true,
+    });
 
     this.multiBar = this.createMultiBar();
     this.removeClipboard = installBlockClipboard({
@@ -369,7 +373,7 @@ export class BlockControls {
         if (nodes.size) this.deleteUnits(this.selectedTopUnits(), nodes, { preserveHistorySelection: true });
       },
     });
-    document.body.append(this.controls, this.menu, this.indicator, this.containerHighlight, this.ghost, this.marquee, this.multiBar);
+    document.body.append(this.controls, this.menu, this.indicator, this.containerHighlight, this.ghost, this.marquee.element, this.multiBar);
 
     this.boundPointer = event => this.hover(event);
     this.boundScroll = () => { this.positionControls(); this.positionMultiBar(); };
@@ -494,8 +498,8 @@ export class BlockControls {
     this.boundEditorMoveKey = event => this.editorMoveKeydown(event);
     this.boundCanvasClick = event => this.canvasClick(event);
     this.boundHostPointerDown = event => this.hostPointerDown(event);
-    this.boundWindowPointerMove = event => this.marqueeMove(event);
-    this.boundWindowPointerUp = event => this.marqueeEnd(event);
+    this.boundWindowPointerMove = event => this.marquee.move(event);
+    this.boundWindowPointerUp = () => this.marqueeEnd();
     this.boundControlsEnter = () => this.syncHighlight();
     this.boundControlsLeave = () => this.syncHighlight();
 
@@ -891,7 +895,7 @@ export class BlockControls {
   }
 
   hover(event) {
-    if (this.dragState || this.marqueeState) return;
+    if (this.dragState || this.marquee.state) return;
     if (!this.menu.hidden || !this.editor.isEditable) return;
     const hostRect = this.host.getBoundingClientRect();
     if (this.controls.contains(event.target)) { this.controls.classList.remove('controls-hidden'); this.syncHighlight(); return; }
@@ -971,67 +975,43 @@ export class BlockControls {
       return;
     }
 
-    this.marqueeState = {
-      startX: event.clientX,
-      startY: event.clientY,
-      active: false,
-      additive: event.ctrlKey || event.metaKey,
+    this.marquee.begin(event, {
       baseSelected: new Set((event.ctrlKey || event.metaKey) ? this.selectedIndices : []),
-    };
+    });
   }
 
-  marqueeMove(event) {
-    if (!this.marqueeState) return;
-    const dx = event.clientX - this.marqueeState.startX;
-    const dy = event.clientY - this.marqueeState.startY;
-    if (!this.marqueeState.active) {
-      if (Math.hypot(dx, dy) < 6) return;
-      this.marqueeState.active = true;
-      this.closeMenu();
-      if (!this.editor.isDestroyed && this.editor.view.hasFocus()) this.editor.view.dom.blur();
-      window.getSelection()?.removeAllRanges();
-    }
-    const left = Math.min(this.marqueeState.startX, event.clientX);
-    const top = Math.min(this.marqueeState.startY, event.clientY);
-    const right = Math.max(this.marqueeState.startX, event.clientX);
-    const bottom = Math.max(this.marqueeState.startY, event.clientY);
-    Object.assign(this.marquee.style, {
-      left: `${Math.round(left)}px`,
-      top: `${Math.round(top)}px`,
-      width: `${Math.round(right - left)}px`,
-      height: `${Math.round(bottom - top)}px`,
-    });
-    this.marquee.hidden = false;
+  marqueeStart() {
+    this.closeMenu();
+    if (!this.editor.isDestroyed && this.editor.view.hasFocus()) this.editor.view.dom.blur();
+    window.getSelection()?.removeAllRanges();
+  }
 
-    const hit = new Set(this.marqueeState.baseSelected);
+  marqueeSelect(top, bottom) {
+    const hit = new Set(this.marquee.state.baseSelected);
+    // Units are in document order, so the furthest end reached by a selected one tells whether a container already covers the next.
+    let coveredUntil = -1;
     for (let index = 0; index < this.units.length; index++) {
       const unit = this.units[index];
-      const rect = this.ownRect(unit);
-      if (!rect) continue;
-      if (rect.bottom >= top && rect.top <= bottom) {
-        const coveredByContainer = [...hit].some(otherIdx => {
-          const other = this.units[otherIdx];
-          return other && unit.position >= other.position && unit.position < other.position + other.node.nodeSize;
-        });
-        if (!coveredByContainer) hit.add(index);
+      if (!hit.has(index)) {
+        if (unit.position < coveredUntil) continue;
+        const rect = this.ownRect(unit);
+        // Blocks inside a folded container have an empty rectangle at the window's corner, which a scrolled box can reach.
+        if (!rect || (!rect.width && !rect.height) || rect.bottom < top || rect.top > bottom) continue;
+        hit.add(index);
       }
+      coveredUntil = Math.max(coveredUntil, unit.position + unit.node.nodeSize);
     }
     this.selectedIndices = hit;
     this.syncSelectionUI();
   }
 
   marqueeEnd() {
-    if (!this.marqueeState) return;
-    const { active } = this.marqueeState;
-    this.marqueeState = null;
-    this.marquee.hidden = true;
-    if (active) {
-      this.suppressNextClick = true;
-      const sorted = [...this.selectedIndices].sort((a, b) => a - b);
-      this.selectionAnchor = sorted[0] ?? null;
-      this.selectionCursor = sorted.at(-1) ?? null;
-      if (this.selectionCursor !== null) this.activeIndex = this.selectionCursor;
-    }
+    if (!this.marquee.end()?.active) return;
+    this.suppressNextClick = true;
+    const sorted = [...this.selectedIndices].sort((a, b) => a - b);
+    this.selectionAnchor = sorted[0] ?? null;
+    this.selectionCursor = sorted.at(-1) ?? null;
+    if (this.selectionCursor !== null) this.activeIndex = this.selectionCursor;
   }
 
   editorMoveKeydown(event) {
@@ -2908,7 +2888,7 @@ export class BlockControls {
     this.indicator.remove();
     this.containerHighlight.remove();
     this.ghost.remove();
-    this.marquee.remove();
+    this.marquee.destroy();
     this.multiBar.remove();
   }
 }

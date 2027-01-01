@@ -480,6 +480,74 @@ test('Shift+Delete removes the current block or list item and Esc enters block s
   await expect(page.locator('.multi-block-bar')).toBeHidden();
 });
 
+test('Visual marquee keeps blocks that scroll out of view, follows scrolling and scrolls at the edges', async ({ page }) => {
+  await page.evaluate(() => {
+    window.blockEditor.commands.setContent(Array.from({ length: 60 }, (_, index) => `<p>Paragraph ${index + 1}</p>`).join(''));
+  });
+  const selected = () => page.locator('.tiptap > .block-multi-selected').evaluateAll(items => items.map(item => Number(item.textContent.match(/\d+/)[0])));
+  const expectRange = async () => {
+    const numbers = await selected();
+    expect(numbers).toEqual(Array.from({ length: numbers.length }, (_, index) => index + 1));
+    return numbers.length;
+  };
+  const host = page.locator('#host');
+  const hostBox = await host.boundingBox();
+  const firstBox = await page.locator('.tiptap p').first().boundingBox();
+  const x = hostBox.x + 3;
+  await page.mouse.move(x, firstBox.y + 2);
+  await page.mouse.down();
+  await page.mouse.move(x + 1, hostBox.y + 200, { steps: 4 });
+  const beforeScroll = await expectRange();
+  expect(beforeScroll).toBeGreaterThan(2);
+
+  // The pointer stays still: scrolling alone extends the selection.
+  await page.mouse.wheel(0, 400);
+  await expect.poll(async () => (await selected()).length).toBeGreaterThan(beforeScroll + 5);
+  await page.mouse.move(x + 1, hostBox.y + 203);
+  await expectRange();
+  const marqueeBox = await page.locator('.block-marquee').boundingBox();
+  expect(marqueeBox.y).toBeGreaterThanOrEqual(hostBox.y - 1);
+
+  await page.mouse.wheel(0, -400);
+  await expect.poll(async () => (await selected()).length).toBeLessThanOrEqual(beforeScroll + 1);
+  await expectRange();
+
+  // Held at the bottom edge, then at the top one.
+  await page.mouse.move(x + 1, hostBox.y + hostBox.height - 4, { steps: 3 });
+  await expect.poll(() => host.evaluate(element => element.scrollTop)).toBeGreaterThan(300);
+  await expectRange();
+  await page.mouse.move(x + 1, hostBox.y + 200);
+  const middle = await host.evaluate(element => element.scrollTop);
+  await page.waitForTimeout(150);
+  expect(await host.evaluate(element => element.scrollTop)).toBe(middle);
+  await page.mouse.move(x + 1, hostBox.y + 2);
+  await expect.poll(() => host.evaluate(element => element.scrollTop)).toBe(0);
+  await page.mouse.up();
+  await expect(page.locator('.block-marquee')).toBeHidden();
+});
+
+test('Visual marquee scrolled past a folded toggle leaves its hidden blocks out', async ({ page }) => {
+  await page.evaluate(async () => {
+    const { parseMarkdown } = await import('/src/markdown.js');
+    const lines = count => Array.from({ length: count }, (_, index) => `Line ${index + 1}`).join('\n\n');
+    window.blockEditor.commands.setContent(parseMarkdown(`${lines(40)}\n\n<details>\n<summary>Folded</summary>\n\nHidden\n\n</details>`));
+  });
+  await page.locator('.tiptap .toggle-chevron').click();
+  await expect(page.locator('.tiptap p', { hasText: 'Hidden' })).toBeHidden();
+  await page.locator('#host').evaluate(element => { element.scrollTop = 0; });
+  const host = page.locator('#host');
+  const hostBox = await host.boundingBox();
+  const x = hostBox.x + 3;
+  await page.mouse.move(x, hostBox.y + 60);
+  await page.mouse.down();
+  await page.mouse.move(x + 1, hostBox.y + 120, { steps: 3 });
+  await page.mouse.wheel(0, 500);
+  await expect.poll(() => page.locator('.tiptap > .block-multi-selected').count()).toBeGreaterThan(10);
+  const hiddenSelected = await page.evaluate(() => [...window.blockControls.selectedIndices].some(index => window.blockControls.units[index].node.textContent === 'Hidden'));
+  expect(hiddenSelected).toBe(false);
+  await page.mouse.up();
+});
+
 test('marquee-selected blocks and list items move cleanly with Alt+Up and Alt+Down', async ({ page }) => {
   await page.evaluate(() => {
     window.blockEditor.commands.setContent('<ul><li><p>Item 1</p></li><li><p>Item 2</p></li><li><p>Item 3</p></li></ul><p>After</p>');
