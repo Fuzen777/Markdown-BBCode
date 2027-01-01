@@ -12,6 +12,8 @@
     "test": "node scripts/run-with-timeout.mjs 30 node --test tests/*.test.js",
     "test:ui": "node scripts/run-with-timeout.mjs 270 node node_modules/@playwright/test/cli.js test",
     "test:safety": "node scripts/run-with-timeout.mjs 150 node node_modules/@playwright/test/cli.js test -c playwright.safety.config.js",
+    "build:isolated": "node scripts/isolated-build.mjs",
+    "test:native-safety": "node scripts/run-with-timeout.mjs 90 node scripts/native-safety.mjs",
     "test:native": "node scripts/run-with-timeout.mjs 60 node scripts/native-smoke.mjs",
     "lint": "eslint .",
     "portable": "tauri build --no-bundle && node scripts/package.mjs --stage release/portable",
